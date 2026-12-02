@@ -302,6 +302,8 @@ export interface ContractRepos {
   ciProvider: string;
   appUrl: string;
   project: string;
+  /** The additional projects whose tickets may be worked in the repository (CREW-4142). */
+  projects: string;
 }
 
 /** The `Crew` table columns the platform reads (interface 1.2, CREW-3633). */

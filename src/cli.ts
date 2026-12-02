@@ -170,7 +170,7 @@ import { parseHooksArgs, repoDirOf, suggestHooks, selectRecipes, parseHookOverri
 import { runAgentSuggest, AgentSuggestError, type AgentSuggestion } from './repos-hooks-agent.ts';
 import { SAMPLE_REPO, SAMPLE_REMOTE, SAMPLE_CREW_YAML, SAMPLE_README, sampleDir, isSampleTicket, planSampleTicket } from './sample-ticket.ts';
 import { planAppendToConfig, replaceFileKeepingMode } from './connect-append.ts';
-import { noProjectsError, parseAddArgs, parseCloneArgs, planRepoClone, routeNamesOf, planRepoAdd, planRepoRemove, planRepoRow, resolveRepoProject, configuredRepos, cloneBaseOf, listRepoRows, matchRepoName, normalizeRemote, ReposError, type RepoRemotes } from './repos-cmd.ts';
+import { noProjectsError, parseAddArgs, parseCloneArgs, planRepoClone, routeNamesOf, planRepoAdd, planRepoRemove, planRepoRow, resolveRepoProject, configuredRepos, cloneBaseOf, listRepoRows, matchRepoName, matchRepoProjects, normalizeRemote, ReposError, type RepoRemotes } from './repos-cmd.ts';
 import { mcpUrlFor } from './claude-mcp.ts';
 import { pairInstallerFor, harnessPromptNote, isPairHarness } from './pair-install.ts';
 import { adapterFor, resolveSeat, resolveToolchain, shipToolchains, toolchainVendor, isOriLauncher, isOmlxLauncher } from './toolchain.ts';
@@ -2098,7 +2098,12 @@ async function resolveOneRepo(c: typeof route, t: ReturnType<typeof reposOf>[num
         // `doctor` reports that the way it reports every other shadowed
         // setting.
         // CREW-4019: `status --json --no-tracker` makes no tracker request, so the area's prefix is not read.
-        worktrees: { prefix: shipWorktreePrefixFor(c) ?? (opts.noTracker ? undefined : await areaWorktreePrefix(c, id)), nameOverride: o?.worktreeName },
+        worktrees: await (async () => {
+          const explicit = shipWorktreePrefixFor(c);
+          // CREW-4142: the area's prefix is the repository's HOME project's; a ticket's own project overrides it per ticket.
+          const area = explicit === undefined && !opts.noTracker ? await areaWorktreePrefix(c, id) : undefined;
+          return { prefix: explicit ?? area, ...(area !== undefined ? { prefixFromArea: true } : {}), nameOverride: o?.worktreeName };
+        })(),
       }, t.dir),
     };
   }
@@ -4412,7 +4417,12 @@ switch (command) {
           const note = !existsSync(r.dir) ? 'missing on disk'
             : row ? `Repos row: ${row}`
             : `no Repos row matches ${normalizeRemote(origin) ?? 'this checkout (no origin remote)'}`;
-          process.stdout.write(`${r.name}\t${r.dir}\t${note}\n`);
+          // CREW-4142: the home project, then the additional ones, only for a row that lists any.
+          const projects = matchRepoProjects(origin, resolvedRemotes);
+          const withProjects = projects.additional.length > 0
+            ? `${note}\tprojects: ${[projects.home, ...projects.additional].filter(Boolean).join(', ')}`
+            : note;
+          process.stdout.write(`${r.name}\t${r.dir}\t${withProjects}\n`);
         }
         break;
       }
@@ -5197,6 +5207,7 @@ switch (command) {
         shipsModelId: found.shipsModelId, epicsModelId: found.epicsModelId, mapsModelId: found.mapsModelId, periscopesModelId: found.periscopesModelId, questionsModelId: found.questionsModelId, answersModelId: found.answersModelId, locksModelId: found.locksModelId,
         recordLinkViewId: found.recordLinkViewId,
         reposModelId: found.reposModelId, repoNames: found.repoNames, repoRemotes: found.repoRemotes, repoForgeHosts: found.repoForgeHosts,
+        repoHomeProjects: found.repoHomeProjects, repoAdditionalProjects: found.repoAdditionalProjects,
         models: found.models, seats: found.seats, holds: found.holds.map((h) => ({ id: h.id, role: h.name })),
         ...(found.releaseSeat ? { releaseSeat: found.releaseSeat } : {}),
         connectedAt: new Date().toISOString(),

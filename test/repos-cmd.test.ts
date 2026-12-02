@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cloneBaseOf, listRepoRows, parseAddArgs, parseCloneArgs, planRepoClone, routeNamesOf, configuredRepos, matchRepoName, normalizeRemote, planRepoAdd, planRepoRow, resolveRepoProject, ReposError } from '../src/repos-cmd.ts';
+import { cloneBaseOf, listRepoRows, parseAddArgs, parseCloneArgs, planRepoClone, routeNamesOf, configuredRepos, matchRepoName, matchRepoProjects, normalizeRemote, planRepoAdd, planRepoRow, resolveRepoProject, ReposError } from '../src/repos-cmd.ts';
 import { parse } from 'yaml';
 
 const BASE = '/cfg';
@@ -210,8 +210,8 @@ test('listRepoRows lists attached and unattached Repos rows plus unmatched check
   const rows = listRepoRows(listIn());
   const by = Object.fromEntries(rows.map((r) => [r.name, r]));
   assert.equal(rows.length, 4);
-  assert.deepEqual(by.crew, { name: 'crew', remote: 'acme/crew', repoRowId: 'r2', attached: true, dir: '/src/crew', exists: true, origin: null, matchedRow: 'crew', hooksSource: 'route' });
-  assert.deepEqual(by.synthesis, { name: 'synthesis', remote: 'Acme/synthesis', repoRowId: 'r1', attached: false, dir: null, exists: false, origin: null, matchedRow: null, hooksSource: 'none' });
+  assert.deepEqual(by.crew, { name: 'crew', remote: 'acme/crew', repoRowId: 'r2', attached: true, dir: '/src/crew', exists: true, origin: null, matchedRow: 'crew', hooksSource: 'route', projectId: null, additionalProjectIds: [] });
+  assert.deepEqual(by.synthesis, { name: 'synthesis', remote: 'Acme/synthesis', repoRowId: 'r1', attached: false, dir: null, exists: false, origin: null, matchedRow: null, hooksSource: 'none', projectId: null, additionalProjectIds: [] });
   assert.equal(by.stray!.repoRowId, null);
   assert.equal(by.stray!.exists, false);
   assert.equal(by.stray!.origin, 'git@github.com:acme/other.git');
@@ -226,6 +226,24 @@ test('listRepoRows reports an origin that differs from the row remote and a row 
   assert.equal(crew.attached, true); // matched by entry name
   assert.equal(crew.origin, 'git@github.com:acme/crew.git');
   assert.equal(rows.find((r) => r.name === 'bare')!.remote, null);
+});
+
+test('listRepoRows carries the home and additional project ids, and an empty list for a row without them (CREW-4142)', () => {
+  const rows = listRepoRows(listIn({
+    resolved: { ...resolved, repoHomeProjects: { r2: 'p1' }, repoAdditionalProjects: { r2: ['p2', 'p3'] } },
+  }));
+  const crew = rows.find((r) => r.name === 'crew')!;
+  assert.equal(crew.projectId, 'p1');
+  assert.deepEqual(crew.additionalProjectIds, ['p2', 'p3']);
+  const other = rows.find((r) => r.name === 'synthesis')!;
+  assert.deepEqual(other.additionalProjectIds, []);
+  assert.deepEqual(rows.find((r) => r.repoRowId === null)!.additionalProjectIds, []);
+});
+
+test('matchRepoProjects finds a row by its remote, and reports nothing when the workspace has no projects column', () => {
+  assert.deepEqual(matchRepoProjects('git@github.com:acme/crew.git', { ...resolved, repoHomeProjects: { r2: 'p1' }, repoAdditionalProjects: { r2: ['p2'] } }), { home: 'p1', additional: ['p2'] });
+  assert.deepEqual(matchRepoProjects('git@github.com:acme/crew.git', resolved), { home: undefined, additional: [] });
+  assert.deepEqual(matchRepoProjects(undefined, resolved), { additional: [] });
 });
 
 const placeholderText = `routes:

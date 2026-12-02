@@ -43,6 +43,10 @@ export interface RepoRemotes {
   repoRemotes?: Record<string, string>;
   /** repo id -> `forge_host`, for rows that set one (CREW-2798) */
   repoForgeHosts?: Record<string, string>;
+  /** repo id -> home project id (`project_id`), for rows that set one (CREW-4142) */
+  repoHomeProjects?: Record<string, string>;
+  /** repo id -> additional project ids (`projects`), for rows that list any (CREW-4142) */
+  repoAdditionalProjects?: Record<string, string[]>;
 }
 
 /**
@@ -71,6 +75,20 @@ export function matchRepoName(origin: string | undefined, resolved: RepoRemotes 
     if (normalizeRemote(remote) === want) return resolved.repoNames?.[id];
   }
   return undefined;
+}
+
+/**
+ * The `Repos` row's home and additional project ids for the row whose remote
+ * matches `origin` (CREW-4142). Both are absent for a row with none, and for a
+ * workspace whose Repos table has no `projects` column.
+ */
+export function matchRepoProjects(origin: string | undefined, resolved: RepoRemotes | undefined): { home?: string; additional: string[] } {
+  const want = normalizeRemote(origin);
+  if (!want || !resolved?.repoRemotes) return { additional: [] };
+  for (const [id, remote] of Object.entries(resolved.repoRemotes)) {
+    if (normalizeRemote(remote) === want) return { home: resolved.repoHomeProjects?.[id], additional: resolved.repoAdditionalProjects?.[id] ?? [] };
+  }
+  return { additional: [] };
 }
 
 /** The route names a config's yaml declares, in file order. */
@@ -209,6 +227,10 @@ export interface RepoListRow {
   origin: string | null;
   matchedRow: string | null;
   hooksSource: 'route' | 'repo' | 'none';
+  /** The Repos row's home project id (`project_id`); null for none, and for a checkout no row matches. */
+  projectId: string | null;
+  /** The other projects whose tickets may be worked here (`projects`); empty for none. */
+  additionalProjectIds: string[];
 }
 
 export interface RepoListInput {
@@ -267,6 +289,8 @@ export function listRepoRows(i: RepoListInput): RepoListRow[] {
       name, remote, repoRowId: id, attached: c !== undefined, dir: c?.dir ?? null,
       exists: c ? i.exists(c.dir) : false, origin: c ? originFor(c, remote) : null,
       matchedRow: c ? name : null, hooksSource: c ? hooksSourceOf(c) : 'none',
+      projectId: i.resolved?.repoHomeProjects?.[id] ?? null,
+      additionalProjectIds: i.resolved?.repoAdditionalProjects?.[id] ?? [],
     });
   }
   checkouts.forEach((c, n) => {
@@ -274,6 +298,7 @@ export function listRepoRows(i: RepoListInput): RepoListRow[] {
     rows.push({
       name: c.name, remote: null, repoRowId: null, attached: true, dir: c.dir, exists: i.exists(c.dir),
       origin: originFor(c, null), matchedRow: null, hooksSource: hooksSourceOf(c),
+      projectId: null, additionalProjectIds: [],
     });
   });
   return rows;

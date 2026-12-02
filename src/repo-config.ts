@@ -324,6 +324,12 @@ export interface BranchNaming {
  */
 export interface Worktrees {
   /**
+   * True when `prefix` came from the repository's home project (CREW-4142) and
+   * nothing more specific declared one; a ticket's own project prefix then
+   * names its worktree. Never read from `.crew.yaml`.
+   */
+  prefixFromArea?: boolean;
+  /**
    * Gitignored paths to copy from the main checkout into a new worktree,
    * relative to the repository root. Copied before `hooks.setup` runs.
    */
@@ -1206,6 +1212,12 @@ export interface ShipRepoSettings {
   worktrees?: {
     prefix?: string;
     /**
+     * Set when `prefix` is the repository's home project's issue prefix rather
+     * than something the route declared (CREW-4142). A ticket's own project
+     * prefix then names its worktree instead (`effectiveWorktreeDirName`).
+     */
+    prefixFromArea?: boolean;
+    /**
      * A route's per-repo `worktreeName` (CREW-1504). Unlike every other ship
      * setting this OUTRANKS the repo's own `worktrees.name`: it is the one
      * place a ship can say "on this machine, name this repo's worktrees so".
@@ -1346,6 +1358,7 @@ export function resolveRepoConfig(
       // convention already in use.
       prefix: pick('worktrees.prefix', repo?.worktrees.prefix || undefined,
         ship?.worktrees?.prefix, defaultWorktreePrefix(dir)),
+      ...(ship?.worktrees?.prefixFromArea && !repo?.worktrees.prefix && ship.worktrees.prefix ? { prefixFromArea: true } : {}),
       ...(ship?.worktrees?.nameOverride || repo?.worktrees.name
         ? { name: ship?.worktrees?.nameOverride || repo?.worktrees.name }
         : {}),
@@ -1475,6 +1488,7 @@ export function effectiveWorktreePrefix(cfg: EffectiveRepoConfig, prefix: string
 export function effectiveWorktreeDirName(
   cfg: EffectiveRepoConfig, dir: string, branchName: string, number: string,
   renderName?: (template: string) => string,
+  ticketPrefix?: string,
 ): string {
   // CREW-1504 precedence: route-repo `worktreeName` -> repo `worktrees.name`
   // (already merged into `cfg.worktrees.name`) -> explicit prefix (legacy,
@@ -1482,6 +1496,9 @@ export function effectiveWorktreeDirName(
   // the `{dir}-{issue}` the template docs describe whenever the branch is
   // named for the ticket tag, which is every repo that has not set `branch.name`.
   if (cfg.worktrees.name && renderName) return renderName(cfg.worktrees.name);
+  // CREW-4142: a prefix that is only the repository's home project's names its
+  // tickets by their own project instead; with no prefix of their own they keep it.
+  if (cfg.worktrees.prefixFromArea && ticketPrefix) return `${ticketPrefix.toLowerCase()}-${number}`;
   if (cfg.provenance['worktrees.prefix'] !== 'default') return `${cfg.worktrees.prefix}${number}`;
   return `${basename(dir.replace(/[/\\]+$/, ''))}-${branchName}`;
 }

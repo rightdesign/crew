@@ -184,7 +184,8 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
   f('repos', 'enabled', 'repos.enabled', 'enabled', 'boolean', 'Repository enabled', 'Without it the platform cannot tell a repository crew works from one it has switched off.', opt),
   f('repos', 'ciProvider', 'repos.ciProvider', 'ci_provider', 'any', 'CI provider', 'Without it the platform cannot tell which CI system a repository uses (a text or choice field).', opt),
   f('repos', 'appUrl', 'repos.appUrl', 'app_url', 'text', 'App URL', 'Without it the setup checklist has no link to where the app is served.', opt),
-  f('repos', 'project', 'repos.project', 'project_id', 'link', 'Repository project', 'Without it setup tickets cannot tell which project a repository belongs to.', { ...opt, linkTo: 'projects' }),
+  f('repos', 'project', 'repos.project', 'project_id', 'link', 'Repository home project', 'Without it setup tickets cannot tell which project a repository belongs to. This is the repository\u2019s home project.', { ...opt, linkTo: 'projects' }),
+  f('repos', 'projects', 'repos.projects', 'projects', 'link', 'Additional projects', 'Without it only the repository\u2019s home project can work tickets in it. The other projects whose tickets may be worked there; the home project is not repeated.', { ...opt, multiple: true, linkTo: 'projects' }),
   f('crew', 'userId', 'crew.userId', 'user_id', 'any', 'Workspace membership', 'Without it the platform cannot find the adding member’s seat (the field holds the workspace membership id of the person the seat is).', opt),
   // The optional questions part (interface 1.1, CREW-3588). The shapes are the
   // ones the platform's Record choices requirement asks of its questions and

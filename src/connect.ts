@@ -189,6 +189,9 @@ export interface Discovered {
   repoRemotes?: Record<string, string>;
   /** The `Repos` table's `forge_host` column, id -> host; only rows that set one (CREW-2798). */
   repoForgeHosts?: Record<string, string>;
+  /** The `Repos` table's `project_id` (home project) and `projects` (additional projects, CREW-4142) columns, id -> project ids; only rows that set one. */
+  repoHomeProjects?: Record<string, string>;
+  repoAdditionalProjects?: Record<string, string[]>;
   shipsModelId?: string;
   epicsModelId?: string;
   /** The optional `Maps` table (CREW-3444). */
@@ -754,7 +757,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
   // Optional, like Ships/Epics/Locks: a workspace with only one repo, or one
   // that has not sliced its board by repository at all, has no Repos table.
   if (out.reposModelId) {
-    const repos = await get<Array<{ id: string; name?: string | null; remote?: string | null; forge_host?: string | null }>>(
+    const repos = await get<Array<{ id: string; name?: string | null; remote?: string | null; forge_host?: string | null; project_id?: string | null; projects?: unknown }>>(
       o, `/data-models/${out.reposModelId}/records?limit=200`,
     );
     out.repoNames = Object.fromEntries(repos.map((r) => [r.id, r.name ?? '']));
@@ -766,6 +769,16 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
       repos.filter((r) => r.forge_host?.trim()).map((r) => [r.id, r.forge_host!.trim().toLowerCase()]),
     );
     if (Object.keys(forgeHosts).length > 0) out.repoForgeHosts = forgeHosts;
+    // CREW-4142: a workspace whose Repos table has no `projects` column returns none, and nothing is recorded.
+    const homes = Object.fromEntries(repos.filter((r) => r.project_id).map((r) => [r.id, r.project_id as string]));
+    if (Object.keys(homes).length > 0) out.repoHomeProjects = homes;
+    const additional = Object.fromEntries(
+      repos.flatMap((r) => {
+        const ids = Array.isArray(r.projects) ? r.projects.filter((p): p is string => typeof p === 'string' && p !== '') : [];
+        return ids.length > 0 ? [[r.id, ids] as const] : [];
+      }),
+    );
+    if (Object.keys(additional).length > 0) out.repoAdditionalProjects = additional;
   }
 
   if (o.area) {

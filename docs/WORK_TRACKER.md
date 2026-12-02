@@ -96,7 +96,8 @@ An app that implements this interface declares a mapping from each role below to
 | `repos.enabled` | `enabled` | a boolean field | no | Without it the platform cannot tell a repository crew works from one it has switched off. |
 | `repos.ciProvider` | `ci_provider` | any column | no | Without it the platform cannot tell which CI system a repository uses (a text or choice field). |
 | `repos.appUrl` | `app_url` | a text field | no | Without it the setup checklist has no link to where the app is served. |
-| `repos.project` | `project_id` | a link field | no | Without it setup tickets cannot tell which project a repository belongs to. |
+| `repos.project` | `project_id` | a link field | no | Without it setup tickets cannot tell which project a repository belongs to. This is the repository’s home project. |
+| `repos.projects` | `projects` | a link field | no | Without it only the repository’s home project can work tickets in it. The other projects whose tickets may be worked there; the home project is not repeated. |
 
 ## Epics fields
 

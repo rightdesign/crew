@@ -307,3 +307,10 @@ test('the obsolete meaning is resolved and closed only where an app maps it (1.4
   assert.ok(!unmapped.statuses.resolved.includes('closed_obsolete'));
   assert.ok(!DEFAULT_CONTRACT.statuses.resolved.includes('closed_obsolete'));
 });
+
+test('repos.projects is an optional multi-link to projects, so an app without the column still conforms (CREW-4142)', () => {
+  const r = trackerInterfaceDefinition().roles.find((x) => x.id === 'repos.projects');
+  assert.ok(r);
+  assert.equal(r.optional, true);
+  assert.equal(DEFAULT_CONTRACT.repos.projects, 'projects');
+});

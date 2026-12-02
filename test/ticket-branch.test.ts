@@ -105,3 +105,28 @@ test('a ship-level branch.lowercase is a fallback the repo can speak over', () =
   const cfg = resolveRepoConfig(repo, { branch: { lowercase: true } }, '/w/raven');
   assert.equal(pushedBranchForTicket(cfg, RAV), 'x/rav-57');
 });
+
+// CREW-4142: the repository's home project prefix is only a default; a ticket's own project names its worktree.
+const fromArea = (prefix: string) => resolveRepoConfig(parseRepoConfig(MIN, '.crew.yaml'), { worktrees: { prefix, prefixFromArea: true } }, '/w/synthesis');
+
+test('an area-derived prefix gives a second project\'s ticket its own prefix and the home project\'s ticket the home prefix', () => {
+  const cfg = fromArea('crew-');
+  assert.equal(worktreeForTicket('/w/synthesis', cfg, { issue_id: 'ISSUE-7', issue_tag: 'CREW-7', project_issue_prefix: 'CREW' }), 'crew-7');
+  assert.equal(worktreeForTicket('/w/synthesis', cfg, { issue_id: 'ISSUE-8', issue_tag: 'TABL-8', project_issue_prefix: 'TABL' }), 'tabl-8');
+});
+
+test('an area-derived prefix falls back to the home prefix for a ticket with no project prefix', () => {
+  const cfg = fromArea('crew-');
+  assert.equal(worktreeForTicket('/w/synthesis', cfg, { issue_id: 'ISSUE-9' }), 'crew-9');
+  assert.equal(worktreeForTicket('/w/synthesis', cfg, { issue_id: 'ISSUE-9', project_issue_prefix: '  ' }), 'crew-9');
+});
+
+test('an explicit ship worktrees.prefix is not replaced by the ticket\'s project prefix', () => {
+  const cfg = resolveRepoConfig(parseRepoConfig(MIN, '.crew.yaml'), { worktrees: { prefix: 'foo-' } }, '/w/synthesis');
+  assert.equal(worktreeForTicket('/w/synthesis', cfg, { issue_id: 'ISSUE-8', issue_tag: 'TABL-8', project_issue_prefix: 'TABL' }), 'foo-8');
+});
+
+test('a repo that sets its own worktrees.prefix shadows the area prefix', () => {
+  const cfg = resolveRepoConfig(parseRepoConfig(`${MIN}worktrees:\n  prefix: foo-\n`, '.crew.yaml'), { worktrees: { prefix: 'crew-', prefixFromArea: true } }, '/w/synthesis');
+  assert.equal(worktreeForTicket('/w/synthesis', cfg, { issue_id: 'ISSUE-8', issue_tag: 'TABL-8', project_issue_prefix: 'TABL' }), 'foo-8');
+});
