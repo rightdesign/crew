@@ -294,8 +294,10 @@ function acceptedBy(t: DigestTicket, i: DigestInput): string {
 export function parkTarget(t: DigestTicket, i: DigestInput): { step: 'acceptor' | 'filer' | 'operator' | 'none'; member?: CrewMember; unverified?: string } {
   const person = (m: CrewMember | undefined) => (m && (m.kind === 'hold' || m.kind === 'person') ? m : undefined);
   // CREW-3241: a hybrid ticket held by this ship is being driven by this ship's operator, so a park or
-  // end-of-line hand-off returns to them, not to the acceptor or filer.
-  const heldHere = !!t.held_by_ship_id && t.held_by_ship_id === i.myShipId && !!i.workModes && modeOf(t, i.workModes) === 'hybrid';
+  // end-of-line hand-off returns to them, not to the acceptor or filer. CREW-4098: a ticket no ship holds
+  // counts too: QA clears the hold when it hands on, so the end-of-line write (`verified`) saw no hold and
+  // fell through to the filer. Only a ticket held by another ship is that ship's operator's.
+  const heldHere = (!t.held_by_ship_id || t.held_by_ship_id === i.myShipId) && !!i.workModes && modeOf(t, i.workModes) === 'hybrid';
   const heldOp = heldHere ? operatorOf(i.roster) : undefined;
   if (heldOp) return { step: 'operator', member: heldOp };
   const a = acceptor(t, i);
