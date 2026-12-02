@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.174.3] — 2026-12-02
+
+- CREW-4098 A hybrid ticket that no ship holds now goes to the operator when a seat parks it or QA verifies it, instead of to the person who filed it.
+
 ## [0.174.2] — 2026-11-24
 
 - CREW-4072 A hung git call in a periscope's MCP server now fails after 60 seconds instead of freezing the server.
