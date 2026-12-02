@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.175.0] — 2026-12-02
+
+- CREW-4142 A repository can list additional projects, and a ticket from one of them gets a worktree named with its own project's prefix; `crew repos list` shows them.
+
 ## [0.174.3] — 2026-12-02
 
 - CREW-4098 A hybrid ticket that no ship holds now goes to the operator when a seat parks it or QA verifies it, instead of to the person who filed it.
