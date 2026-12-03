@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRoster, crewLabel, isHold, holdIds, memberByIdentity, rosterMarkdown } from '../src/roster.ts';
+import { buildRoster, peopleOf, crewLabel, isHold, holdIds, memberByIdentity, rosterMarkdown } from '../src/roster.ts';
 
 const CONFIGURED = [
   { id: 'dev-1', role: 'Dev', kind: 'seat' as const },
@@ -61,6 +61,9 @@ test('the roster block names the running seat and marks it', () => {
   assert.match(md, /You are \*\*Robin \(Dev\)\*\*/);
   assert.match(md, /\| dev \| Robin \(Dev\)  ← you \| `dev-1` \|/);
   assert.match(md, /Not crew — these are holds/);
+  // ISSUE-4155: the one exception a seat reads before the lane skill
+  assert.match(md.replace(/\n/g, ' '), /except a `needs_info` ticket parked to that person, which is theirs only until they reply/);
+  assert.doesNotMatch(md, /whatever its status/);
 });
 
 test('a Crew row linked to an account resolves from that identity id (CREW-1304)', () => {
@@ -108,4 +111,33 @@ test('the roster block states who decides a ticket, with and without an operator
   const b = rosterMarkdown(noOp, 'dev-1');
   assert.match(b, /no operator hold/);
   assert.ok(!/The \*\*operator\*\*/.test(b));
+});
+
+test('peopleOf: a hold that is another ship\'s agent or release row is not a person; the operator is (ISSUE-4155)', () => {
+  const rows = [
+    { id: 'op', user_id: 'ident-op', ship_id: 's1' },
+    { id: 'person', user_id: 'ident-p' },
+    { id: 'agent', agent_id: 'a1', ship_id: 's2' },
+    { id: 'release', ship_id: 's2' },
+    { id: 'dev-1', agent_id: 'a2' },
+  ];
+  const roster = buildRoster([
+    { id: 'op', role: 'Operator', kind: 'hold' },
+    { id: 'agent', role: '', kind: 'hold' },
+    { id: 'release', role: '', kind: 'hold' },
+    { id: 'dev-1', role: 'Dev', kind: 'seat' },
+  ], rows);
+  const { people, identities } = peopleOf(roster, rows);
+  assert.deepEqual([...people].sort(), ['op', 'person']);
+  assert.equal(identities.get('ident-p'), 'person');
+});
+
+test('buildingSeatIds: this ship\'s dev and design seats plus any seat linked to the same agents (ISSUE-4155)', async () => {
+  const { buildingSeatIds } = await import('../src/roster.ts');
+  const rows = [
+    { id: 'dev-1', agent_id: 'a-dev' }, { id: 'studio-dev', agent_id: 'a-dev' },
+    { id: 'qa-1', agent_id: 'a-qa' }, { id: 'studio-qa', agent_id: 'a-qa' }, { id: 'p' },
+  ];
+  assert.deepEqual([...buildingSeatIds(rows, { dev: 'dev-1', qa: 'qa-1' })].sort(), ['dev-1', 'studio-dev']);
+  assert.deepEqual([...buildingSeatIds([{ id: 'dev-1' }], { dev: 'dev-1' })], ['dev-1']);
 });

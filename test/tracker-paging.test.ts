@@ -76,6 +76,7 @@ test('the scoped query never fetches new, manual, project-less or person-assigne
     ticket({ id: 'h-agent', issue_id: 'ISSUE-ha', status: 'accepted', project_id: 'hyb', assignee_id: SEATS.dev }),
     ticket({ id: 'h-person', issue_id: 'ISSUE-hp', status: 'accepted', project_id: 'hyb', assignee_id: 'a-person' }),
     ticket({ id: 'h-ver', issue_id: 'ISSUE-hv', status: 'verified', project_id: 'hyb', assignee_id: 'a-person' }),
+    ticket({ id: 'h-parked', issue_id: 'ISSUE-hk', status: 'needs_info', project_id: 'hyb', assignee_id: 'a-person' }),
     ticket({ id: 'tri', issue_id: 'ISSUE-tri', status: 'new', project_id: 'auto', assignee_id: SEATS.triage }),
   ]);
   try {
@@ -83,10 +84,10 @@ test('the scoped query never fetches new, manual, project-less or person-assigne
     const agents = new Set([SEATS.dev]);
     const ids = async (triageSeat?: string) =>
       (await tracker.openTickets({ modes, agentAssignees: agents, triageSeat })).map((t) => t.id).sort();
-    assert.deepEqual(await ids(), ['a', 'h-agent', 'h-ver', 'unknown']);
+    assert.deepEqual(await ids(), ['a', 'h-agent', 'h-parked', 'h-ver', 'unknown']);
     f.listCalls.length = 0;
-    assert.deepEqual(await ids(SEATS.triage), ['a', 'h-agent', 'h-ver', 'tri', 'unknown']);
-    assert.ok(f.listCalls.length <= 4, `a fixed number of requests, got ${f.listCalls.length}`);
+    assert.deepEqual(await ids(SEATS.triage), ['a', 'h-agent', 'h-parked', 'h-ver', 'tri', 'unknown']);
+    assert.ok(f.listCalls.length <= 5, `a fixed number of requests, got ${f.listCalls.length}`);
   } finally { await f.stop(); }
 });
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  selectRole, roleHasWork, roleTopRank, sliceFor, qaSlice, buildingSlice, actionableSummary, rankedCandidates,
+  selectRole, roleHasWork, roleTopRank, sliceFor, qaSlice, buildingSlice, actionableSummary, rankedCandidates, parkReplyAt,
 } from '../src/select.ts';
 import type { SelectionInput } from '../src/select.ts';
 import type { Ticket } from '../src/tracker.ts';
@@ -369,4 +369,129 @@ test('a fixed or qa ticket with an unresolved blocker is not a QA candidate; it 
   // Blocker closed: the sweep's set no longer names them.
   const cleared = input({ tickets: ts.slice(0, 2), blocked: new Set() });
   assert.deepEqual(rankedCandidates('qa', cleared).map((t) => t.id).sort(), ['f', 'q']);
+});
+
+// ISSUE-4155: a person's reply on a parked ticket wakes the lane that asked
+const reply = (ticket_id: string, team_member_id: string, created_at = '2026-08-24T00:00:00Z') =>
+  ({ id: `c-${ticket_id}-${team_member_id}`, ticket_id, team_member_id, created_at, body: 'done' }) as unknown as import('../src/tracker.ts').Comment;
+
+test('a hold\'s reply on a needs_info ticket assigned to that hold wakes dev; no reply or a seat\'s reply does not', () => {
+  const t = T({ id: 'p', issue_id: 'ISSUE-1', status: 'needs_info', assignee_id: 'hold-1' });
+  const asked = reply('p', 'dev-1', '2025-01-01T00:00:00Z');
+  assert.equal(roleHasWork('dev', input({ tickets: [t], comments: [asked, reply('p', 'hold-1')] })).hasWork, true);
+  assert.equal(roleHasWork('dev', input({ tickets: [t] })).hasWork, false);
+  assert.equal(roleHasWork('dev', input({ tickets: [t], comments: [reply('p', 'qa-1')] })).hasWork, false);
+  assert.equal(roleHasWork('dev', input({ tickets: [t], comments: [reply('p', 'hold-1', '2025-01-01T00:00:00Z')] })).hasWork, false);
+});
+
+test('hybrid: a person\'s reply on a parked ticket wakes dev whoever it is assigned to; a live other ship\'s ticket does not', () => {
+  const mk = (extra: Partial<Ticket>) => T({ id: 'p', issue_id: 'ISSUE-1', status: 'needs_info', project_id: 'ph', ...extra });
+  const wake = (t: Ticket, ships?: SelectionInput['ships']) =>
+    roleHasWork('dev', { ...mode([t], 'dev'), comments: [reply('p', 'dev-1', '2025-01-01T00:00:00Z'), reply('p', 'hold-1')], ships }).hasWork;
+  assert.equal(wake(mk({ assignee_id: 'hold-1' })), true);
+  assert.equal(wake(mk({})), true);
+  const now = Date.parse('2026-08-24T00:01:00Z');
+  const ships = { myShipId: 'me', now, rows: [{ id: 'other', last_seen: '2026-08-24T00:00:30Z' }] } as SelectionInput['ships'];
+  assert.equal(wake(mk({ assignee_id: 'hold-1', held_by_ship_id: 'me' } as Partial<Ticket>), ships), true);
+  assert.equal(wake(mk({ assignee_id: 'hold-1', held_by_ship_id: 'other' } as Partial<Ticket>), ships), false);
+  // a manual project still never wakes
+  assert.equal(roleHasWork('dev', { ...mode([mk({ project_id: 'pm', assignee_id: 'hold-1' })], 'dev'), comments: [reply('p', 'dev-1', '2025-01-01T00:00:00Z'), reply('p', 'hold-1')] }).hasWork, false);
+});
+
+test('an accepted or in_progress ticket assigned to a hold stays excluded, comments or not', () => {
+  for (const status of ['accepted', 'in_progress']) {
+    const t = T({ id: 'p', issue_id: 'ISSUE-1', status, assignee_id: 'hold-1' });
+    assert.equal(roleHasWork('dev', input({ tickets: [t], comments: [reply('p', 'dev-1', '2025-01-01T00:00:00Z'), reply('p', 'hold-1')] })).hasWork, false, status);
+    assert.equal(roleHasWork('dev', input({ tickets: [t] })).hasWork, false, status);
+  }
+});
+
+const uiReply = (ticket_id: string, created_by_id: string, created_at = '2026-08-24T00:00:00Z') =>
+  ({ id: `u-${ticket_id}-${created_at}`, ticket_id, team_member_id: null, created_by_id, created_at, body: 'done' }) as unknown as import('../src/tracker.ts').Comment;
+const who = { people: new Set(['hold-1']), identities: new Map([['ident-1', 'hold-1']]) };
+const parkedOnHold = (extra: Partial<Ticket> = {}) => T({ id: 'p', issue_id: 'ISSUE-1', status: 'needs_info', assignee_id: 'hold-1', ...extra });
+const candidateIds = (i: SelectionInput) => rankedCandidates('dev', i).map((t) => t.id);
+
+test('a reply typed in the app (no team_member_id) wakes dev and is something dev can be started on', () => {
+  const i = input({ tickets: [parkedOnHold()], comments: [reply('p', 'dev-1', '2025-01-01T00:00:00Z'), uiReply('p', 'ident-1')], ...who });
+  assert.equal(roleHasWork('dev', i).hasWork, true);
+  assert.deepEqual(candidateIds(i), ['p']);
+  const stranger = input({ tickets: [parkedOnHold()], comments: [uiReply('p', 'ident-nobody')], ...who });
+  assert.equal(roleHasWork('dev', stranger).hasWork, false);
+  const publicReply = input({ tickets: [parkedOnHold()], comments: [{ ...uiReply('p', 'ident-1'), is_public_reply: true }], ...who });
+  assert.equal(roleHasWork('dev', publicReply).hasWork, false);
+});
+
+test("another ship's agent, listed as a hold here, is not a person", () => {
+  const i = input({
+    tickets: [parkedOnHold()], comments: [reply('p', 'studio-dev')],
+    holds: new Set(['hold-1', 'studio-dev']), ...who,
+  });
+  assert.equal(roleHasWork('dev', i).hasWork, false);
+  assert.deepEqual(candidateIds(i), []);
+  // a needs_info ticket an agent hold is driving stays theirs even after a person comments
+  const driven = input({
+    tickets: [parkedOnHold({ assignee_id: 'studio-dev' })], comments: [uiReply('p', 'ident-1')],
+    holds: new Set(['hold-1', 'studio-dev']), ...who,
+  });
+  assert.equal(roleHasWork('dev', driven).hasWork, false);
+});
+
+test('an answered question stays startable after the watermark passes, until a seat comments again', () => {
+  const asked = reply('p', 'dev-1', '2025-01-01T00:00:00Z');
+  const answered = uiReply('p', 'ident-1', '2025-01-02T00:00:00Z');
+  const waiting = input({ tickets: [parkedOnHold()], comments: [asked, answered], ...who });
+  assert.equal(roleHasWork('dev', waiting).hasWork, true);
+  assert.deepEqual(candidateIds(waiting), ['p']);
+  const reparked = input({ tickets: [parkedOnHold()], comments: [asked, answered, reply('p', 'dev-1', '2025-01-03T00:00:00Z')], ...who });
+  assert.equal(roleHasWork('dev', reparked).hasWork, false);
+  assert.deepEqual(candidateIds(reparked), []);
+  // an old note on a ticket no seat ever asked about is not an answer
+  assert.equal(roleHasWork('dev', input({ tickets: [parkedOnHold()], comments: [answered], ...who })).hasWork, false);
+  // a dependency still unresolved keeps it parked
+  assert.equal(roleHasWork('dev', { ...waiting, blocked: new Set(['p']) }).hasWork, false);
+});
+
+test('only a building lane\'s own question makes a person\'s reply startable (ISSUE-4155)', () => {
+  const answer = uiReply('p', 'ident-1', '2025-01-02T00:00:00Z');
+  const asked = (seat: string) => reply('p', seat, '2025-01-01T00:00:00Z');
+  const run = (comments: SelectionInput['comments'], extra: Partial<SelectionInput> = {}) =>
+    input({ tickets: [parkedOnHold({ assignee_id: undefined, needs_planning: true } as Partial<Ticket>)], comments, ...who, ...extra });
+  // triage parked an unaccepted report; the operator answers in the app
+  const triage = run([asked('triage-1'), answer], { seats: { dev: 'dev-1', design: 'design-1', qa: 'qa-1', triage: 'triage-1' } });
+  assert.deepEqual(candidateIds(triage), []);
+  // QA's park
+  assert.deepEqual(candidateIds(run([asked('qa-1'), answer])), []);
+  // a person's own note, no seat ever asked
+  assert.deepEqual(candidateIds(run([answer])), []);
+  // control: dev asked
+  assert.deepEqual(candidateIds(run([asked('dev-1'), answer])), ['p']);
+  // another ship's dev seat counts as the asking lane
+  assert.deepEqual(candidateIds(run([asked('studio-dev'), answer], { buildingSeats: new Set(['dev-1', 'studio-dev']) })), ['p']);
+});
+
+const parkedAt = (actor_kind: string, occurred_at = '2025-01-01T00:00:00Z') =>
+  ({ record_id: 'p', to: 'needs_info', occurred_at, actor_kind, actor_id: null, actor_name: null, actor_record_id: null });
+
+test('a ticket a person moved to needs_info starts no builder, whatever a seat said earlier (ISSUE-4155)', () => {
+  const comments = [reply('p', 'dev-1', '2025-01-01T00:00:00Z'), uiReply('p', 'ident-1', '2025-01-02T00:00:00Z')];
+  const run = (statusChanges: SelectionInput['statusChanges']) => input({ tickets: [parkedOnHold()], comments, statusChanges, ...who });
+  assert.equal(roleHasWork('dev', run([parkedAt('user')])).hasWork, false);
+  assert.deepEqual(candidateIds(run([parkedAt('user')])), []);
+  assert.deepEqual(candidateIds(run([parkedAt('agent')])), ['p']);
+  // only the newest move into needs_info counts, in either order
+  const newer = parkedAt('agent', '2025-01-01T12:00:00Z');
+  assert.deepEqual(candidateIds(run([parkedAt('user'), newer])), ['p']);
+  assert.deepEqual(candidateIds(run([newer, parkedAt('user')])), ['p']);
+});
+
+test('a reply this ship is backing off from neither wakes nor starts dev; other tickets still do (ISSUE-4155)', () => {
+  const i = input({
+    tickets: [parkedOnHold(), T({ id: 'q', issue_id: 'ISSUE-2', status: 'accepted' })],
+    comments: [reply('p', 'dev-1', '2025-01-01T00:00:00Z'), uiReply('p', 'ident-1', '2025-01-02T00:00:00Z')],
+    parkBackedOff: (id, at) => id === 'p' && at === '2025-01-02T00:00:00Z',
+    ...who,
+  });
+  assert.deepEqual(candidateIds(i), ['q']);
+  assert.equal(parkReplyAt('dev', { ...i, parkBackedOff: undefined }).get('p'), '2025-01-02T00:00:00Z');
 });

@@ -13,7 +13,7 @@
 
 import { rankScalar, compareRank, NOTHING_ACTIONABLE } from './priority.ts';
 import { DEFAULT_CONTRACT, type Contract } from './contract.ts';
-import type { Ticket, Comment } from './tracker.ts';
+import type { Ticket, StatusChange, Comment } from './tracker.ts';
 import type { RoleName } from './config.ts';
 import type { ShipRow } from './tracker.ts';
 import { isAutomatic, withinWorkMode, type WorkModes } from './work-mode.ts';
@@ -28,6 +28,24 @@ export interface SelectionInput {
   blocked: Set<string>;
   /** Crew rows that mean HANDS OFF — a person is driving that ticket. */
   holds: Set<string>;
+  /**
+   * Crew rows that are PEOPLE, a narrower set than `holds`, which also lists
+   * other ships' agents (ISSUE-4155; `roster.ts#peopleOf`). Absent (tests)
+   * reads every hold as a person.
+   */
+  people?: Set<string>;
+  /**
+   * Crew rows of every ship's dev and design seats (ISSUE-4155), so a question
+   * another ship's builder asked counts as the building lane's own. Absent
+   * (tests) reads this ship's dev and design seats only.
+   */
+  buildingSeats?: Set<string>;
+  /** Signed-in identity -> Crew row, for a comment typed in the app, which carries no `team_member_id`. */
+  identities?: Map<string, string>;
+  /** Status moves from the event log, to tell a person's own park from a seat's (ISSUE-4155). */
+  statusChanges?: StatusChange[];
+  /** True while this ship is backing off from a person's reply (`noop-runs.ts`, ISSUE-4155). */
+  parkBackedOff?: (ticketId: string, replyAt: string) => boolean;
   /** Seat id per role, for the roles this ship crews. */
   seats: Partial<Record<RoleName, string>>;
   /** Roles the operator has paused. */
@@ -139,6 +157,83 @@ function notHeldByOtherShip(slice: Ticket[], i: SelectionInput): Ticket[] {
   return slice.filter((t) => !heldByOtherShip(t, a));
 }
 
+/** Whether the newest logged move of `ticketId` into `needsHuman` was a person's own. */
+function parkedByPerson(ticketId: string, needsHuman: string, i: SelectionInput): boolean {
+  let latest: StatusChange | undefined;
+  for (const c of i.statusChanges ?? []) {
+    if (c.record_id !== ticketId || c.to !== needsHuman) continue;
+    if (!latest || c.occurred_at > latest.occurred_at) latest = c;
+  }
+  return latest?.actor_kind === 'user';
+}
+
+/** The reply each answered park would be started on, by ticket id (ISSUE-4155). */
+export function parkReplyAt(role: RoleName, i: SelectionInput): Map<string, string> {
+  if (role !== 'dev' && role !== 'design') return new Map();
+  return new Map(answeredParks(role, i).map((p) => [p.ticket.id, p.reply]));
+}
+
+/**
+ * Parked tickets a person has answered (ISSUE-4155): `needs_info`, left with
+ * nobody, this seat or a person (never an agent's hold), whose newest crew or
+ * person comment is a person's. It counts while that reply is newer than the
+ * watermark, and after that for as long as an earlier seat comment (the
+ * question) shows it answers something, so a reply that lost the cycle to
+ * another ticket is not forgotten. The seat's next comment clears it.
+ *
+ * Only a building lane's own question counts: the newest seat comment before
+ * the reply must be a dev or design seat's (any ship's, `buildingSeats`). A
+ * triage park (a report nobody accepted), a QA park and a person's own note
+ * with no seat ever asking are not answers to a builder, so they neither wake
+ * nor start one; a person decides those.
+ *
+ * A ticket a person moved to `needs_info` themselves (the newest such move in
+ * the event log has a `user` actor) was not parked by a seat, so a note on it
+ * starts nothing. A reply this ship already ran on to no effect is left out
+ * until its back-off passes, or for good until a newer reply.
+ *
+ * Returns each ticket with the time of the reply it is answered by.
+ *
+ * These both wake the role and are its candidates: a wake with nothing to
+ * start runs no agent. A hybrid project filters on assignee for ordinary work
+ * only, so a parked ticket is in scope here whoever holds it.
+ */
+function answeredParks(role: 'dev' | 'design', i: SelectionInput): Array<{ ticket: Ticket; reply: string }> {
+  const me = i.seats[role];
+  const people = i.people ?? i.holds;
+  const needsHuman = (i.contract ?? DEFAULT_CONTRACT).statuses.needsHuman;
+  const builders = i.buildingSeats ?? new Set([i.seats.dev, i.seats.design].filter((s): s is string => !!s));
+  const slice = withinWorkMode(
+    notInStoppedRepo(notHeldByOtherShip(sliceFor(i.tickets, role), i), i),
+    i.workModes,
+    { parkedReplies: true },
+  );
+  return slice.flatMap((t) => {
+    if (t.status !== needsHuman || i.blocked.has(t.id)) return [];
+    if (t.assignee_id && t.assignee_id !== me && !people.has(t.assignee_id)) return [];
+    let reply = '';
+    let firstCrew = '';
+    let lastCrew = '';
+    let lastCrewAuthor = '';
+    for (const c of i.comments) {
+      if (c.ticket_id !== t.id || c.is_public_reply === true) continue;
+      const author = c.team_member_id ?? (c.created_by_id ? i.identities?.get(c.created_by_id) : undefined);
+      if (author && people.has(author)) {
+        if (c.created_at > reply) reply = c.created_at;
+      } else if (c.team_member_id) {
+        if (!firstCrew || c.created_at < firstCrew) firstCrew = c.created_at;
+        if (c.created_at > lastCrew) { lastCrew = c.created_at; lastCrewAuthor = c.team_member_id; }
+      }
+    }
+    if (!reply || lastCrew > reply) return [];
+    if (parkedByPerson(t.id, needsHuman, i)) return [];
+    if (!builders.has(lastCrewAuthor)) return [];
+    if (!(reply > i.watermark || (!!firstCrew && firstCrew < reply))) return [];
+    if (i.parkBackedOff?.(t.id, reply)) return [];
+    return [{ ticket: t, reply }];
+  });
+}
+
 /**
  * Everything the poll would wake a BUILDING role for.
  *
@@ -210,8 +305,11 @@ export function buildingRoleHasWork(
       !isHeld(t, i.holds),
   ).length;
 
-  if (startable.length > 0 || newComments > 0 || unassigned > 0 || resumable > 0) {
+  const answered = answeredParks(role, i).length;
+
+  if (answered > 0 || startable.length > 0 || newComments > 0 || unassigned > 0 || resumable > 0) {
     const parts: string[] = [];
+    if (answered) parts.push(`${answered} answered park(s)`);
     if (startable.length) parts.push(`${startable.length} startable`);
     if (newComments) parts.push(`${newComments} new comment(s)`);
     if (unassigned) parts.push(`${unassigned} unassigned in_progress`);
@@ -292,12 +390,13 @@ export function roleCandidates(role: RoleName, i: SelectionInput): Ticket[] {
   if (role === 'pair') return [];
   const me = i.seats[role];
   if (!me) return [];
-  return withinWorkMode(notInStoppedRepo(notHeldByOtherShip(sliceFor(i.tickets, role), i), i), i.workModes).filter(
+  const open = withinWorkMode(notInStoppedRepo(notHeldByOtherShip(sliceFor(i.tickets, role), i), i), i.workModes).filter(
     (t) =>
       (((t.status === 'accepted' || t.status === 'blocked') && !i.blocked.has(t.id)) ||
         (t.status === 'in_progress' && (t.assignee_id === me || !t.assignee_id))) &&
       !isHeld(t, i.holds),
   );
+  return [...open, ...answeredParks(role, i).map((p) => p.ticket)];
 }
 
 /**

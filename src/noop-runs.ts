@@ -36,6 +36,12 @@ export interface NoopEntry {
   lastAt: number;
   /** Epoch ms before which the ticket is not started again. */
   nextAt: number;
+  /**
+   * Set for a run on an answered park (ISSUE-4155): the time of the person's
+   * reply. The entry holds back only that reply; a newer one, or the ticket
+   * leaving the park, is not held back by it.
+   */
+  reply?: string;
 }
 export type NoopState = Record<string, NoopEntry>;
 
@@ -59,10 +65,15 @@ function writeNoopRuns(stateDir: string, state: NoopState): void {
   renameSync(`${file}.tmp`, file);
 }
 
-/** True while the ticket is inside its back-off window. */
-export function noopBackedOff(stateDir: string, recordId: string, now: number = Date.now()): boolean {
+/**
+ * True while the ticket is inside its back-off window. Pass `reply` to ask about
+ * an answered park; without it only an ordinary run's window counts.
+ */
+export function noopBackedOff(stateDir: string, recordId: string, now: number = Date.now(), reply?: string): boolean {
   const e = readNoopRuns(stateDir)[recordId];
-  return e !== undefined && now < e.nextAt;
+  if (e === undefined) return false;
+  if (e.reply === undefined ? reply !== undefined : reply === undefined || reply > e.reply) return false;
+  return now < e.nextAt;
 }
 
 export interface NoopVerdict {
@@ -73,13 +84,16 @@ export interface NoopVerdict {
 }
 
 /** Records one more run that changed nothing and says what to do about it. */
-export function recordNoopRun(stateDir: string, recordId: string, repeats: number, now: number = Date.now()): NoopVerdict {
+export function recordNoopRun(stateDir: string, recordId: string, repeats: number, now: number = Date.now(), reply?: string): NoopVerdict {
   const state = readNoopRuns(stateDir);
-  const count = (state[recordId]?.count ?? 0) + 1;
-  const nextAt = now + NOOP_DELAYS_MS[Math.min(count, NOOP_DELAYS_MS.length) - 1]!;
-  state[recordId] = { count, lastAt: now, nextAt };
+  const prior = state[recordId];
+  const count = (prior && prior.reply === reply ? prior.count : 0) + 1;
+  const bounce = count >= repeats;
+  // A park has nobody to bounce to, it is already a person's: the last run stops that reply for good.
+  const nextAt = reply !== undefined && bounce ? Number.MAX_SAFE_INTEGER : now + NOOP_DELAYS_MS[Math.min(count, NOOP_DELAYS_MS.length) - 1]!;
+  state[recordId] = { count, lastAt: now, nextAt, ...(reply !== undefined ? { reply } : {}) };
   writeNoopRuns(stateDir, state);
-  return { count, nextAt, bounce: count >= repeats };
+  return { count, nextAt, bounce };
 }
 
 /** Forgets a ticket's record: it moved, or a person took it back. */
@@ -97,6 +111,11 @@ export function noopAttentionMessage(tag: string, role: string, count: number, n
   const next = waitingOnPerson ? 'waiting on a person to answer before it is picked up again' : `next attempt in about ${mins} minutes`;
   return `${tag}: ${role} run ended ${count} time${count === 1 ? '' : 's'} in a row with nothing pushed and no hand-off; ${next}` +
     (lastComment ? `. Its last comment: ${lastComment.slice(0, 300)}` : '');
+}
+
+export function noopParkStoppedNote(count: number): string {
+  return `${NOOP_BOUNCED_MARKER}\n\n${count} consecutive runs started on the latest reply to this parked ticket changed nothing, so the crew stopped starting more. ` +
+    'The ticket stays where it is. To have it picked up again, reply again in a comment.';
 }
 
 export function noopBounceComment(count: number, lastComment: string | null): string {
@@ -132,6 +151,8 @@ export interface SettleNoopOptions {
   columns: { status: string; assignee: string };
   statuses: { building: string; needsHuman: string };
   repeats: number;
+  /** Set when the run was started on an answered park (ISSUE-4155): the time of the person's reply. */
+  parkReply?: string;
   /** CREW-3774: puts a ticket whose `build_failed` hand-back was answered with no change back at `verified`; true when it did, which is not a no-op run. */
   restoreVerified?: (after: Ticket) => Promise<boolean>;
   raise: (item: ShipAttentionItem) => Promise<unknown> | void;
@@ -139,7 +160,44 @@ export interface SettleNoopOptions {
   now?: number;
 }
 
-export type NoopSettlement = 'progress' | 'backoff' | 'bounced';
+export type NoopSettlement = 'progress' | 'backoff' | 'bounced' | 'stopped';
+
+/** What settling a run on an answered park needs: no branch tips, no bounce target. */
+export type ParkRunOptions = Pick<SettleNoopOptions, 'tracker' | 'stateDir' | 'role' | 'ticketId' | 'before' | 'runStart' | 'memberId' | 'repeats' | 'raise' | 'clear' | 'now'> & {
+  columns: { status: string };
+  statuses: { needsHuman: string };
+};
+
+/**
+ * ISSUE-4155: a run on an answered park moved it when the ticket left the park or the seat said
+ * something. Neither means the next cycle would hand out the very same reply again.
+ */
+export async function settleParkRun(o: ParkRunOptions, reply: string): Promise<NoopSettlement> {
+  const after = await o.tracker.ticket(o.ticketId);
+  let commented = false;
+  try {
+    commented = (await o.tracker.comments())
+      .some((c) => c.ticket_id === o.ticketId && c.team_member_id === o.memberId && c.created_at >= o.runStart);
+  } catch { /* unread comments count as silence: backing off is the safe side */ }
+  const key = noopRunsKey(o.before.issue_id);
+  if (commented || after[o.columns.status] !== o.statuses.needsHuman) {
+    clearNoopRuns(o.stateDir, o.ticketId);
+    o.clear(key);
+    return 'progress';
+  }
+  const verdict = recordNoopRun(o.stateDir, o.ticketId, o.repeats, o.now, reply);
+  if (!verdict.bounce) {
+    const tag = o.before.issue_tag ?? o.before.issue_id;
+    await o.raise({
+      kind: 'noop_runs', key, since: new Date().toISOString(),
+      message: noopAttentionMessage(tag, o.role, verdict.count, verdict.nextAt, null),
+    });
+    return 'backoff';
+  }
+  if (o.memberId) await o.tracker.postEvent(o.ticketId, noopParkStoppedNote(verdict.count), o.memberId, 'noop_bounced').catch(() => undefined);
+  o.clear(key);
+  return 'stopped';
+}
 
 /**
  * Called when a building run ends without being killed. A run that moved the ticket
@@ -147,6 +205,7 @@ export type NoopSettlement = 'progress' | 'backoff' | 'bounced';
  * record; one that did none of those is recorded and backs the ticket off or bounces it.
  */
 export async function settleNoopRun(o: SettleNoopOptions): Promise<NoopSettlement> {
+  if (o.parkReply !== undefined) return settleParkRun(o, o.parkReply);
   const tag = o.before.issue_tag ?? o.before.issue_id;
   const after = await o.tracker.ticket(o.ticketId);
   // CREW-3101: the design lane's hand-off is a flag plus a comment, never a push or a status change.

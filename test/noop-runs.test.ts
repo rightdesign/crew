@@ -116,3 +116,50 @@ test('a no-op on a ticket waiting for a person does not promise a next attempt',
   assert.match(s.raised[0]!.message, /waiting on a person/);
   assert.doesNotMatch(s.raised[0]!.message, /next attempt/);
 });
+
+// ISSUE-4155: a run started on an answered park that leaves it unanswered
+function parkSetup(afterPatch: Partial<Ticket> = {}, seatCommented = false) {
+  const s = setup();
+  const before = { ...s.opts.before, status: 'needs_info', assignee_id: 'op' } as Ticket;
+  s.opts.before = before;
+  s.opts.parkReply = '2026-11-03T05:00:00Z';
+  s.opts.tracker.ticket = async () => ({ ...before, ...afterPatch }) as Ticket;
+  s.opts.tracker.comments = async () => (seatCommented
+    ? [{ id: 'c', ticket_id: 'rec', team_member_id: 'dev', body: 'still need the name', created_at: '2026-11-03T05:30:00Z' }]
+    : []) as Comment[];
+  return s;
+}
+
+test('a silent run on an answered park backs off, then stops until a newer reply', async () => {
+  const s = parkSetup();
+  const reply = s.opts.parkReply!;
+  assert.equal(await settleNoopRun(s.opts), 'backoff');
+  assert.equal(noopBackedOff(s.stateDir, 'rec', Date.now(), reply), true);
+  assert.equal(noopBackedOff(s.stateDir, 'rec', Date.now() + 6 * MIN, reply), false);
+  assert.equal(await settleNoopRun(s.opts), 'stopped');
+  assert.equal(noopBackedOff(s.stateDir, 'rec', Date.now() + 365 * 24 * 60 * MIN, reply), true);
+  // a newer reply is a new question to answer
+  assert.equal(noopBackedOff(s.stateDir, 'rec', Date.now(), '2026-11-04T00:00:00Z'), false);
+  // the entry holds back only the reply, not the ticket once it moves on
+  assert.equal(noopBackedOff(s.stateDir, 'rec'), false);
+  // the ticket stays with the person: no status or assignee write, one note saying so
+  assert.deepEqual(s.writes, []);
+  assert.equal(s.events.length, 1);
+  assert.match(s.events[0]!, /reply again/i);
+  assert.ok(s.cleared.includes(noopRunsKey('CREW-9')));
+});
+
+test('a newer reply starts the count again', async () => {
+  const s = parkSetup();
+  assert.equal(await settleNoopRun(s.opts), 'backoff');
+  s.opts.parkReply = '2026-11-04T00:00:00Z';
+  assert.equal(await settleNoopRun(s.opts), 'backoff');
+});
+
+test('resuming or answering a parked ticket clears the record', async () => {
+  for (const [patch, commented] of [[{ status: 'in_progress' }, false], [{}, true]] as Array<[Partial<Ticket>, boolean]>) {
+    const s = parkSetup(patch, commented);
+    assert.equal(await settleNoopRun(s.opts), 'progress');
+    assert.deepEqual(readNoopRuns(s.stateDir), {});
+  }
+});

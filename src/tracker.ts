@@ -281,7 +281,8 @@ export function actionableStatuses(c: Contract): string[] {
  *   statuses; plus the pre-acceptance ones assigned to the triage seat when
  *   this ship has one;
  * - hybrid projects: the actionable statuses assigned to a Crew row linked to an
- *   agent, and verified tickets whoever holds them (a release treats them like
+ *   agent, and parked and verified tickets whoever holds them (a person's
+ *   reply resumes a parked one, ISSUE-4155; a release treats verified ones like
  *   an automatic one);
  * - manual projects and tickets with no project: never.
  *
@@ -309,7 +310,7 @@ export function scopedTicketQueries(c: Contract, scope: TicketScope): Filter[][]
         { columnName: assignee, operator: 'IN', value: [...scope.agentAssignees] },
       ]);
     }
-    out.push([{ columnName: project, operator: 'IN', value: hybrid }, { columnName: status, operator: 'EQ', value: c.statuses.verified }]);
+    out.push([{ columnName: project, operator: 'IN', value: hybrid }, { columnName: status, operator: 'IN', value: [c.statuses.needsHuman, c.statuses.verified] }]);
   }
   return out;
 }

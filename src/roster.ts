@@ -65,7 +65,11 @@ export function crewLabel(m: CrewMember | undefined): string | null {
   return `${m.name} (${m.role})`;
 }
 
-/** A ticket assigned to a hold is off limits to every seat, whatever its status. */
+/**
+ * A ticket assigned to a hold is off limits to every seat. The one exception is
+ * a `needs_info` ticket parked to that person: theirs only until they reply
+ * (ISSUE-4155).
+ */
 export function isHold(roster: Roster, id: string | null | undefined): boolean {
   if (!id) return false;
   return roster.get(id)?.kind === 'hold';
@@ -86,6 +90,46 @@ export function seats(roster: Roster): CrewMember[] {
 
 export function holds(roster: Roster): CrewMember[] {
   return [...roster.values()].filter((m) => m.kind === 'hold');
+}
+
+/**
+ * Which Crew rows are people, and the signed-in identity behind each
+ * (ISSUE-4155). Holds list every row that is not one of this ship's seats, so
+ * other ships' agents are among them: a row linked to an Agent, or to a ship
+ * with no member, is a machine's (the test `connect` applies, CREW-2423). The
+ * operator is always a person.
+ */
+export function peopleOf(
+  roster: Roster,
+  crewRows: Array<{ id: string; agent_id?: string | null; ship_id?: string | null; user_id?: string | null }>,
+): { people: Set<string>; identities: Map<string, string> } {
+  const rows = new Map(crewRows.map((r) => [r.id, r]));
+  const people = new Set<string>();
+  const identities = new Map<string, string>();
+  for (const m of roster.values()) {
+    if (m.kind === 'seat') continue;
+    const r = rows.get(m.id);
+    const machine = !!r?.agent_id || (!!r?.ship_id && !r.user_id);
+    if (machine && m.role.toLowerCase() !== 'operator') continue;
+    people.add(m.id);
+    if (m.userId) identities.set(m.userId, m.id);
+  }
+  return { people, identities };
+}
+
+/**
+ * Crew rows of every ship's dev and design seats (ISSUE-4155). A role's seats
+ * on different ships share one Agents row (`agent_id`), so this ship's two
+ * building seats name the agents, and any Crew row linked to either is a
+ * building seat too. Without links, only this ship's own seats.
+ */
+export function buildingSeatIds(
+  crewRows: Array<{ id: string; agent_id?: string | null }>,
+  seats: Partial<Record<string, string>>,
+): Set<string> {
+  const own = [seats.dev, seats.design].filter((s): s is string => !!s);
+  const agents = new Set(crewRows.filter((r) => own.includes(r.id) && r.agent_id).map((r) => r.agent_id));
+  return new Set([...own, ...crewRows.filter((r) => r.agent_id && agents.has(r.agent_id)).map((r) => r.id)]);
 }
 
 /** Join the configured seats/holds to the Crew table's Name field. */
@@ -142,8 +186,9 @@ export function rosterMarkdown(roster: Roster, meId: string | null): string {
   lines.push(
     '',
     '**Not crew — these are holds.** A ticket assigned to any of them is off',
-    'limits to every seat, whatever its status: a person is driving it right',
-    'now. Their clearing `assignee_id` is what hands it back.',
+    'limits to every seat: a person is driving it right now, and their clearing',
+    '`assignee_id` is what hands it back. At every status, that is, except a',
+    '`needs_info` ticket parked to that person, which is theirs only until they reply.',
     '',
     '| | name | Crew row id |',
     '|---|---|---|',

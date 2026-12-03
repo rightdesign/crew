@@ -80,7 +80,7 @@ import { isUpgradeRequired, raiseFromUpgradeRequired } from './crew-floor.ts';
 import { discoverForRoute } from './pr-links.ts';
 import { briefMapFor } from './map-brief.ts';
 import { decideCycle, rosterFor, writeDigest, type CycleDecision } from './poll.ts';
-import { claimStatuses, rankedCandidates, withHoldCheck } from './select.ts';
+import { claimStatuses, parkReplyAt, rankedCandidates, withHoldCheck } from './select.ts';
 import { applyHoldReleases, shipIdByName, noteReaccepted, noteTakeover, originBranchSha } from './ship-affinity.ts';
 import { claimStillHeld, namesOf, resolveTopCandidate } from './claim.ts';
 import { markCrewAssistedAtLaunch } from './crew-assisted.ts';
@@ -1287,11 +1287,13 @@ async function runRoleAgentLocked(
   let ticketHint = decision.actionable.top?.issue_id;
   let ticketRepo = repoTargetFor(route, decision.actionable.top?.repo_id)?.name;
   let workingId = decision.actionable.top?.id ?? null;
+  let parkReply: string | undefined;
 
   if (role === 'dev' || role === 'design' || role === 'qa') {
     const seat = route.resolved?.seats[role];
     if (seat) {
       const candidates = rankedCandidates(role, decision.selectionInput);
+      const parkReplies = parkReplyAt(role, decision.selectionInput);
       const contract = decision.selectionInput.contract ?? DEFAULT_CONTRACT;
       // A Repos row made after `crew connect` is not in the resolved map yet (CREW-2885).
       await refreshUnknownRepos({ route, stateDir: ship.stateDir, fetchRows: () => tracker.repoRowsForMap(), tickets: candidates });
@@ -1334,7 +1336,7 @@ async function runRoleAgentLocked(
       // CREW-3037: the claim write is the arbiter, but re-read once before an agent is
       // started on it: a run on a ticket another ship holds is a full duplicate.
       if (role !== 'qa') {
-        const lost = await claimStillHeld(tracker, result.ticket, claimStatuses(role, contract).building, await tracker.claimAffinity());
+        const lost = await claimStillHeld(tracker, result.ticket, claimStatuses(role, contract).building, await tracker.claimAffinity(), contract.statuses.needsHuman);
         if (lost) {
           emit.warn(`${role} run refused: ${lost}`, { step: 'select', role });
           return;
@@ -1356,6 +1358,7 @@ async function runRoleAgentLocked(
       hooks?.ready(true);
       ticketHint = result.ticket.issue_id;
       workingId = result.ticket.id;
+      parkReply = parkReplies.get(result.ticket.id);
 
       const target = repoTargetFor(route, result.ticket.repo_id);
       ticketRepo = target?.name;
@@ -1434,7 +1437,7 @@ async function runRoleAgentLocked(
           settleNoop = async () => {
             await settleNoopRun({
               tracker, stateDir: ship.stateDir, role, ticketId: workingId!, before, tipBefore, tipAfter: branchProgress(route, before),
-              runStart, memberId, operatorId: route.resolved?.operator, columns: { status: col.status, assignee: col.assignee },
+              runStart, memberId, parkReply, operatorId: route.resolved?.operator, columns: { status: col.status, assignee: col.assignee },
               statuses: { building: tracker.contract.statuses.building, needsHuman: tracker.contract.statuses.needsHuman },
               repeats: ship.noopRunRepeats ?? DEFAULT_NOOP_REPEATS,
               restoreVerified: async (after) => {
@@ -1459,6 +1462,10 @@ async function runRoleAgentLocked(
     if (result.killed) {
       // CREW-2786: stopped at its wall-clock limit — hand back the way an orphaned run is.
       await postRunKilled(route, tracker, workingId, memberId, result.killed.limitMinutes, emit);
+      // ISSUE-4155: a park the stopped run never touched would be handed out again next cycle.
+      if (parkReply && settleNoop) {
+        try { await settleNoop(); } catch (e) { emit.warn(`could not settle a no-op run: ${(e as Error).message}`, { step: 'agent' }); }
+      }
     } else {
       // The hand-off guard runs first: a limit hit after the run already moved the ticket must
       // still get its push check and replay, then the role pauses.

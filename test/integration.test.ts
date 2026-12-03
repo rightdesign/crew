@@ -464,3 +464,46 @@ test('CREW-3453: the dev lane starts its ticket though 1100 newer `new` tickets 
     assert.equal(claim?.body.assignee_id, SEATS.dev);
   } finally { await t.stop(); }
 });
+
+test('ISSUE-4155: a reply typed in the app on a parked ticket starts the dev lane on it', async () => {
+  const rows = crewRows().map((r) => (r.id === OPERATOR ? { ...r, user_id: 'ident-op' } : r));
+  const t = await new FakeTracker()
+    .table(MODELS.crew, rows)
+    .table(MODELS.comments, [
+      { id: 'c1', ticket_id: 'p', team_member_id: SEATS.dev, created_at: '2026-08-01T00:00:00.000Z', body: 'Which one?' },
+      { id: 'c2', ticket_id: 'p', team_member_id: null, created_by_id: 'ident-op', created_at: '2026-08-02T00:00:00.000Z', body: 'The first.' },
+    ])
+    .table(MODELS.issues, [ticket({ id: 'p', issue_id: 'ISSUE-1', status: 'needs_info', assignee_id: OPERATOR })])
+    .start();
+  try {
+    const out = await ship(t).run('run', 'test/proj', '--role', 'dev');
+    assert.doesNotMatch(out, /skipped this cycle/);
+    assert.match(out, /agent run finished/);
+    // a resumption: the seat moves the ticket itself, the runner writes no status or assignee
+    assert.equal(t.row(MODELS.issues, 'p')?.status, 'needs_info');
+    assert.equal(t.row(MODELS.issues, 'p')?.assignee_id, OPERATOR);
+  } finally { await t.stop(); }
+});
+
+test('ISSUE-4155: a parked ticket the agent leaves alone is not started again, and the queue below it is worked', async () => {
+  const rows = crewRows().map((r) => (r.id === OPERATOR ? { ...r, user_id: 'ident-op' } : r));
+  const t = await new FakeTracker()
+    .table(MODELS.crew, rows)
+    .table(MODELS.comments, [
+      { id: 'c1', ticket_id: 'p', team_member_id: SEATS.dev, created_at: '2026-08-01T00:00:00.000Z', body: 'Which one?' },
+      { id: 'c2', ticket_id: 'p', team_member_id: null, created_by_id: 'ident-op', created_at: '2026-08-02T00:00:00.000Z', body: 'Hold on.' },
+    ])
+    .table(MODELS.issues, [
+      ticket({ id: 'p', issue_id: 'ISSUE-1', status: 'needs_info', assignee_id: OPERATOR, severity: 's1' }),
+      ticket({ id: 'q', issue_id: 'ISSUE-2', status: 'accepted', severity: 's3' }),
+    ])
+    .start();
+  try {
+    const s = ship(t);
+    await s.run('run', 'test/proj', '--role', 'dev');
+    assert.equal(t.row(MODELS.issues, 'q')?.status, 'accepted');
+    // the second cycle skips the parked ticket the agent left alone
+    await s.run('run', 'test/proj', '--role', 'dev');
+    assert.equal(t.row(MODELS.issues, 'q')?.status, 'in_progress');
+  } finally { await t.stop(); }
+});

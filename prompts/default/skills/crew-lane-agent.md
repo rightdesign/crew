@@ -73,7 +73,9 @@ Two things follow from the roster:
 
 - **A row the roster lists as a hold means HOLD.** A person is driving that
   ticket right now, directly or through an interactive session. Everywhere
-  below that says "a hold", read "any row the roster lists as a hold".
+  below that says "a hold", read "any row the roster lists as a hold". The
+  one exception is a `needs_info` ticket you parked to a hold: it is theirs
+  until they reply, and their reply hands it back to you (Step 1).
 - **Never assume a comment or edit under another crew member's name is
   yours.** The triage seat only classifies — it decides whether a ticket is
   approved and how urgent it is, and never builds anything.
@@ -164,7 +166,7 @@ reasoning behind a decision.
 Before picking up anything new, take the digest's "Step 1" table or, absent a
 digest, list Issues where `status` is `in_progress` or `needs_info` and
 `assignee_id` is your own id or null — and also every `needs_info` ticket
-regardless of assignee.
+regardless of assignee, including one assigned to a hold.
 
 **Filter that list to your lane first** (`needs_design == true` for design;
 `false` or unset for dev). Anything outside your lane drops out of every step
@@ -176,7 +178,10 @@ QA now. Don't reopen it, re-verify it or merge it.
 **A ticket assigned to a hold is an active hold: skip it entirely — do not
 read its worktree, do not `cd` into it, do not touch its branch.** This is
 checked before anything else in this step, and it applies at any status,
-`accepted` included.
+`accepted` included. **The one exception is a `needs_info` ticket you parked
+to that hold:** it is the hold's until a person has commented on it since your
+question, and from that comment on it is yours to resume (see the `needs_info`
+bullet below). With no such comment it stays off limits exactly as above.
 
 **A ticket assigned to another *lane* agent's row is not a hold.** A lane
 agent's row on an `accepted` ticket just means that agent filed or triaged
@@ -194,8 +199,14 @@ Then:
   planning flag cleared) with no comment from a person since your question →
   not an answer; follow "A parked ticket that comes back unanswered is not an
   answer" under Stopping.
-- A hold answered a blocking question on a `needs_info` ticket → resume
-  (Step 2) and set `status` back to `in_progress` yourself. The comment is
+- A hold answered a blocking question **you or another building seat asked** on
+  a `needs_info` ticket (assigned to that hold, to nobody, or to you) → resume (Step 2): set `assignee_id` to
+  yourself and `status` back to `in_progress` yourself, and continue from the
+  reply. A park triage or QA wrote, a ticket a person moved to `needs_info`
+  themselves, or a note a person left with no seat having asked, is not yours
+  to resume: leave it for a person. A reply that does not answer the question (a counter-question, a
+  partial answer) is not a resume: park again, to the same person, with the
+  open point restated. The comment is
   the answer; the operator does not also have to flip the status, and
   `needs_planning` stays as it is (only the operator clears it). Do not park
   the ticket again because the status was left alone.
@@ -298,8 +309,9 @@ session from re-entering the same ticket.
 `mode` column: `automatic` (lanes work tickets by status), `hybrid` (a lane
 considers a ticket only when it is assigned to an agent — a Crew row backed
 by an Agent, not a hold) or `manual` (no automation; a ticket with no project
-counts as manual). The digest already applies this; do not go looking for a
-ticket it leaves out. **One hand-off rule:** in a `hybrid` project, hand a
+counts as manual). A `needs_info` ticket stays listed whoever it is assigned
+to, so a person's reply on it can be seen (Step 1). The digest already applies
+this; do not go looking for a ticket it leaves out. **One hand-off rule:** in a `hybrid` project, hand a
 ticket to the next lane by assigning that lane's seat on this ship (ids under
 "Seats on this ship" in the Environment section, else the roster); in an
 `automatic` project, clear `assignee_id`. If there is no seat for the target
@@ -693,8 +705,9 @@ existing worktree and note that the status change was not needed.
   re-route a ticket you have already committed changes for; finish it and
   raise the routing question in a comment.
 - **A hold row as `assignee_id` means full stop**, regardless of status,
-  comment recency or worktree. A lane agent's row on an `accepted` ticket is
-  not a hold — claim it.
+  comment recency or worktree. The one exception is a `needs_info` ticket
+  parked to a person who has replied since the question (Step 1). A lane
+  agent's row on an `accepted` ticket is not a hold — claim it.
 - **`blocked` is the loop's, not yours.** Don't set it, don't clear it,
   don't pick up a ticket carrying it. Set by hand on an unapproved ticket, it
   would make the loop promote that ticket to `accepted` later.

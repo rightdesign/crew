@@ -282,7 +282,9 @@ async function resolveOne(
  * null when the row is still this ship's to build. A hold naming ANOTHER ship
  * (live or not: a dead one's hold was displaced by our own stamp, so seeing it
  * again means someone wrote after us) or a status other than the building one
- * means the claim was lost or the ticket moved on. A failed re-read is not a
+ * means the claim was lost or the ticket moved on. The one other status that
+ * goes ahead is an answered park (ISSUE-4155): handed out at `needsHumanStatus`
+ * and still there, for the seat itself to move. A failed re-read is not a
  * refusal: the conditional claim already succeeded.
  */
 export async function claimStillHeld(
@@ -290,6 +292,7 @@ export async function claimStillHeld(
   t: Ticket,
   buildingStatus: string,
   affinity?: ClaimAffinity,
+  needsHumanStatus?: string,
 ): Promise<string | null> {
   if (!tracker.ticket) return null;
   let now: Ticket;
@@ -302,6 +305,7 @@ export async function claimStillHeld(
   if (affinity && typeof holder === 'string' && holder && holder !== affinity.shipId) {
     return `${displayKey(t)} is held by another ship now`;
   }
+  if (needsHumanStatus && t.status === needsHumanStatus && now.status === needsHumanStatus) return null;
   if (now.status !== buildingStatus) return `${displayKey(t)} is at ${now.status}, not ${buildingStatus}`;
   return null;
 }

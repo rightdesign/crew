@@ -9,7 +9,8 @@
 import type { Route, RoleName, Ship } from './config.ts';
 import { configuredMembers, routeSlug } from './config.ts';
 import { Tracker, displayKey, type TicketScope, ticketBranchContext, type Ticket, type Comment, type ShipRow, type StatusChange } from './tracker.ts';
-import { buildRoster, holdIds, rosterMarkdown, type Roster } from './roster.ts';
+import { noopBackedOff } from './noop-runs.ts';
+import { buildRoster, buildingSeatIds, holdIds, peopleOf, rosterMarkdown, type Roster } from './roster.ts';
 import {
   blockerInfoMap, missingBlockerIds, computeBlockedIds, planSweep,
   sweepDiagnostics, strandedNeedsInfo, rollUpParents, filingErrors,
@@ -348,6 +349,10 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
     workModes,
     tickets, comments, watermark, blocked,
     holds,
+    ...peopleOf(roster, crewRows),
+    buildingSeats: buildingSeatIds(crewRows, route.resolved!.seats),
+    statusChanges,
+    parkBackedOff: (id: string, replyAt: string) => noopBackedOff(ship.stateDir, id, Date.now(), replyAt),
     seats: route.resolved!.seats,
     paused: state.pausedRoles(['dev', 'design', 'qa']),
     contract: tracker.contract,
@@ -502,7 +507,15 @@ export function writeDigest(
       },
       tickets: role === 'triage'
         ? triageSlice(d.tickets, o.route.resolved?.seats.triage, d.selectionInput.workModes)
-        : withinWorkMode(sliceFor(otherRunsRemoved(d.tickets, own), role), d.selectionInput.workModes),
+        : (() => {
+            const slice = sliceFor(otherRunsRemoved(d.tickets, own), role);
+            const wm = d.selectionInput.workModes;
+            // A parked ticket stays listed in a hybrid project whoever it is assigned to,
+            // so a person's reply on it is visible in Step 1 (ISSUE-4155).
+            const parked = new Set(withinWorkMode(slice.filter((t) => t.status === 'needs_info'), wm, { parkedReplies: true }));
+            const kept = new Set(withinWorkMode(slice, wm));
+            return slice.filter((t) => kept.has(t) || parked.has(t));
+          })(),
       workModes: d.selectionInput.workModes,
       comments: d.comments,
       commentColumns: d.selectionInput.contract?.comments,

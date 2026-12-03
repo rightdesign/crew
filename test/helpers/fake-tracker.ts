@@ -116,6 +116,8 @@ export class FakeTracker {
           out = out.filter((r) => matches(r, tree));
         }
         if (parts[4] === 'count') return send(200, { count: out.length });
+        const one = parts[4] && !parts[5] ? rows.find((r) => r.id === parts[4]) : undefined;
+        if (one) return send(200, one);
         const limit = url.searchParams.get('limit');
         const offset = Number(url.searchParams.get('offset') ?? 0);
         this.listCalls.push({ model, ...(limit ? { limit: Number(limit) } : {}), offset, ...(raw ? { filters: raw } : {}) });

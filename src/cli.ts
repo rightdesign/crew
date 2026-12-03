@@ -54,7 +54,8 @@ import { realPoolMemberDeps } from './pool-member-host.ts';
 import { Emitter, eventFileFor, rotateEventsFile } from './events.ts';
 import { belowFloor, readCrewFloor, sentVersion } from './crew-floor.ts';
 import { decideCycle, rosterFor, writeDigest } from './poll.ts';
-import { claimStatuses, rankedCandidates, withHoldCheck } from './select.ts';
+import { claimStatuses, parkReplyAt, rankedCandidates, withHoldCheck } from './select.ts';
+import { DEFAULT_NOOP_REPEATS, settleParkRun } from './noop-runs.ts';
 import { applyHoldReleases, noteReaccepted, holdWarnings, noteTakeover, originBranchSha } from './ship-affinity.ts';
 import { namesOf, resolveTopCandidate } from './claim.ts';
 import { markCrewAssistedAtLaunch } from './crew-assisted.ts';
@@ -1130,6 +1131,25 @@ function parseTicketNumber(input: string): string | null {
  * `--dry-run`'s whole point is "perform nothing", so this is a no-op under
  * it — same guard `beatShip`'s call site further down uses.
  */
+/** ISSUE-4155: settles a `crew run` started on an answered park, as the daemon does. */
+async function settleCliPark(
+  tracker: Tracker, route: Route, role: RoleName, park: { ticket: Ticket; reply: string },
+  memberId: string | undefined, runStart: string, state: State, emit: Emitter,
+): Promise<void> {
+  try {
+    await settleParkRun({
+      tracker, stateDir: cfg.ship.stateDir, role, ticketId: park.ticket.id, before: park.ticket, runStart, memberId,
+      columns: { status: tracker.contract.columns.status },
+      statuses: { needsHuman: tracker.contract.statuses.needsHuman },
+      repeats: cfg.ship.noopRunRepeats ?? DEFAULT_NOOP_REPEATS,
+      raise: (item) => raiseShipAttention({ state, emit, route, ship: cfg.ship }, item),
+      clear: (key) => clearShipAttention(state, key),
+    }, park.reply);
+  } catch (e) {
+    emit.warn(`could not settle a no-op run: ${(e as Error).message}`, { step: 'agent' });
+  }
+}
+
 /**
  * CREW-2807: on a sandbox-runner ship the passenger checkouts are written from
  * the cache volume's mirrors, not cloned from the forge. Failures are reported
@@ -3275,6 +3295,7 @@ switch (command) {
       let fleetTicketHint = w.decision.actionable.top?.issue_id;
       let fleetTicketRepo = repoTargetFor(w.route, w.decision.actionable.top?.repo_id)?.name;
       let fleetWorkingId = w.decision.actionable.top?.id ?? null;
+      let fleetPark: { ticket: Ticket; reply: string } | undefined;
       if (w.role === 'dev' || w.role === 'design' || w.role === 'qa') {
         const seat = w.route.resolved?.seats[w.role];
         if (seat) {
@@ -3329,6 +3350,8 @@ switch (command) {
           }
           fleetTicketHint = result.ticket.issue_id;
           fleetWorkingId = result.ticket.id;
+          const fleetReply = parkReplyAt(w.role, w.decision.selectionInput).get(result.ticket.id);
+          if (fleetReply) fleetPark = { ticket: result.ticket, reply: fleetReply };
 
           // Lazy: only the repo THIS ticket actually names, only now that
           // it's the one about to be worked — not every repo `reposOf`
@@ -3380,6 +3403,7 @@ switch (command) {
         const fleetRun = await spawnAgent(fleetPlan, wemit);
         const fleetHandoff = await guardRunHandoff(w.route, cfg.ship, fleetTracker, w.role, fleetWorkingId, wemit, runStart);
         wemit.echo(describeRunOutcome({ role: w.role, route: w.route.route, ticket: fleetTicketHint, run: fleetRun, handoff: fleetHandoff }));
+        if (fleetPark) await settleCliPark(fleetTracker, w.route, w.role, fleetPark, fleetMemberId, runStart, state, wemit);
       } finally {
         dropLock();
         await settleRunEnd({
@@ -3508,6 +3532,7 @@ switch (command) {
       let ticketHint = decision.actionable.top?.issue_id;
       let ticketRepo = repoTargetFor(route, decision.actionable.top?.repo_id)?.name;
       let workingId = decision.actionable.top?.id ?? null;
+      let park: { ticket: Ticket; reply: string } | undefined;
       if (!dryRun && (current === 'dev' || current === 'design' || current === 'qa')) {
         const seat = route.resolved?.seats[current];
         if (seat) {
@@ -3565,6 +3590,8 @@ switch (command) {
           }
           ticketHint = result.ticket.issue_id;
           workingId = result.ticket.id;
+          const parkReply = parkReplyAt(current, decision.selectionInput).get(result.ticket.id);
+          if (parkReply) park = { ticket: result.ticket, reply: parkReply };
 
           // Lazy: only the repo THIS ticket names, only now that it's the
           // one about to be worked. See the matching fleet-path comment
@@ -3633,6 +3660,7 @@ switch (command) {
         const agentRun = await spawnAgent(plan, emit);
         const handoff = await guardRunHandoff(route, cfg.ship, tracker2, current, workingId, emit, runStart);
         emit.echo(describeRunOutcome({ role: current, route: route.route, ticket: ticketHint, run: agentRun, handoff }));
+        if (park) await settleCliPark(tracker2, route, current, park, memberId, runStart, state, emit);
       } finally {
         dropLock();
         await settleRunEnd({

@@ -167,6 +167,15 @@ test('a claim lost to another run releases that candidate\'s ticket lock and mov
   assert.deepEqual([...held], ['b'], 'only the winner stays locked');
 });
 
+test('ISSUE-4155: claimStillHeld lets an answered park start, while it is still parked', async () => {
+  const { claimStillHeld } = await import('../src/claim.ts');
+  const affinity = { column: 'held_by_ship_id', shipId: 'me' } as unknown as Parameters<typeof claimStillHeld>[3];
+  const t = T({ id: 'a', issue_id: 'ISSUE-1', status: 'needs_info', held_by_ship_id: 'me' });
+  const reread = (now: typeof t) => ({ ticket: async () => now }) as unknown as Parameters<typeof claimStillHeld>[0];
+  assert.equal(await claimStillHeld(reread(t), t, 'in_progress', affinity, 'needs_info'), null);
+  assert.match((await claimStillHeld(reread(T({ ...t, status: 'verified' })), t, 'in_progress', affinity, 'needs_info'))!, /verified/);
+});
+
 test('CREW-3037: claimStillHeld refuses a ticket another ship now holds, and one that left the building status', async () => {
   const { claimStillHeld } = await import('../src/claim.ts');
   const affinity = { column: 'held_by_ship_id', shipId: 'me' };

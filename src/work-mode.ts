@@ -63,16 +63,22 @@ export function modeOf(t: { project_id?: string | null }, wm: WorkModes): WorkMo
  * `tickets` minus those automation may not touch: manual and project-less
  * tickets always drop; hybrid tickets drop unless assigned to an agent.
  * Absent `wm` (tests, a workspace with no Projects table) filters nothing.
+ * `parkedReplies` lets a hybrid ticket through whatever its assignee, for the
+ * one caller looking for a person's reply on a parked ticket.
  */
 export function withinWorkMode<T extends { project_id?: string | null; assignee_id?: string | null }>(
   tickets: T[],
   wm: WorkModes | undefined,
+  opts: { parkedReplies?: boolean } = {},
 ): T[] {
   if (!wm || wm.modes.size === 0) return tickets;
   return tickets.filter((t) => {
     const mode = modeOf(t, wm);
     if (mode === 'automatic') return true;
     if (mode === 'manual') return false;
+    // A parked ticket awaiting a person's reply is in scope whoever it is
+    // assigned to (ISSUE-4155); the caller has already limited it to `needs_info`.
+    if (opts.parkedReplies) return true;
     return !!t.assignee_id && wm.agentAssignees.has(t.assignee_id);
   });
 }
