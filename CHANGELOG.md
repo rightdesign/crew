@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.175.3] — 2026-12-03
+
+- CREW-4160 `crew run` and `crew run --fleet` now back off and bounce a dev or design ticket whose run changed nothing, as the daemon does.
+
 ## [0.175.2] — 2026-12-03
 
 - CREW-4159 crew worktree names a worktree <checkout>-<branch>, as the digest does, and reap, ports, the brief and doctor agree with it.
