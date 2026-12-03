@@ -229,7 +229,9 @@ import { reconcileHeldWorktrees, openShipAttention, raiseShipAttention, clearShi
 import {
   runDaemonLoop, runFleetPass, makeStaleChecker, SpawnBreaker,
   reloadSentinelFor, readReloadRequestedAt, noteDaemonStarted, readDaemonStarted, configChangedAfter,
+  noopSettlement, branchProgress,
 } from './daemon.ts';
+import { noopBackedOff } from './noop-runs.ts';
 import { ControlAuth, controlSocketFor, crewJson, schedulerHandler, startControlServer } from './control-api.ts';
 import { runCrew } from './periscope-control.ts';
 import { handlePeriscopeMcp, findPeriscope, type PeriscopeHook } from './periscope-mcp.ts';
@@ -1148,6 +1150,28 @@ async function settleCliPark(
   } catch (e) {
     emit.warn(`could not settle a no-op run: ${(e as Error).message}`, { step: 'agent' });
   }
+}
+
+/**
+ * CREW-4160: `crew run`'s counterpart of the daemon's run-end no-op settlement (CREW-3014). Snapshots the
+ * ticket before a dev or design run and returns the settlement to call once the run ended unkilled, so a
+ * ticket the run left unchanged backs off and bounces instead of being restarted every cycle. Undefined
+ * for another role, no ticket, or a snapshot that could not be read.
+ */
+async function cliNoopSettlement(
+  tracker: Tracker, route: Route, role: RoleName, ticketId: string | null,
+  runStart: string, memberId: string | undefined, state: State, emit: Emitter,
+): Promise<(() => Promise<void>) | undefined> {
+  if (!ticketId || (role !== 'dev' && role !== 'design')) return undefined;
+  try {
+    const before = await tracker.ticket(ticketId);
+    const settle = noopSettlement({
+      tracker, ship: cfg.ship, route, role, ticketId, before, runStart, memberId, tipBefore: branchProgress(route, before), state, emit,
+    });
+    return async () => {
+      try { await settle(); } catch (e) { emit.warn(`could not settle a no-op run: ${(e as Error).message}`, { step: 'agent' }); }
+    };
+  } catch { return undefined; }
 }
 
 /**
@@ -3299,7 +3323,8 @@ switch (command) {
       if (w.role === 'dev' || w.role === 'design' || w.role === 'qa') {
         const seat = w.route.resolved?.seats[w.role];
         if (seat) {
-          const candidates = rankedCandidates(w.role, w.decision.selectionInput);
+          // CREW-4160: a ticket whose last runs changed nothing waits out its back-off, as it does under the daemon.
+          const candidates = rankedCandidates(w.role, w.decision.selectionInput).filter((t) => !noopBackedOff(cfg.ship.stateDir, t.id));
           const contract = w.decision.selectionInput.contract ?? DEFAULT_CONTRACT;
           await refreshUnknownRepos({ route: w.route, stateDir: cfg.ship.stateDir, fetchRows: () => fleetTracker.repoRowsForMap(), tickets: candidates });
           const result = await resolveTopCandidate(
@@ -3400,10 +3425,12 @@ switch (command) {
       try {
         const runStart = new Date().toISOString();
         await markCrewAssistedAtLaunch(fleetTracker, w.route, w.role, fleetWorkingId ?? null, undefined, (m) => wemit.warn(m, { step: 'agent' }));
+        const settleNoop = await cliNoopSettlement(fleetTracker, w.route, w.role, fleetWorkingId, runStart, fleetMemberId, state, wemit);
         const fleetRun = await spawnAgent(fleetPlan, wemit);
         const fleetHandoff = await guardRunHandoff(w.route, cfg.ship, fleetTracker, w.role, fleetWorkingId, wemit, runStart);
         wemit.echo(describeRunOutcome({ role: w.role, route: w.route.route, ticket: fleetTicketHint, run: fleetRun, handoff: fleetHandoff }));
         if (fleetPark) await settleCliPark(fleetTracker, w.route, w.role, fleetPark, fleetMemberId, runStart, state, wemit);
+        else if (!fleetRun.killed) await settleNoop?.();
       } finally {
         dropLock();
         await settleRunEnd({
@@ -3536,7 +3563,8 @@ switch (command) {
       if (!dryRun && (current === 'dev' || current === 'design' || current === 'qa')) {
         const seat = route.resolved?.seats[current];
         if (seat) {
-          const candidates = rankedCandidates(current, decision.selectionInput);
+          // CREW-4160: see the matching fleet-path line above.
+          const candidates = rankedCandidates(current, decision.selectionInput).filter((t) => !noopBackedOff(cfg.ship.stateDir, t.id));
           const contract = decision.selectionInput.contract ?? DEFAULT_CONTRACT;
           await refreshUnknownRepos({ route, stateDir: cfg.ship.stateDir, fetchRows: () => tracker2.repoRowsForMap(), tickets: candidates });
           const result = await resolveTopCandidate(
@@ -3657,10 +3685,12 @@ switch (command) {
       try {
         const runStart = new Date().toISOString();
         await markCrewAssistedAtLaunch(tracker2, route, current, workingId ?? null, undefined, (m) => emit.warn(m, { step: 'agent' }));
+        const settleNoop = await cliNoopSettlement(tracker2, route, current, workingId, runStart, memberId, state, emit);
         const agentRun = await spawnAgent(plan, emit);
         const handoff = await guardRunHandoff(route, cfg.ship, tracker2, current, workingId, emit, runStart);
         emit.echo(describeRunOutcome({ role: current, route: route.route, ticket: ticketHint, run: agentRun, handoff }));
         if (park) await settleCliPark(tracker2, route, current, park, memberId, runStart, state, emit);
+        else if (!agentRun.killed) await settleNoop?.();
       } finally {
         dropLock();
         await settleRunEnd({

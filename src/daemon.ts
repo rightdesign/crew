@@ -1225,7 +1225,7 @@ async function skipUnrunnable(candidates: Ticket[], ctx: RoleAgentContext): Prom
  * branch's tip when it has commits beyond the base. Equal before and after means nothing was
  * committed or pushed (a worktree merely cut from the base does not count).
  */
-function branchProgress(route: Route, t: Ticket): string {
+export function branchProgress(route: Route, t: Ticket): string {
   try {
     const target = repoTargetFor(route, t.repo_id as string | null | undefined);
     if (!target) return '';
@@ -1240,6 +1240,36 @@ function branchProgress(route: Route, t: Ticket): string {
     }
     return `${origin}|${local}`;
   } catch { return ''; }
+}
+
+/**
+ * The run-end settlement of a dev or design run (CREW-3014), taken against the ticket as it was
+ * when the run started. The daemon and `crew run` share it (CREW-4160), so a ticket a run
+ * left unchanged backs off and bounces whichever of them started the run.
+ */
+export function noopSettlement(o: {
+  tracker: Tracker; ship: Ship; route: Route; role: RoleName; ticketId: string; before: Ticket; runStart: string;
+  memberId: string | undefined; tipBefore: string; parkReply?: string; state: State; emit: Emitter;
+}): () => Promise<void> {
+  const { tracker, ship, route, before, memberId } = o;
+  const col = tracker.contract.columns;
+  return async () => {
+    await settleNoopRun({
+      tracker, stateDir: ship.stateDir, role: o.role, ticketId: o.ticketId, before, tipBefore: o.tipBefore, tipAfter: branchProgress(route, before),
+      runStart: o.runStart, memberId, parkReply: o.parkReply, operatorId: route.resolved?.operator, columns: { status: col.status, assignee: col.assignee },
+      statuses: { building: tracker.contract.statuses.building, needsHuman: tracker.contract.statuses.needsHuman },
+      repeats: ship.noopRunRepeats ?? DEFAULT_NOOP_REPEATS,
+      restoreVerified: async (after) => {
+        if (!memberId) return false;
+        const target = repoTargetFor(route, before.repo_id as string | null | undefined);
+        const tip = target ? originBranchSha(target.dir, before, gitResolve) : null;
+        const hold = await tracker.claimAffinity();
+        return restoreVerifiedIfUnchanged(tracker, after, tip, tracker.contract, memberId, hold ? { column: hold.column } : undefined);
+      },
+      raise: (item) => raiseShipAttention({ state: o.state, emit: o.emit, route, ship }, item),
+      clear: (key) => clearShipAttention(o.state, key),
+    });
+  };
 }
 
 async function runRoleAgent(
@@ -1434,23 +1464,7 @@ async function runRoleAgentLocked(
         const col = tracker.contract.columns;
         const tipBefore = branchProgress(route, before);
         if (role === 'dev' || role === 'design') {
-          settleNoop = async () => {
-            await settleNoopRun({
-              tracker, stateDir: ship.stateDir, role, ticketId: workingId!, before, tipBefore, tipAfter: branchProgress(route, before),
-              runStart, memberId, parkReply, operatorId: route.resolved?.operator, columns: { status: col.status, assignee: col.assignee },
-              statuses: { building: tracker.contract.statuses.building, needsHuman: tracker.contract.statuses.needsHuman },
-              repeats: ship.noopRunRepeats ?? DEFAULT_NOOP_REPEATS,
-              restoreVerified: async (after) => {
-                if (!memberId) return false;
-                const target = repoTargetFor(route, before.repo_id as string | null | undefined);
-                const tip = target ? originBranchSha(target.dir, before, gitResolve) : null;
-                const hold = await tracker.claimAffinity();
-                return restoreVerifiedIfUnchanged(tracker, after, tip, tracker.contract, memberId, hold ? { column: hold.column } : undefined);
-              },
-              raise: (item) => raiseShipAttention({ state: ctx.state, emit, route, ship }, item),
-              clear: (key) => clearShipAttention(ctx.state, key),
-            });
-          };
+          settleNoop = noopSettlement({ tracker, ship, route, role, ticketId: workingId, before, runStart, memberId, tipBefore, parkReply, state: ctx.state, emit });
         }
         hintMoved = async () => {
           const after = await tracker.ticket(workingId);
