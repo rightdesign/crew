@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.175.4] — 2026-12-03
+
+- CREW-4172 A building run is no longer handed an in-progress ticket that is waiting on a person's review or planning answer, so accepted tickets behind it are worked.
+
 ## [0.175.3] — 2026-12-03
 
 - CREW-4160 `crew run` and `crew run --fleet` now back off and bounce a dev or design ticket whose run changed nothing, as the daemon does.
