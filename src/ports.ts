@@ -12,7 +12,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface Listener { pid: number; port: number }
@@ -100,7 +100,14 @@ export function worktreeExists(parent: string, prefix: string, n: number): boole
   for (const name of [`${prefix}${n}`, `${prefix}${String(n).padStart(3, '0')}`]) {
     if (existsSync(join(parent, name, '.git'))) return true;
   }
-  return false;
+  // CREW-4159: a default-named worktree is `<checkout>-<branch>`, so no prefix
+  // names it. Match by ticket number, as the worktree sweep does: any sibling
+  // ending `-<n>` (or zero padded) that is a worktree. Two projects sharing a
+  // number can only make this answer "alive" wrongly, which spares a process.
+  const tail = new RegExp(`-0*${n}$`);
+  let names: string[] = [];
+  try { names = readdirSync(parent); } catch { return false; }
+  return names.some((name) => tail.test(name) && existsSync(join(parent, name, '.git')));
 }
 
 /**

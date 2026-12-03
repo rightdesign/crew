@@ -50,11 +50,14 @@ test('a custom port scheme is honoured', () => {
 // route's first directory answers "gone" for a worktree that is alive
 // next door — and `reap` kills the processes of what it thinks is gone.
 test('a worktree counts as present when any of the route\'s repos has it', () => {
+  // Separate parents: since CREW-4159 a lookup matches any `-<n>` sibling, so
+  // two repos sharing one parent could no longer tell their worktrees apart.
   const parent = mkdtempSync(join(tmpdir(), 'crew-wt-'));
+  const other = mkdtempSync(join(tmpdir(), 'crew-wt-'));
   mkdirSync(join(parent, 'crew-issue-350'), { recursive: true });
   writeFileSync(join(parent, 'crew-issue-350', '.git'), 'gitdir: elsewhere');
   const where = [
-    { parent, prefix: 'synthesis-issue-' },
+    { parent: other, prefix: 'synthesis-issue-' },
     { parent, prefix: 'crew-issue-' },
   ];
   assert.equal(worktreeExistsIn(where, 350), true);
@@ -68,4 +71,15 @@ test('a periscope proxy port maps back to its ticket and is part of the worktree
   assert.equal(proxyPortFor(900), 50900);
   // A scheme without a proxy band (a caller's own) has no proxy ports to claim.
   assert.equal(ticketForPort(50900, { backendBase: 30000, frontendBase: 40000, span: 1000 }), null);
+});
+
+test('a default-named <checkout>-<branch> worktree is found by ticket number (CREW-4159)', () => {
+  const parent = mkdtempSync(join(tmpdir(), 'crew-wt-'));
+  mkdirSync(join(parent, 'synthesis-tabl-4157'));
+  writeFileSync(join(parent, 'synthesis-tabl-4157', '.git'), 'gitdir: ...');
+  assert.ok(worktreeExists(parent, 'tabl-', 4157));
+  assert.ok(!worktreeExists(parent, 'tabl-', 157));   // a longer number is not a match
+  assert.ok(!worktreeExists(parent, 'tabl-', 4158));
+  mkdirSync(join(parent, 'synthesis-crew-9'));        // a leftover directory with no .git does not count
+  assert.ok(!worktreeExists(parent, 'tabl-', 9));
 });

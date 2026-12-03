@@ -86,7 +86,7 @@ import { runProvision, provisionOptionsFrom, realProvisionDeps, isManagedShipKin
 import { collectDiagnostics } from './diagnostics.ts';
 import { schedulerLogFor } from './install.ts';
 import { crewInvocation, unitAbandonsAgents, installContext, planInstall, planUninstall, applyInstall, applyUninstall, detectSystemd, planDaemonControl, labelFor, systemUnitPathFor, pathFor, findOnPath, dockerPathProblem, COMMON_DOCKER_DIRS, clearForeignLaunchdUnits, removeAllLaunchdUnits, loadedCrewLabels, describeForeignLaunchdUnits, withUserBusEnv } from './install.ts';
-import { DEFAULT_RIGHT_OF_WAY_MINUTES, DEFAULT_ISOLATE_MAX_CANDIDATES, setRunningCrewVersion, REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, validateEffective, renderBranchName, effectiveBranchTemplate, type ShipRepoSettings, type RepoConfig } from './repo-config.ts';
+import { DEFAULT_RIGHT_OF_WAY_MINUTES, DEFAULT_ISOLATE_MAX_CANDIDATES, setRunningCrewVersion, REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, validateEffective, renderBranchName, effectiveBranchTemplate, usesLegacyPrefixDir, type ShipRepoSettings, type RepoConfig } from './repo-config.ts';
 import { runRelease, runFleetPasses, batchCapActive, BATCH_CAPPED_EVENT, BATCH_CAP_CLEARED_EVENT, selfRepairLine, summarizeOutcome, emitReleaseSummary, type RepoReleaseSummary, type RoutedReleaseSummary } from './release-run.ts';
 import { decideRelease, describeHeld, heldByBlockers, planReleasedBranches, releaseIdle, reportUnplaceable } from './release.ts';
 import { locateBranchForTicket, pushedBranchForTicket } from './ticket-branch.ts';
@@ -7454,7 +7454,7 @@ switch (command) {
             // config-provenance display; this is the field that actually
             // describes where a worktree lands by default.
             worktreeDirPattern: r.config.worktrees.name
-              ?? (r.config.provenance['worktrees.prefix'] !== 'default'
+              ?? (usesLegacyPrefixDir(r.config)
                 ? `${r.config.worktrees.prefix}<number>`
                 : `${basename(r.dir.replace(/[/\\]+$/, ''))}-<branch>`),
             worktreeParent: resolvePath(r.dir, '..'),
@@ -7876,7 +7876,7 @@ switch (command) {
       // prefix — an explicit `worktrees.prefix` (repo or ship) still wins and
       // keeps the older `<prefix><number>` form.
       const worktreePattern = config.worktrees.name
-        ?? (config.provenance['worktrees.prefix'] !== 'default'
+        ?? (usesLegacyPrefixDir(config)
           ? `${config.worktrees.prefix}<number>`
           : `${basename(r.dir.replace(/[/\\]+$/, ''))}-${effectiveBranchTemplate(config, undefined)}`);
       R.line(

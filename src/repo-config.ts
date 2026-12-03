@@ -1213,8 +1213,10 @@ export interface ShipRepoSettings {
     prefix?: string;
     /**
      * Set when `prefix` is the repository's home project's issue prefix rather
-     * than something the route declared (CREW-4142). A ticket's own project
-     * prefix then names its worktree instead (`effectiveWorktreeDirName`).
+     * than something the route declared (CREW-4142). It then no longer names
+     * the worktree directory (CREW-4159): `effectiveWorktreeDirName` keeps the
+     * default `<checkout>-<branch>`, which the branch's own project prefix
+     * already makes per-project.
      */
     prefixFromArea?: boolean;
     /**
@@ -1485,10 +1487,19 @@ export function effectiveWorktreePrefix(cfg: EffectiveRepoConfig, prefix: string
  * as it did before this change — paradium's routes rely on it — using the
  * older `<prefix><number>` form; nothing here is default for those repos.
  */
+/**
+ * Does this config name worktree directories `<prefix><number>`? Only an
+ * explicit prefix (repo or ship) does; one derived from the tracker's area
+ * (CREW-4159) leaves the default `<checkout>-<branch>`. The brief, `doctor`
+ * and `status --json` ask this so they print what `effectiveWorktreeDirName` cuts.
+ */
+export function usesLegacyPrefixDir(cfg: EffectiveRepoConfig): boolean {
+  return !cfg.worktrees.name && !cfg.worktrees.prefixFromArea && cfg.provenance['worktrees.prefix'] !== 'default';
+}
+
 export function effectiveWorktreeDirName(
   cfg: EffectiveRepoConfig, dir: string, branchName: string, number: string,
   renderName?: (template: string) => string,
-  ticketPrefix?: string,
 ): string {
   // CREW-1504 precedence: route-repo `worktreeName` -> repo `worktrees.name`
   // (already merged into `cfg.worktrees.name`) -> explicit prefix (legacy,
@@ -1496,9 +1507,12 @@ export function effectiveWorktreeDirName(
   // the `{dir}-{issue}` the template docs describe whenever the branch is
   // named for the ticket tag, which is every repo that has not set `branch.name`.
   if (cfg.worktrees.name && renderName) return renderName(cfg.worktrees.name);
-  // CREW-4142: a prefix that is only the repository's home project's names its
-  // tickets by their own project instead; with no prefix of their own they keep it.
-  if (cfg.worktrees.prefixFromArea && ticketPrefix) return `${ticketPrefix.toLowerCase()}-${number}`;
+  // CREW-4159: a prefix that is only the repository's home project's (read from
+  // the tracker by the CLI, never by the poll that renders the digest) must not
+  // rename the directory, or `crew worktree` cuts `tabl-123` where the digest
+  // says `synthesis-tabl-123`. The branch name already carries the ticket's own
+  // project prefix (CREW-4142's aim), so the default form names it per project.
+  if (cfg.worktrees.prefixFromArea) return `${basename(dir.replace(/[/\\]+$/, ''))}-${branchName}`;
   if (cfg.provenance['worktrees.prefix'] !== 'default') return `${cfg.worktrees.prefix}${number}`;
   return `${basename(dir.replace(/[/\\]+$/, ''))}-${branchName}`;
 }

@@ -18,7 +18,7 @@ import type { EffectiveRepoConfig, RepoHooks } from './repo-config.ts';
 import type { Contract } from './contract.ts';
 import type { Authorship, AttachmentsProbe } from './tracker.ts';
 import { sandboxCheckoutSection, sandboxCodeToolsSection } from './sandbox-brief.ts';
-import { renderBranchName, renderWorktreeName, effectiveBranchTemplate, effectiveWorktreeDirName } from './repo-config.ts';
+import { renderBranchName, renderWorktreeName, effectiveBranchTemplate, effectiveWorktreeDirName, usesLegacyPrefixDir } from './repo-config.ts';
 
 /** The environment variable the crew hands the session its tracker key in. */
 export const API_KEY_VAR = 'CREW_API_KEY';
@@ -210,7 +210,7 @@ function repoSection(r: EnvironmentRepo, key: string, heading: string): string[]
     (template) => renderWorktreeName(template, { dir: checkoutName, key, title: 'Fix the widget', role: 'dev', prefix: repoPrefix(repo) }),
   );
   const worktreePattern = repo.worktrees.name
-    ?? (repo.provenance['worktrees.prefix'] !== 'default'
+    ?? (usesLegacyPrefixDir(repo)
       ? `${repo.worktrees.prefix}<number>`
       : `${checkoutName}-<branch>`);
   const lines: string[] = [

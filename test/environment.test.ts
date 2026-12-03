@@ -208,3 +208,20 @@ test('a skipped map hook leaves no section, only a one-line note', () => {
   assert.doesNotMatch(out, /## Repository map/);
   assert.match(out, /exited 1, so the brief has no repository map\. Say so in one line/);
 });
+
+// CREW-4159: an area-derived prefix names the branch, not the directory, so the brief must not print `<prefix><number>`.
+test('an area-derived worktree prefix still prints the <checkout>-<branch> pattern', () => {
+  const dir = '/w/synthesis';
+  const area: EnvironmentRepo = {
+    name: 'synthesis', dir,
+    config: resolveRepoConfig(parseRepoConfig(SYN, '.crew.yaml'), { worktrees: { prefix: 'tabl-', prefixFromArea: true } }, dir),
+  };
+  const out = render([area]);
+  assert.match(out, /`\.\.\/synthesis-<branch>`/);
+  assert.doesNotMatch(out, /tabl-<number>/);
+  const explicit: EnvironmentRepo = {
+    name: 'synthesis', dir,
+    config: resolveRepoConfig(parseRepoConfig(SYN, '.crew.yaml'), { worktrees: { prefix: 'tabl-' } }, dir),
+  };
+  assert.match(render([explicit]), /`\.\.\/tabl-<number>`/);
+});

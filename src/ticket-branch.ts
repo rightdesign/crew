@@ -43,7 +43,7 @@ export function worktreeForTicket(dir: string, cfg: EffectiveRepoConfig, t: Bran
   const { tag } = ticketBranchContext(t as Ticket);
   return effectiveWorktreeDirName(cfg, dir, branchName, number, (template) => renderWorktreeName(template, {
     dir: basename(dir.replace(/[/\\]+$/, '')), key: t.issue_id, title: t.title ?? undefined, role, tag, prefix,
-  }), t.project_issue_prefix?.trim() || undefined);
+  }));
 }
 
 function branchTemplates(cfg: EffectiveRepoConfig, t: BranchLookupTicket) {
