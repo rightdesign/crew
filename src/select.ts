@@ -383,6 +383,24 @@ export function roleHasWork(role: RoleName, i: SelectionInput): { hasWork: boole
  * the role that wins is always the one holding the ticket that would have
  * sorted first.
  */
+/**
+ * An `in_progress` ticket carrying `needs_planning`/`needs_review` is waiting
+ * on a person (CREW-4172), so it is not a run's ticket — handing it out
+ * starves the startable tickets behind it, and the no-op back-off cannot
+ * catch the repeat because a gated ticket is never counted a no-op. It becomes
+ * a candidate again once the newest comment on it is someone else's: the same
+ * "a comment clears you to act, never the flag" rule the brief states.
+ */
+function awaitingPerson(t: Ticket, me: string, i: SelectionInput): boolean {
+  if (!t.needs_planning && !t.needs_review) return false;
+  let newest: (typeof i.comments)[number] | undefined;
+  for (const c of i.comments) {
+    if (c.ticket_id !== t.id) continue;
+    if (!newest || c.created_at > newest.created_at) newest = c;
+  }
+  return !newest || newest.team_member_id === me;
+}
+
 /** Every ticket `role` could actually start or resume right now. */
 export function roleCandidates(role: RoleName, i: SelectionInput): Ticket[] {
   if (role === 'qa') return qaCandidates(i);
@@ -393,7 +411,9 @@ export function roleCandidates(role: RoleName, i: SelectionInput): Ticket[] {
   const open = withinWorkMode(notInStoppedRepo(notHeldByOtherShip(sliceFor(i.tickets, role), i), i), i.workModes).filter(
     (t) =>
       (((t.status === 'accepted' || t.status === 'blocked') && !i.blocked.has(t.id)) ||
-        (t.status === 'in_progress' && (t.assignee_id === me || !t.assignee_id))) &&
+        (t.status === 'in_progress' &&
+          (t.assignee_id === me || !t.assignee_id) &&
+          !awaitingPerson(t, me, i))) &&
       !isHeld(t, i.holds),
   );
   return [...open, ...answeredParks(role, i).map((p) => p.ticket)];

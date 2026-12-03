@@ -495,3 +495,13 @@ test('a reply this ship is backing off from neither wakes nor starts dev; other 
   assert.deepEqual(candidateIds(i), ['q']);
   assert.equal(parkReplyAt('dev', { ...i, parkBackedOff: undefined }).get('p'), '2025-01-02T00:00:00Z');
 });
+
+test('a gated in_progress ticket is not a candidate until someone else has the last word (CREW-4172)', () => {
+  const gated = T({ id: 'g', issue_id: 'ISSUE-1', status: 'in_progress', assignee_id: 'dev-1', needs_review: true, severity: 's1' });
+  const next = T({ id: 'n', issue_id: 'ISSUE-2', status: 'accepted', severity: 's3' });
+  assert.deepEqual(rankedCandidates('dev', input({ tickets: [gated, next] })).map((t) => t.id), ['n']);
+  const own = [{ ticket_id: 'g', team_member_id: 'dev-1', created_at: '2026-06-01T00:00:00Z' }] as any;
+  assert.deepEqual(rankedCandidates('dev', input({ tickets: [gated, next], comments: own })).map((t) => t.id), ['n']);
+  const reply = [...own, { ticket_id: 'g', team_member_id: 'hold-1', created_at: '2026-06-02T00:00:00Z' }] as any;
+  assert.deepEqual(rankedCandidates('dev', input({ tickets: [gated, next], comments: reply })).map((t) => t.id), ['g', 'n']);
+});
