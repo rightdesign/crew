@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.175.1] — 2026-12-03
+
+- CREW-4155 A person's reply on a ticket parked to them now wakes the lane that asked, and the lane resumes it.
+
 ## [0.175.0] — 2026-12-02
 
 - CREW-4142 A repository can list additional projects, and a ticket from one of them gets a worktree named with its own project's prefix; `crew repos list` shows them.
