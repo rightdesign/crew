@@ -264,6 +264,8 @@ export interface Discovered {
   shipNameAdopted?: string;
   /** Per-seat outcome of the Crew-row provisioning, for the `seat` events. */
   seatRows?: Array<{ role: string; id: string; action: 'matched' | 'claimed' | 'created' | 'would-create'; shipId?: string }>;
+  /** The operator's row could not be linked to this key's account (no write access), so it still has no User (CREW-4240). */
+  operatorUnlinked?: boolean;
   /** How `operator` was settled, for the `operator_row` event. */
   operatorAction?: 'matched' | 'linked' | 'created' | 'would-create';
 }
@@ -1206,6 +1208,7 @@ export async function linkOperatorRow(
     found.provisioning.push(`linked Crew row "${name}" to your account`);
   } catch (e) {
     if (!(e instanceof ConnectHttpError) || e.status !== 403) throw e;
+    found.operatorUnlinked = true;
     found.provisioning.push(
       `could not link your Crew row (no write access) — ask a workspace admin to set user_id on "${name}"`,
     );

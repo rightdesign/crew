@@ -132,6 +132,7 @@ import { SandboxCache, type CacheRepo, cacheSettingsOf, makeCachePass, unmirrore
 import { buildWhoami, formatWhoami } from './whoami.ts';
 import { projectModeLabels, withoutManualVerified } from './work-mode.ts';
 import { operatorTodo } from './attention.ts';
+import { operatorAttribution } from './operator-attribution.ts';
 import { probeSeats, mergeSeatAttention, seatMissingProblems, type SeatProbe } from './seat-missing.ts';
 import { probeSeatWrites, seatCannotWriteMessage, SEAT_NO_WRITE_REMEDY, probeSeatReads, describeSeatForbidden, describeSeatTables, isForbiddenError, seatForbiddenItem, seatForbiddenRepoLine, SEAT_FORBIDDEN_KEY, SEAT_NO_READ_REMEDY } from './seat-read-probe.ts';
 import { StaleWriteError } from '@tablation/client';
@@ -5165,6 +5166,15 @@ switch (command) {
           ...(opEmail ? { email: opEmail } : {}),
         });
       }
+      // CREW-4240: end by saying what `crew doctor` says when the operator cannot be attributed.
+      if (operator && !dryRun) {
+        const opRow = found.holds.find((h) => h.id === operator);
+        if (found.operatorUnlinked || (opRow && !opRow.user_id && !found.meId)) {
+          emit.warn(`crew connect: tickets filed from this machine will carry no Operator — the Crew row "${opRow?.name || operator}" has no User; ask a workspace admin to set User on that row, then re-run \`crew connect\``);
+        }
+      } else if (!operator && found.operatorAction !== 'would-create' && !found.operatorCompared) {
+        emit.warn('crew connect: this machine has no operator, so tickets filed from it will carry no Operator; run `crew connect` signed in as the person who owns the machine');
+      }
       // CREW-2573: a dry run on a Crew table with no person rows would create the
       // operator's own row. That is a resolved operator, just without an id yet.
       const operatorWouldBeCreated = !operator && found.operatorAction === 'would-create';
@@ -7746,6 +7756,14 @@ switch (command) {
       if (!flag('offline') && route.resolved) {
         problems.push(...seatMissingProblems(route, await probeSeats(route, (id) => new Tracker(route, cfg.ship).crewRow(id))));
       }
+      if (!flag('offline') && route.resolved) {
+        // CREW-4240: tickets filed here can only be attributed to a person through the operator's Crew row.
+        try {
+          const tracker = new Tracker(route, cfg.ship);
+          const a = await operatorAttribution({ route, columnPresent: (await tracker.authorshipProbe()).issueOperator, userColumn: tracker.contract.crew.userId, read: (id) => tracker.crewRow(id) });
+          if (a.state === 'raised') problems.push(a.problem); else if (a.state === 'passed') passed++;
+        } catch { /* an unreadable tracker is reported by the probes above */ }
+      }
       problems.push(...attentionProblems(openShipAttention(state), problems));
       if (problems.some((p) => p.severity === 'blocker')) process.exitCode = 1;
       process.stdout.write(`${JSON.stringify({ offline: flag('offline'), pushAuth, tools: toolRows, daemon: daemonLiveness, problems, passed }, null, 2)}\n`);
@@ -8350,6 +8368,18 @@ switch (command) {
             R.line(`seat:              BLOCKER ${p.message} — ${p.remedy}\n`);
             process.exitCode = 1;
           }
+        } catch { /* a route with no usable key is reported elsewhere */ }
+      }
+    }
+    if (!flag('offline')) {
+      // CREW-4240: not a fault and never gates `--fix`; tickets are filed without an Operator.
+      for (const r of cfg.routes) {
+        if (!r.resolved) continue;
+        try {
+          const tracker = new Tracker(r, cfg.ship);
+          const a = await operatorAttribution({ route: r, columnPresent: (await tracker.authorshipProbe()).issueOperator, userColumn: tracker.contract.crew.userId, read: (id) => tracker.crewRow(id) });
+          if (a.state === 'raised') R.line(`operator:          ATTENTION ${a.problem.message} — ${a.problem.remedy}\n`);
+          else if (a.state === 'passed') R.line(`operator:          ${r.route}: tickets filed from this machine can be attributed to its operator\n`);
         } catch { /* a route with no usable key is reported elsewhere */ }
       }
     }

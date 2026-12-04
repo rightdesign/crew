@@ -61,7 +61,10 @@ Pair prompt, only when the Issues table has the column and this machine's
 operator row is a person with its User (`crew.userId`) set. It is never a
 seat's or an agent's row, never overwrites a value already set and is never
 written on an update. Otherwise the ticket is filed without it. `crew doctor`
-reports whether the column is present, on its authorship line.
+reports whether the column is present, on its authorship line, and, with the
+column present, raises an attention item per route when this machine has no
+operator, its Crew row is gone or the row has no User (`operator_missing`,
+`operator_row_missing`, `operator_row_no_user`). Those never block a cycle.
 
 `crew_assisted` (a Yes/No, `columns.crewAssisted`) records that the
 crew's building or verifying lane worked the ticket. When a run of a role in
