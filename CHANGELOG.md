@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.175.9] — 2026-12-04
+
+- CREW-4241 A leaked ticket lock is reclaimed reliably even when the file's timestamp reads slightly ahead of the clock, which also fixes a flaky test.
+
 ## [0.175.8] — 2026-12-04
 
 - CREW-4232 Tickets filed by crew, a seat or a Pair session now name this machine's operator in the new Operator field, when the tracker has it and the operator's Crew row has a User; `crew doctor` reports the column.
