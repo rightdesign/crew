@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.175.5] — 2026-12-04
+
+- CREW-4215 A release no longer stalls when the gate fails on the base by itself and the fix is a verified branch the batch had left out; a repeatedly failing capped batch now lets the other branches have a turn.
+
 ## [0.175.4] — 2026-12-03
 
 - CREW-4172 A building run is no longer handed an in-progress ticket that is waiting on a person's review or planning answer, so accepted tickets behind it are worked.
