@@ -207,7 +207,15 @@ export async function resolveTopCandidate(
       }
       releaseTicket = got;
     }
-    const result = await resolveOne(tracker, t, seat, approvedStatus, buildingStatus, affinity, contended, unservable, held);
+    // CREW-4216: a throw (a 502 on the claim write) must not strand the lock
+    // the caller has no result to release it from.
+    let result: ClaimResult | 'walk';
+    try {
+      result = await resolveOne(tracker, t, seat, approvedStatus, buildingStatus, affinity, contended, unservable, held);
+    } catch (e) {
+      releaseTicket?.();
+      throw e;
+    }
     if (result === 'walk') {
       releaseTicket?.();
       continue;

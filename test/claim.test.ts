@@ -185,3 +185,14 @@ test('CREW-3037: claimStillHeld refuses a ticket another ship now holds, and one
   assert.match((await claimStillHeld(reread(T({ id: 'a', issue_id: 'ISSUE-1', status: 'in_progress', held_by_ship_id: 'other' })), t, 'in_progress', affinity))!, /held by another ship/);
   assert.match((await claimStillHeld(reread(T({ id: 'a', issue_id: 'ISSUE-1', status: 'verified', held_by_ship_id: 'me' })), t, 'in_progress', affinity))!, /verified/);
 });
+
+test('CREW-4216: a claim write that throws releases the ticket lock it took', async () => {
+  const a = T({ id: 'a', issue_id: 'ISSUE-1', status: 'accepted' });
+  const tracker: ClaimableTracker = { async updateTicket() { throw new Error('PATCH -> 502'); } };
+  let released = 0;
+  await assert.rejects(
+    resolveTopCandidate(tracker, [a], 'dev-1', 'accepted', 'in_progress', undefined, undefined, () => () => { released++; }),
+    /502/,
+  );
+  assert.equal(released, 1);
+});

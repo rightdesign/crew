@@ -353,3 +353,23 @@ test('CREW-3103: a route with no watermark of its own starts from the legacy sha
   assert.equal(s.watermark('a'), '2026-11-07T19:00:00Z');
   assert.equal(s.watermark('b'), '2026-11-07T17:00:00Z');
 });
+
+test('CREW-4216: a ticket lock this process leaked with no live run is reclaimed; a live run, a young lock or another pid is not', () => {
+  const s = fresh();
+  assert.equal(s.acquireTicket('t1').ok, true);
+  assert.equal(s.ticketInFlight('t1'), true);
+  assert.equal(s.reclaimLeakedTicketLock('t1', () => false), false, 'a lock younger than the grace is a claim in progress');
+  assert.equal(s.reclaimLeakedTicketLock('t1', () => true, 0), false, 'a live run keeps its lock');
+  assert.equal(s.ticketInFlight('t1'), true);
+  assert.deepEqual(s.reclaimLeakedTicketLocks(() => false, 0), ['t1']);
+  assert.equal(s.ticketInFlight('t1'), false);
+  assert.equal(s.acquireTicket('t1').ok, true, 'the next pass can claim it');
+});
+
+test('CREW-4216: a ticket lock naming another live pid is never reclaimed', () => {
+  const s = fresh();
+  const dir = (s as unknown as { dir: string }).dir; // test-only peek at the state directory
+  writeFileSync(join(dir, '.crew-ticket-t2.lock'), `${process.ppid}\n`);
+  assert.equal(s.reclaimLeakedTicketLock('t2', () => false, 0), false);
+  assert.equal(s.ticketInFlight('t2'), true);
+});

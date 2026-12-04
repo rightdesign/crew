@@ -82,6 +82,7 @@ import { briefMapFor } from './map-brief.ts';
 import { decideCycle, rosterFor, writeDigest, type CycleDecision } from './poll.ts';
 import { claimStatuses, parkReplyAt, rankedCandidates, withHoldCheck } from './select.ts';
 import { applyHoldReleases, shipIdByName, noteReaccepted, noteTakeover, originBranchSha } from './ship-affinity.ts';
+import { liveRuns } from './live-runs.ts';
 import { claimStillHeld, namesOf, resolveTopCandidate } from './claim.ts';
 import { markCrewAssistedAtLaunch } from './crew-assisted.ts';
 import { refreshUnknownRepos, reportUnservable, repoLabelFor } from './repo-refresh.ts';
@@ -633,6 +634,10 @@ export interface RunOnePassOptions {
  * every pending role, so `runDaemonLoop` can chain into the next pass
  * immediately (zero-idle chaining) while those agents are still running.
  */
+function hasLiveRunFor(stateDir: string, ticketRecordId: string): boolean {
+  return liveRuns(stateDir).some((r) => r.ticketRecordId === ticketRecordId);
+}
+
 export async function runOnePass(o: RunOnePassOptions): Promise<PassResult> {
   try {
     return await runOnePassUnguarded(o);
@@ -654,6 +659,13 @@ async function runOnePassUnguarded(o: RunOnePassOptions): Promise<PassResult> {
   // Per-role pauses need no check here: `decideCycle` already drops paused
   // roles from selection (poll.ts `pausedRoles`), so they never reach the loop.
   if (o.state.isPaused()) return { pending: [], started: [], skipped: [] };
+
+  // CREW-4216: every pass (so also the first one after start-up) frees a ticket
+  // lock this daemon leaked, before any claim can see the ticket as in flight.
+  const leaked = o.state.reclaimLeakedTicketLocks((id) => hasLiveRunFor(o.ship.stateDir, id));
+  if (leaked.length) {
+    o.newEmitter().emit(`took over ${leaked.length} leaked ticket lock(s) (${leaked.join(', ')}): held by this daemon with no live run`, { step: 'sweep' });
+  }
 
   const { ctx } = await prepareRoutePass(o);
   const decision = await (o.decide ?? decideCycle)(ctx);
@@ -1333,6 +1345,9 @@ async function runRoleAgentLocked(
         (t) => dirForRepo(route, t.repo_id) !== null,
         withHoldCheck(await tracker.claimAffinity(), decision.selectionInput),
         (t) => {
+          if (ctx.state.reclaimLeakedTicketLock(t.id, (id) => hasLiveRunFor(ship.stateDir, id))) {
+            emit.emit(`took over a leaked ticket lock for ${displayKey(t)}: held by this daemon with no live run`, { step: 'select', role });
+          }
           const got = ctx.state.acquireTicket(t.id);
           return got.ok ? got.release : null;
         },

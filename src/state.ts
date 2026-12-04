@@ -240,6 +240,39 @@ export class State {
     return this.acquire(`crew-ticket-${recordId}`);
   }
 
+  /**
+   * CREW-4216: a ticket lock naming THIS process whose run never started is
+   * leaked (a claim write that threw after the lock was taken). The stale-pid
+   * rule cannot free it because the daemon outlives the run. It is reclaimed
+   * when no live run works the ticket and the file is older than `minAgeMs`
+   * (a claimed ticket has no sidecar until its agent spawns). Another
+   * process's lock is never touched; that is the stale-pid rule's business.
+   * Returns whether a lock was removed.
+   */
+  reclaimLeakedTicketLock(recordId: string, hasLiveRun: (recordId: string) => boolean, minAgeMs = 15 * 60_000): boolean {
+    const file = this.path(`.${State.safe(`crew-ticket-${recordId}`)}.lock`);
+    try {
+      const pid = Number.parseInt(readFileSync(file, 'utf8').trim(), 10);
+      if (pid !== process.pid) return false;
+      if (Date.now() - statSync(file).mtimeMs < minAgeMs) return false;
+      if (hasLiveRun(recordId)) return false;
+      rmSync(file, { force: true });
+      return true;
+    } catch { return false; }
+  }
+
+  /** `reclaimLeakedTicketLock` over every ticket lock file in the state directory; the record ids reclaimed. */
+  reclaimLeakedTicketLocks(hasLiveRun: (recordId: string) => boolean, minAgeMs?: number): string[] {
+    let names: string[];
+    try { names = readdirSync(this.dir); } catch { return []; }
+    const out: string[] = [];
+    for (const n of names) {
+      const m = /^\.crew-ticket-(.+)\.lock$/.exec(n);
+      if (m && this.reclaimLeakedTicketLock(m[1]!, hasLiveRun, minAgeMs)) out.push(m[1]!);
+    }
+    return out;
+  }
+
   /** Whether a live run on this ship holds `recordId`'s ticket lock. */
   ticketInFlight(recordId: string): boolean {
     const file = this.path(`.${State.safe(`crew-ticket-${recordId}`)}.lock`);
