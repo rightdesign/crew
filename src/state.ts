@@ -254,7 +254,8 @@ export class State {
     try {
       const pid = Number.parseInt(readFileSync(file, 'utf8').trim(), 10);
       if (pid !== process.pid) return false;
-      if (Date.now() - statSync(file).mtimeMs < minAgeMs) return false;
+      // A file timestamp can read slightly ahead of Date.now() (coarser or skewed fs clock); clamp so a zero grace never sees a negative age.
+      if (Math.max(0, Date.now() - statSync(file).mtimeMs) < minAgeMs) return false;
       if (hasLiveRun(recordId)) return false;
       rmSync(file, { force: true });
       return true;
