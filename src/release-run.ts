@@ -1651,7 +1651,7 @@ export function selfRepairLine(maxCandidates: number | undefined): string {
   const cap = maxCandidates ?? DEFAULT_ISOLATE_MAX_CANDIDATES;
   return cap === 0
     ? 'culprit isolation is off (release.isolateFailures.maxCandidates: 0); a failed gate files an alert'
-    : `culprit isolation bisects up to ${cap} merged branches (a larger failing batch is shrunk to the oldest ${cap}, and the next batch is capped at ${cap} until a release ships); a ticket handed back twice after a push escalates with an alert`;
+    : `culprit isolation bisects up to ${cap} merged branches (a larger failing batch is shrunk to the oldest ${cap}, and the next batch is capped at ${cap} until a release ships); a ticket handed back twice after a push escalates with an alert when the same check fails again (or after three laps)`;
 }
 
 const isolateCap = (o: ReleaseRunOptions): number =>

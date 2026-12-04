@@ -63,7 +63,7 @@ import { refreshUnknownRepos, persistRepoRows } from './repo-refresh.ts';
 import { applySweep, blockerInfoMap, computeBlockedIds, missingBlockerIds } from './blocked.ts';
 import { applyEpicSync, describeEpicStep } from './epics.ts';
 import { planConflictBounce, applyConflictBounce } from './conflict.ts';
-import { planBuildFailureBounce, applyBuildFailureBounce, priorBuildFailures, priorFailureNote } from './build-failure.ts';
+import { planBuildFailureBounce, applyBuildFailureBounce, escalationAlertDetail, priorBuildFailures, priorFailureNote } from './build-failure.ts';
 import { planStrandedVerified, applyStrandedVerified } from './stranded-verified.ts';
 import { gateRedTickets, gateRedComment, alreadyReported } from './gate-red.ts';
 import { DEFERRED_EVENT, deferralComment, deferralReported, deferredFromLog } from './right-of-way.ts';
@@ -3018,7 +3018,7 @@ async function releasePhase(
             await applyFailureAlert(tracker, {
               level: 'fail',
               headline: `${scope}: release blocked — ${key} broke the ${cu.hook} gate twice`,
-              detail: `${key} (\`${cu.branch}\`) was handed back after a failed ${cu.hook} gate, pushed and re-verified, and failed it again. Isolation found it both times (${cu.how}), so it is escalated to the operator instead of another lap.\n\n\`\`\`\n${cu.tail.trimEnd()}\n\`\`\``,
+              detail: escalationAlertDetail(cu),
             }, scope, all, seat, remit, dryRun, await alertPlacement()).catch((e) => {
               remit.warn(`could not file/update a failure ticket: ${(e as Error).message}`, { step: 'release' });
             });

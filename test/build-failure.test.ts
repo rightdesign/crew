@@ -11,7 +11,7 @@ import { DEFAULT_CONTRACT } from '../src/contract.ts';
 import { Emitter } from '../src/events.ts';
 import {
   failingPaths, culpritByFiles, planBuildFailureBounce, applyBuildFailureBounce,
-  buildFailureComment, BUILD_FAILURE_MARKER, failureExcerpt, recordedFailure, priorBuildFailures, failureComparison, priorFailureNote,
+  buildFailureComment, BUILD_FAILURE_MARKER, failureExcerpt, recordedFailure, priorBuildFailures, failureComparison, escalationAlertDetail, priorFailureNote,
 } from '../src/build-failure.ts';
 import type { Ticket } from '../src/tracker.ts';
 
@@ -300,7 +300,41 @@ test('a repeat on an unchanged tip is handed back once more, a third failure par
   assert.match(notes[0]!, /Second hand-back for the same failure/);
   const third = await applyBuildFailureBounce(w, b, DEFAULT_CONTRACT, 'm', silent, false, { count: 2, operatorId: 'op', previousNote: notes[0] });
   assert.equal(third.kind, 'escalated');
-  // a changed tip, or a different file, is not an unseen repeat
+  // a changed tip with the same file is the same check failing after a push: it escalates
   const moved = { ...b, tip: 'def' };
   assert.equal((await applyBuildFailureBounce(w, moved, DEFAULT_CONTRACT, 'm', silent, false, { count: 1, operatorId: 'op', previousNote: firstNote })).kind, 'escalated');
+});
+
+test('a different check failing after a push goes back to the dev lane, assigned to nobody (CREW-4218)', async () => {
+  const t = T('ISSUE-12');
+  const patches: Array<Record<string, unknown>> = [];
+  const notes: string[] = [];
+  const w = {
+    updateTicket: async (_id: string, p: Record<string, unknown>) => { patches.push(p); return {}; },
+    postEvent: async (_id: string, b: string) => { notes.push(b); },
+  };
+  const mk = (over: object) => planBuildFailureBounce('/nonexistent', { ticket: t, branch: 'issue-12', hook: 'test', tail: 'x', how: 'files', failingFiles: ['src/a.ts'], tip: 'abc', ...over }, 'main', 'origin');
+  const firstNote = buildFailureComment(mk({}));
+  const second = mk({ failingFiles: ['src/lint.ts'], tip: 'def', tail: 'second output' });
+  const r = await applyBuildFailureBounce(w, second, DEFAULT_CONTRACT, 'm', silent, false, { count: 1, operatorId: 'op', previousNote: firstNote });
+  assert.equal(r.kind, 'handed-back');
+  assert.deepEqual(patches[0], { status: DEFAULT_CONTRACT.statuses.building, assignee_id: null });
+  assert.match(notes[0]!, /different failure from the last hand-back/);
+  assert.match(notes[0]!, /second output/);
+  assert.match(notes[0]!, /whole `test` hook/);
+  // the same file again, or too many laps, still escalates
+  const same = mk({ tip: 'def' });
+  assert.equal((await applyBuildFailureBounce(w, same, DEFAULT_CONTRACT, 'm', silent, false, { count: 1, operatorId: 'op', previousNote: firstNote })).kind, 'escalated');
+  assert.equal((await applyBuildFailureBounce(w, second, DEFAULT_CONTRACT, 'm', silent, false, { count: 3, operatorId: 'op', previousNote: firstNote })).kind, 'escalated');
+  // another hook is a different check even when no file is named
+  const hookChange = mk({ hook: 'build', failingFiles: [] });
+  assert.equal((await applyBuildFailureBounce(w, hookChange, DEFAULT_CONTRACT, 'm', silent, false, { count: 1, operatorId: 'op', previousNote: firstNote })).kind, 'handed-back');
+});
+
+test('the escalation alert lets the lane push to the branch of the parked ticket and hand it to QA (CREW-4218)', () => {
+  const d = escalationAlertDetail(bounce({ ticket: { id: 't', issue_id: 'ISSUE-5', issue_tag: 'TABL-5' } as never, branch: 'tabl-5' }));
+  assert.match(d, /may push the fix to `tabl-5` without asking/);
+  assert.match(d, /does not count as held/);
+  assert.match(d, /hand TABL-5 to QA/);
+  assert.match(d, /close this alert/);
 });

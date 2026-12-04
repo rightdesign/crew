@@ -144,12 +144,12 @@ export function saveGateOutput(ticketKey: string, hook: string, output: string):
 }
 
 /** What a hand-back note records about its failure, for the next one to compare with. */
-export interface RecordedFailure { paths: string[]; tip?: string; repeat?: boolean }
+export interface RecordedFailure { paths: string[]; tip?: string; repeat?: boolean; hook?: string }
 
 const RECORD_RE = /<!-- crew-gate-failure (\{.*?\}) -->/;
 
 const recordLine = (b: BuildFailureBounce, repeat: boolean): string =>
-  `<!-- crew-gate-failure ${JSON.stringify({ paths: b.failingFiles ?? [], ...(b.tip ? { tip: b.tip } : {}), ...(repeat ? { repeat: true } : {}) })} -->`;
+  `<!-- crew-gate-failure ${JSON.stringify({ paths: b.failingFiles ?? [], hook: b.hook, ...(b.tip ? { tip: b.tip } : {}), ...(repeat ? { repeat: true } : {}) })} -->`;
 
 /** The failure a hand-back note recorded; older notes fall back to the paths quoted in them. */
 export function recordedFailure(note: string | undefined, cwd?: string): RecordedFailure | undefined {
@@ -169,6 +169,27 @@ export function isUnseenRepeat(b: BuildFailureBounce, previousNote: string | und
   const prev = recordedFailure(previousNote, b.cwd);
   if (!prev || prev.repeat || !prev.tip || !b.tip || prev.tip !== b.tip) return false;
   return (b.failingFiles ?? []).some((f) => prev.paths.includes(f));
+}
+
+/**
+ * Most hand-backs of one ticket for a failed gate before a person is called, even when each
+ * failure differs from the last (CREW-4218). Bounds a branch that trades one failure for another.
+ */
+export const MAX_GATE_LAPS = 3;
+
+/**
+ * Whether this failure is a different check from the one the previous hand-back recorded: another
+ * hook, or files that share nothing with the earlier ones. A fix that moved the failure on is
+ * progress and goes round again; the same check failing again is not. Unknown on either side
+ * (no file named) is not "different", so the caller escalates as before.
+ */
+export function isDifferentFailure(b: BuildFailureBounce, previousNote: string | undefined): boolean {
+  const prev = recordedFailure(previousNote, b.cwd);
+  if (!prev) return false;
+  if (prev.hook && prev.hook !== b.hook) return true;
+  const now = b.failingFiles ?? [];
+  if (!prev.paths.length || !now.length) return false;
+  return !now.some((f) => prev.paths.includes(f));
 }
 
 /** A merged branch the build failure was pinned on. */
@@ -225,7 +246,7 @@ function excerptNote(b: BuildFailureBounce): string {
     : `No failing file could be read from the output, so this is its closing lines; **the failing step may be earlier than what is quoted.**${where}`;
 }
 
-export function buildFailureComment(b: BuildFailureBounce, repeat = false): string {
+export function buildFailureComment(b: BuildFailureBounce, repeat = false, differs = false): string {
   const names = (b.failingFiles ?? []).slice(0, 5).map((f) => `\`${f}\``).join(', ');
   const byFiles = b.how === 'files';
   const how = b.how === 'pair' && b.sibling
@@ -239,9 +260,11 @@ export function buildFailureComment(b: BuildFailureBounce, repeat = false): stri
   const heading = byFiles
     ? `Back with the dev lane — the release gate failed in files this branch changed.`
     : `Back with the dev lane — this branch builds on its own but not on current \`${b.base}\`.`;
-  const again = repeat
+  const again = (differs
+    ? `**This is a different failure from the last hand-back** (a different check or file), so the earlier fix held and this one is new. The first output is superseded by the one below.\n\n`
+    : '') + (repeat
     ? `**Second hand-back for the same failure on the same commit.** The first note did not show enough to act on, so this one quotes the lines that name the file.\n\n`
-    : '';
+    : '');
   return `${BUILD_FAILURE_MARKER}
 
 **${heading}**
@@ -249,6 +272,8 @@ export function buildFailureComment(b: BuildFailureBounce, repeat = false): stri
 ${again}\`${b.branch}\` was verified, but the release's \`${b.hook}\` hook failed once it was merged with the other branches in the same release. ${how}
 
 ${outsideNote(b)}${first} Push as a plain fast-forward and hand back to QA as usual.
+
+**Run the repo's whole \`test\` hook, as the release runs it, before handing off** — not only the suites this change touches. The release gate also runs checks a narrower run skips (a docs table compared with its source, lint rules over served strings). QA: for a ticket handed back by the release, run the whole \`test\` hook when verifying, too.
 
 ${excerptNote(b)}
 
@@ -319,6 +344,22 @@ ${b.tail.trimEnd()}
 }
 
 /**
+ * The failure alert's detail for an escalated branch (CREW-4218). It tells the lane that picks
+ * the alert up that it may push to the branch: the escalation parked the owning ticket for a
+ * person, but nobody is working that ticket, so it is not held.
+ */
+export function escalationAlertDetail(c: BuildCulprit): string {
+  const key = c.ticket.issue_tag ?? c.ticket.issue_id;
+  return `${key} (\`${c.branch}\`) was handed back after a failed ${c.hook} gate, pushed and re-verified, and failed it again. Isolation found it ${c.how === 'files' ? 'by the files the output names' : `by ${c.how}`}, so it is escalated instead of another lap.
+
+**The lane working this alert may push the fix to \`${c.branch}\` without asking.** ${key} was parked at \`needs_info\` and assigned to the operator by the release's own escalation; that is not a person driving the ticket, so it does not count as held. Fix the branch (run the repo's whole \`test\` hook as the release does), push a plain fast-forward, hand ${key} to QA (\`fixed\`) and close this alert. Do not park either ticket to ask permission.
+
+\`\`\`
+${c.tail.trimEnd()}
+\`\`\``;
+}
+
+/**
  * Hand a culprit back to the dev lane. Non-fatal and stale-write-safe for the
  * same reasons as `applyConflictBounce`; the assignee is cleared so
  * `in_progress` + unassigned reads as "up for grabs" on every ship.
@@ -331,7 +372,10 @@ export async function applyBuildFailureBounce(
   // Same file, same tip: the seat was not shown enough the first time, so one
   // more lap with the path-centered excerpt before a person is called (CREW-3775).
   const repeat = prior.count > 0 && isUnseenRepeat(b, prior.previousNote);
-  if (prior.count > 0 && !repeat) {
+  // A different check failing after a push is progress, not a branch that keeps breaking: another
+  // lap with the new output, until MAX_GATE_LAPS (CREW-4218).
+  const differs = prior.count > 0 && !repeat && prior.count < MAX_GATE_LAPS && isDifferentFailure(b, prior.previousNote);
+  if (prior.count > 0 && !repeat && !differs) {
     if (dryRun) {
       log.emit(`would escalate to ${contract.statuses.needsHuman} — handed back for the ${b.hook} hook before`, t);
       return { kind: 'escalated' };
@@ -368,7 +412,7 @@ export async function applyBuildFailureBounce(
       log.emit(`${displayKey(b.ticket)} changed on the board since this run read it (${w.moved}) — not handing it back over it`, t);
       return { kind: 'stale' };
     }
-    await writer.postEvent(b.ticket.id, buildFailureComment(b, repeat), memberId, 'build_failed').catch(() => {
+    await writer.postEvent(b.ticket.id, buildFailureComment(b, repeat, differs), memberId, 'build_failed').catch(() => {
       log.warn('handed back, but the note failed to post', t);
     });
     // One compact record of who was blamed and how (CREW-2777), apart from the
