@@ -950,6 +950,45 @@ test('runFleetPass: two routes with work — the more urgent route starts first 
   void routes;
 });
 
+test('runFleetPass: a route whose only qa candidate is unservable does not block qa on the other route (CREW-4217)', async () => {
+  const { base } = fleetRig();
+  const spawned: string[] = [];
+  const dec = (rank: number): CycleDecision => {
+    const d = fakeDecision(['qa']);
+    d.selection.ranks = { qa: rank };
+    return d;
+  };
+  const result = await runFleetPass({
+    ...base,
+    // Route a is more urgent, finds nothing runnable, and keeps the lock for a moment after reporting so.
+    decide: async (ctx) => (ctx.route.route === 'a/issues' ? dec(1) : dec(5)),
+    spawnRoleAgent: async (role, _d, ctx, o) => {
+      spawned.push(`${ctx.route.route}:${role}`);
+      if (ctx.route.route === 'a/issues') { o?.ready(false); await new Promise((r) => setTimeout(r, 20)); return; }
+      o?.ready(true);
+    },
+  });
+  assert.deepEqual(spawned, ['a/issues:qa', 'b/issues:qa']);
+  assert.deepEqual(result.started, ['qa']);
+  assert.deepEqual(result.skipped, []);
+});
+
+test('runFleetPass: both routes runnable with a qa cap of 1 starts exactly one qa run (CREW-4217)', async () => {
+  const { base } = fleetRig();
+  const spawned: string[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const result = await runFleetPass({
+    ...base,
+    decide: async () => fakeDecision(['qa']),
+    spawnRoleAgent: async (role, _d, ctx, o) => { spawned.push(`${ctx.route.route}:${role}`); o?.ready(true); await gate; },
+  });
+  release();
+  assert.equal(spawned.length, 1);
+  assert.equal(result.skipped.length, 1);
+  assert.match(result.skipped[0]!.reason, /already running/);
+});
+
 test('runFleetPass: every route\'s decision is applied on the pass, not only the winner\'s', async () => {
   const { base, state } = fleetRig();
   const dec = (rank: number, ticket: string): CycleDecision => {

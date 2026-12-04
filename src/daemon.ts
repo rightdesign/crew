@@ -1077,6 +1077,9 @@ async function fillSlots(
       // they run.
       const reported = TICKET_ROLES.has(role) ? await settled : true;
       const tookTicket = reported !== false;
+      // CREW-4217: the run holds the role's lock until it ends. One that found nothing ends within
+      // moments, and the same role on another route must not be refused as "already running" for it.
+      if (!tookTicket) await run;
       if (tookTicket) started.push(role);
       if (roleCap(role) <= 1) {
         live.delete(cand);
