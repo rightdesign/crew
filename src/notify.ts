@@ -21,6 +21,8 @@ import type { Route, Ship } from './config.ts';
 import type { Emitter } from './events.ts';
 import { describeComposition, type GateComposition } from './test-evidence.ts';
 import { runScript, resolveShell } from './shell.ts';
+import type { MergeCandidate } from './release.ts';
+import { displayKey } from './tracker.ts';
 
 export type NotifyLevel = 'ok' | 'warn' | 'fail';
 
@@ -32,6 +34,8 @@ export interface Notification {
   detail?: string;
   /** The candidate head the failure was seen on; a recurrence on a new head repeats the full evidence. */
   head?: string;
+  /** Verified branches the failing batch left out; a short recurrence comment still carries it. */
+  leftOut?: string;
 }
 
 /**
@@ -85,6 +89,16 @@ function withHookTail(detail: string, f?: { hook: string; label: string; tail: s
   return `${detail}\n\nThe \`${f.hook}\` hook (\`${f.label}\`) printed, last lines:\n\n\`\`\`\n${f.tail}\n\`\`\``;
 }
 
+/** The headlines a failed gate files its alert under; a ticket carrying one is the scope's own failure alert. */
+export const gateFailureHeadlines = (route: string): [tests: string, build: string] =>
+  [`${route}: release blocked — tests failed`, `${route}: build FAILED`];
+
+/** Which verified branches the failing batch did not carry (CREW-4215), so the cause is readable on the board. */
+function leftOutLine(left: MergeCandidate[] | undefined): string | undefined {
+  if (!left?.length) return undefined;
+  return `Left out of this batch (still verified): ${left.map((c) => `${displayKey(c.ticket)} (${c.branch})`).join(', ')}.`;
+}
+
 /**
  * What to say about a finished release.
  *
@@ -98,6 +112,7 @@ export function describeRelease(o: {
   hookFailure?: { hook: string; label: string; tail: string };
   composition?: GateComposition;
   isolation?: string;
+  batchDeferral?: { left: MergeCandidate[] };
 }, route: string, where?: { ship?: string; runner?: string }): Notification | null {
   // CREW-3006: a failure on one ship's host path is not a repository-wide block; say which ship.
   const shipNote = where?.ship
@@ -123,17 +138,20 @@ export function describeRelease(o: {
     };
   }
   if (o.alreadyLive) return null;   // nothing shipped because nothing needed to
+  const leftOut = leftOutLine(o.batchDeferral?.left);
+  const aside = (o.isolation ? `\n\n${o.isolation}` : '') + (leftOut ? `\n\n${leftOut}` : '');
   if (o.stopped === 'tests failed') {
     return {
       level: 'fail',
-      headline: `${route}: release blocked — tests failed`,
+      headline: gateFailureHeadlines(route)[0],
       detail: withHookTail(
         (o.composition
           ? `the target stays on the previous release\n\n${describeComposition(o.composition)}`
-          : 'the target stays on the previous release') + (o.isolation ? `\n\n${o.isolation}` : ''),
+          : 'the target stays on the previous release') + aside,
         o.hookFailure,
       ),
       ...(o.composition ? { head: o.composition.head } : {}),
+      ...(leftOut ? { leftOut } : {}),
     };
   }
   if (o.stopped === 'setup failed') {
@@ -159,8 +177,9 @@ export function describeRelease(o: {
   if (o.stopped === 'build failed') {
     return {
       level: 'fail',
-      headline: `${route}: build FAILED`,
-      detail: withHookTail(`the target stays on the previous release — nothing was deployed${o.isolation ? `\n\n${o.isolation}` : ''}`, o.hookFailure),
+      headline: gateFailureHeadlines(route)[1],
+      detail: withHookTail(`the target stays on the previous release — nothing was deployed${aside}`, o.hookFailure),
+      ...(leftOut ? { leftOut } : {}),
     };
   }
   // A dirty tree or a non-main checkout is normal for one cycle — someone is

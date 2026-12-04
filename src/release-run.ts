@@ -43,6 +43,7 @@ import { GATE_RED_AFTER, lastLines, type GateRed } from './gate-red.ts';
 import { failureSummary, type GateComposition } from './test-evidence.ts';
 import type { Contract } from './contract.ts';
 import { withFix } from './cli-output.ts';
+import { gateFailureHeadlines } from './notify.ts';
 
 export interface ReleaseRunOptions {
   /** Collects gate flakes across a release's recursive passes (CREW-3220); set by `mergeAndRelease`. */
@@ -63,6 +64,10 @@ export interface ReleaseRunOptions {
     // Optional so a caller that only cares about deploy/blocked bookkeeping
     // (and the tests that stub it) need not supply the gate-red counters.
     noteTestGateFailed?(sha: string): number;
+    /** Consecutive unisolated failures of the capped batch `signature` (CREW-4215). */
+    cappedFailures?(signature: string): number;
+    noteCappedFailed?(signature: string): void;
+    clearCappedFailed?(): void;
     clearTestGateFailed?(): void;
     testGateReported?(sha: string): boolean;
     noteTestGateReported?(sha: string): void;
@@ -331,6 +336,11 @@ export interface ReleaseOutcome {
    * until one ships (CREW-3872). Set only on a release that merged something.
    */
   unisolatedFailure?: boolean;
+  /**
+   * The gate also fails on the base with no branch merged (CREW-4215): the failure is no evidence
+   * against the batch, so it writes no cap and lifts one already in force.
+   */
+  baseRed?: boolean;
   /**
    * Consecutive cycles `decision.block` has refused this release, from
    * `state.release(route).noteBlocked()`. Only set when a block just
@@ -1247,17 +1257,21 @@ export async function runRelease(o: ReleaseRunOptions): Promise<ReleaseOutcome> 
   const movedPast: ReviewRequeue[] = [];
   const localRefSkips: LocalRefSkip[] = [];
   const rightOfWay: RightOfWayPlan = { deferrals: [], lapsed: [] };
-  const batch: BatchDeferral = { deferred: [], reason: 'capped' };
+  const batch: BatchDeferral = { deferred: [], left: [], reason: 'capped' };
   const out = await runReleaseCycle({ ...o, batch }, movedPast, localRefSkips, rightOfWay);
   const gateFailed = out.stopped === 'tests failed' || out.stopped === 'build failed';
-  return {
+  const result: ReleaseOutcome = {
     ...out,
     ...(batch.deferred.length ? { batchDeferral: batch } : {}),
-    ...(gateFailed && !out.buildCulprits?.length && out.merged.length ? { unisolatedFailure: true } : {}),
+    ...(gateFailed && !out.baseRed && !out.buildCulprits?.length && out.merged.length ? { unisolatedFailure: true } : {}),
     ...(movedPast.length ? { movedPast } : {}),
     ...(localRefSkips.length ? { localRefSkips } : {}),
     ...(rightOfWay.deferrals.length || rightOfWay.lapsed.length ? { rightOfWay } : {}),
   };
+  // CREW-4215: count the capped batch's own failures, so it cannot hold the deferred branches back for good.
+  if (batch.window && result.unisolatedFailure) o.state?.noteCappedFailed?.(batch.window);
+  else if (result.deployed || result.integrated || result.baseRed) o.state?.clearCappedFailed?.();
+  return result;
 }
 
 async function runReleaseCycle(
@@ -1390,7 +1404,16 @@ async function runReleaseCycle(
   let decision = decided;
   if (o.batchCapped && !o.dryRun && !o.mergeOnly && !o.force) {
     const cap = isolateCap(o);
-    const trimmed = trimBatch(decided, cap);
+    let trimmed = trimBatch(decided, cap);
+    if (trimmed.left.length) {
+      // The oldest window names the batch; once it has failed enough times running, the next
+      // window of branches is tried in its place, so the deferred ones get a turn (CREW-4215).
+      const window = trimmed.decision.merges.filter(isMergeable)
+        .map((c) => `${c.branch}@${resolve(o.cwd, c.branch!) ?? ''}`).join(',');
+      const turns = Math.floor((o.state?.cappedFailures?.(window) ?? 0) / CAPPED_FAILURES_BEFORE_ROTATE);
+      if (turns) trimmed = trimBatch(decided, cap, turns * cap);
+      if (o.batch) o.batch.window = window;
+    }
     decision = trimmed.decision;
     noteDeferred(o, trimmed.left, 'capped', cap);
   }
@@ -1551,6 +1574,19 @@ const MAX_ISOLATE_ROUNDS = 2;
 export const BATCH_CAPPED_EVENT = 'release_capped';
 export const BATCH_CAP_CLEARED_EVENT = 'release_cap_cleared';
 
+/** How many times running one capped batch may fail unisolated before the deferred branches are tried (CREW-4215). */
+export const CAPPED_FAILURES_BEFORE_ROTATE = 3;
+
+/** The cap event a finished release writes to the board, if any (CREW-3872, CREW-4215). */
+export function batchCapEvent(
+  out: Pick<ReleaseOutcome, 'unisolatedFailure' | 'deployed' | 'integrated' | 'baseRed'>,
+  batchCapped: boolean,
+): typeof BATCH_CAPPED_EVENT | typeof BATCH_CAP_CLEARED_EVENT | null {
+  if (out.unisolatedFailure && !batchCapped) return BATCH_CAPPED_EVENT;
+  if (batchCapped && (out.deployed || out.integrated || out.baseRed)) return BATCH_CAP_CLEARED_EVENT;
+  return null;
+}
+
 /**
  * Whether a repo's last release ended in a gate failure nobody isolated, read
  * from the board's event log so every ship sees it (CREW-3872). `scope` is the
@@ -1572,11 +1608,13 @@ const isMergeable = (c: MergeCandidate): boolean => !!c.branch && !c.mergedSha;
  * Leave the newest branches out of a batch bigger than `cap` (CREW-3872). The
  * branches stay `verified` and come round on a later cycle; `decision.merges`
  * keeps its order, and entries that merge nothing (already on the base) stay.
+ * `offset` starts the kept window that many branches in, wrapping round (CREW-4215).
  */
-export function trimBatch(decision: ReleaseDecision, cap: number): { decision: ReleaseDecision; left: MergeCandidate[] } {
+export function trimBatch(decision: ReleaseDecision, cap: number, offset = 0): { decision: ReleaseDecision; left: MergeCandidate[] } {
   const mergeable = decision.merges.filter(isMergeable);
   if (cap <= 0 || mergeable.length <= cap) return { decision, left: [] };
-  const left = mergeable.slice(cap);
+  const from = offset % mergeable.length;
+  const left = [...mergeable.slice(from), ...mergeable.slice(0, from)].slice(cap);
   return { decision: { ...decision, merges: decision.merges.filter((c) => !left.includes(c)) }, left };
 }
 
@@ -1594,13 +1632,18 @@ function noteDeferred(o: ReleaseRunOptions, left: MergeCandidate[], reason: Batc
     { step: 'release', data: { deferred: left.length, reason, limit } },
   );
   o.batch?.deferred.push(...left.map((c) => c.ticket));
+  o.batch?.left.push(...left);
   if (o.batch) o.batch.reason = reason;
 }
 
 export interface BatchDeferral {
   /** Verified tickets left out of this release because the batch was shrunk or capped. */
   deferred: Ticket[];
+  /** The same branches as merge candidates, so a red base can put them back (CREW-4215). */
+  left: MergeCandidate[];
   reason: 'capped' | 'shrunk';
+  /** The capped batch's oldest window, as `branch@tip` pairs; set when the cap left something out. */
+  window?: string;
 }
 
 /** The `crew doctor` line for the isolation bound and loop guard (CREW-2777). */
@@ -1614,10 +1657,19 @@ export function selfRepairLine(maxCandidates: number | undefined): string {
 const isolateCap = (o: ReleaseRunOptions): number =>
   o.repo.release.isolateFailures?.maxCandidates ?? DEFAULT_ISOLATE_MAX_CANDIDATES;
 
+/** The scope's own failure-alert tickets first: their branches are the likeliest fix for a red base (CREW-4215). */
+function alertsFirst(o: ReleaseRunOptions, merges: MergeCandidate[]): MergeCandidate[] {
+  const headlines = new Set(o.scope ? gateFailureHeadlines(o.scope) : []);
+  const isAlert = (c: MergeCandidate): boolean => headlines.has(c.ticket.title ?? '');
+  return [...merges.filter(isAlert), ...merges.filter((c) => !isAlert(c))];
+}
+
 /**
  * The hook fails on the base with nothing merged (CREW-3774): no verified
  * branch is to blame, so none is handed back and every ticket stays verified.
- * A branch that makes the hook pass is the fix, though. Build each alone, and
+ * A branch that makes the hook pass is the fix, though, and it may be one the
+ * batch left out, so deferred branches are put back first and the whole release
+ * runs again with them (CREW-4215). With nothing deferred, build each alone and
  * ship the ones that pass together with whichever others still pass beside
  * them; the rest wait for the base to be green. Returns the release without
  * the branches left out, or `{ tried }` when no branch fixes it (the caller
@@ -1627,40 +1679,48 @@ async function redBase(
   o: ReleaseRunOptions,
   name: 'build' | 'test',
   applied: MergeCandidate[],
-  cap: number,
   preMerge: string,
   head: string,
   decision: ReleaseDecision,
   fresh: ReturnType<typeof refreshBase>,
   releaseBranch: string | undefined,
-): Promise<ReleaseOutcome | { tried: string }> {
+  rounds: number,
+): Promise<ReleaseOutcome | { tried: string; baseRed: true }> {
   const base = o.repo.branch.base;
   const tried = `Isolation found no culprit: the ${name} hook also fails on the base alone, without ${applied.length === 1 ? applied[0]!.branch : `any of the ${applied.length} merged branches`}, so there is no branch to hand back. Every verified ticket stays verified.`;
   o.emit.warn(`${name} fails on ${base} with no branch merged — not blaming any verified branch`);
+  if (o.batch?.left.length) {
+    const left = o.batch.left.splice(0);
+    o.batch.deferred.splice(0);
+    delete o.batch.window;
+    o.emit.emit(`putting the ${left.length} deferred branch${left.length === 1 ? '' : 'es'} back in the batch — the fix for ${base} may be among them`);
+    gitOk(o.cwd, ['reset', '--hard', preMerge]);
+    const widened = alertsFirst(o, [...decision.merges, ...left]);
+    return { ...await mergeAndRelease(o, { ...decision, merges: widened }, fresh, releaseBranch, rounds), baseRed: true };
+  }
   const passes = async (group: MergeCandidate[]): Promise<boolean> => {
     gitOk(o.cwd, ['reset', '--hard', preMerge]);
     for (const c of group) if (mergeFailed(mergeOne(o, c))) return false;
     const r = await hook(o, name);
     return !r || r.code === 0;
   };
+  const ordered = alertsFirst(o, applied);
   const keep: MergeCandidate[] = [];
-  if (applied.length <= cap) {
-    for (const c of applied) if (await passes([c])) keep.push(c);
-    if (keep.length) {
-      for (const c of applied) {
-        if (!keep.includes(c) && await passes([...keep, c])) keep.push(c);
-      }
+  for (const c of ordered) if (await passes([c])) keep.push(c);
+  if (keep.length) {
+    for (const c of ordered) {
+      if (!keep.includes(c) && await passes([...keep, c])) keep.push(c);
     }
   }
   if (!keep.length) {
     gitOk(o.cwd, ['reset', '--hard', head]);
-    return { tried };
+    return { tried, baseRed: true };
   }
   o.emit.emit(`${keep.map((c) => c.branch).join(', ')} make the ${name} hook pass on a red ${base} — releasing ${keep.length === 1 ? 'it' : 'them'}, the rest stay verified`);
   gitOk(o.cwd, ['reset', '--hard', preMerge]);
   const rest = decision.merges.filter((c) => !applied.includes(c) || keep.includes(c));
   const retried = await mergeAndRelease(o, { ...decision, merges: rest }, fresh, releaseBranch, MAX_ISOLATE_ROUNDS);
-  return retried.isolation ? retried : { ...retried, isolation: tried };
+  return { ...retried, isolation: retried.isolation ?? tried, baseRed: true };
 }
 
 /**
@@ -1737,11 +1797,21 @@ async function isolateAndRetry(
   fresh: ReturnType<typeof refreshBase>,
   releaseBranch: string | undefined,
   rounds: number,
-): Promise<ReleaseOutcome | { tried: string } | null> {
+): Promise<ReleaseOutcome | { tried: string; baseRed?: true } | null> {
   const applied = merged.filter((c) => c.sha && c.branch);
   const cap = isolateCap(o);
   if (o.dryRun || !preMerge || applied.length < 1 || cap === 0) return null;
   const head = headSha(o.cwd);
+
+  // 0. Does the hook fail on the base with none of the verified branches
+  // merged? Then no branch broke it, and blaming one only sends a branch that
+  // builds fine back through the lanes (CREW-3774). Asked before any shrink:
+  // a branch the shrink would leave out may be the fix (CREW-4215).
+  gitOk(o.cwd, ['reset', '--hard', preMerge]);
+  const baseRun = await hook(o, name);
+  if (baseRun && baseRun.code !== 0) {
+    return redBase(o, name, applied, preMerge, head, decision, fresh, releaseBranch, rounds);
+  }
 
   // Too many branches to bisect cheaply (CREW-3872): rather than give up and
   // let the batch grow, try the oldest `cap` on their own, in this release.
@@ -1762,15 +1832,6 @@ async function isolateAndRetry(
       gitOk(o.cwd, ['reset', '--hard', preMerge]);
       return mergeAndRelease(o, smaller, fresh, releaseBranch, rounds);
     }
-  }
-
-  // 0. Does the hook fail on the base with none of the verified branches
-  // merged? Then no branch broke it, and blaming one only sends a branch that
-  // builds fine back through the lanes (CREW-3774).
-  gitOk(o.cwd, ['reset', '--hard', preMerge]);
-  const baseRun = await hook(o, name);
-  if (baseRun && baseRun.code !== 0) {
-    return redBase(o, name, applied, cap, preMerge, head, decision, fresh, releaseBranch);
   }
 
   // 1. The failure names files. Cheap: nothing is rebuilt.
@@ -1879,6 +1940,7 @@ async function mergeAndReleaseBody(
   let applied = 0;
   // What culprit isolation tried when it found nobody (CREW-2777), for the alert.
   let isolation: string | undefined;
+  let baseRed: boolean | undefined;
   for (const c of decision.merges) {
     if (!c.branch || c.mergedSha) {
       if (c.skipReason === 'already-released') {
@@ -2098,7 +2160,7 @@ async function mergeAndReleaseBody(
     if (r && r.code !== 0 && !o.dryRun) r = await rerunOnce(o, 'test', r);
     if (r && r.code !== 0 && isolationRounds < MAX_ISOLATE_ROUNDS) {
       const out = await isolateAndRetry(o, 'test', r.output, merged, preMerge, decision, fresh, releaseBranch, isolationRounds);
-      if (out && 'tried' in out) isolation = out.tried;
+      if (out && 'tried' in out) { isolation = out.tried; baseRed = out.baseRed; }
       else if (out) return out;
     }
     if (r && r.code !== 0) {
@@ -2120,7 +2182,7 @@ async function mergeAndReleaseBody(
       const hookFailure = {
         hook: 'test', label: hookLabel(o.repo, 'test'), tail: failureSummary(r.output, HOOK_FAILURE_TAIL_LINES),
       };
-      return { merged, conflicts, unbuildable, deployed: false, stopped: 'tests failed', decision, gateRed, hookFailure, composition, ...(isolation ? { isolation } : {}) };
+      return { merged, conflicts, unbuildable, deployed: false, stopped: 'tests failed', decision, gateRed, hookFailure, composition, ...(isolation ? { isolation } : {}), ...(baseRed ? { baseRed } : {}) };
     }
     o.state?.clearTestGateFailed?.();
     return undefined;
@@ -2131,13 +2193,13 @@ async function mergeAndReleaseBody(
     if (r && r.code !== 0) r = await rerunOnce(o, 'build', r);
     if (r && r.code !== 0 && isolationRounds < MAX_ISOLATE_ROUNDS) {
       const out = await isolateAndRetry(o, 'build', r.output, merged, preMerge, decision, fresh, releaseBranch, isolationRounds);
-      if (out && 'tried' in out) isolation = out.tried;
+      if (out && 'tried' in out) { isolation = out.tried; baseRed = out.baseRed; }
       else if (out) return out;
     }
     if (r && r.code !== 0) {
       o.emit.error(withFix('build failed — not deploying', '`crew doctor`, then run the repo\'s build hook in the release checkout'));
       dropVersionCommit();
-      return { merged, conflicts, unbuildable, version, deployed: false, stopped: 'build failed', decision, hookFailure: hookFailure(o, 'build', r.output), ...(isolation ? { isolation } : {}) };
+      return { merged, conflicts, unbuildable, version, deployed: false, stopped: 'build failed', decision, hookFailure: hookFailure(o, 'build', r.output), ...(isolation ? { isolation } : {}), ...(baseRed ? { baseRed } : {}) };
     }
     return undefined;
   };

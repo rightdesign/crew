@@ -415,6 +415,15 @@ of holding the whole release:
    hand-back note. If the re-gated rest fails again, one more round looks for a
    second culprit; past that the release fails as a whole.
 
+Before anything else is narrowed down, the failing hook runs on the base with no
+branch merged. If it fails there too, no branch is blamed and the failure is not
+held against the batch: no cap is written, one already in force is lifted, and any
+branch the batch had left out is merged back in and the release runs again with
+all of them (the scope's own failure-alert ticket first), because one of them may
+be the fix. If that still fails, each branch is built alone and the ones that make
+the hook pass ship with whichever others pass beside them. With no such branch the
+release fails, files the usual alert once and leaves every ticket `verified`.
+
 A failing batch over `release.isolateFailures.maxCandidates` does not give up.
 Unless the output names files only one branch changed, the release drops back, in
 the same run, to the oldest `maxCandidates` branches (the order they were merged
@@ -426,7 +435,10 @@ When a gate fails and no culprit is isolated, the failure is recorded as a
 `release_capped` event on the board, and until a release ships (a
 `release_cap_cleared` event) every ship takes at most `maxCandidates` branches
 per release, oldest first, so the batch cannot grow across cycles. The release
-failure alert is filed in the cycle that fails, with what isolation tried.
+failure alert is filed in the cycle that fails, with what isolation tried and the
+verified branches the batch left out. A cap does not hold the same branches back
+for good: after the same capped batch has failed 3 times running on a ship without
+a culprit, that ship tries the next window of branches, deferred ones first.
 
 Each culprit goes back to `in_progress`, unassigned, with a comment carrying the
 hook's output tail and `git merge <remote>/<base>` as the first step. The other
@@ -434,8 +446,8 @@ branches are re-merged and the release continues, so no failure-alert ticket is
 filed. A ticket handed back this way that is pushed, re-verified and breaks the
 same hook again goes to `needs_info` assigned to the operator, and a failure
 alert is filed, instead of another lap (counted per ticket, which belongs to one
-route). If no culprit can be named (the base fails alone, or no
-single branch or pair fails) the release fails and files the usual alert, whose
+route). If no culprit can be named (the base fails alone and no branch fixes it,
+or no single branch or pair fails) the release fails and files the usual alert, whose
 text says what isolation tried. Two verified branches that conflict are handled
 at merge time by the existing conflict hand-back (file list, sibling named); the
 isolation runs reuse the release checkout and create no extra worktrees. `crew

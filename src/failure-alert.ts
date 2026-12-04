@@ -124,7 +124,7 @@ export async function applyFailureAlert(
         const line = headLine(n.head);
         const shown = (await writer.events('failure_alert')).some((e) =>
           e.record_id === existing.id && (e.message ?? '').includes(line));
-        if (shown) body = `${n.headline} — ${line}`;
+        if (shown) body = `${n.headline} — ${line}${n.leftOut ? `\n\n${n.leftOut}` : ''}`;
       }
       await writer.postEvent(existing.id, `${FAILURE_ALERT_MARKER}\n\nStill failing: ${body}`, memberId, 'failure_alert');
       log.warn(`release failure recurring — commented on ${label}`, { step: 'release' });

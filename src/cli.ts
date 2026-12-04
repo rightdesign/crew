@@ -87,7 +87,7 @@ import { collectDiagnostics } from './diagnostics.ts';
 import { schedulerLogFor } from './install.ts';
 import { crewInvocation, unitAbandonsAgents, installContext, planInstall, planUninstall, applyInstall, applyUninstall, detectSystemd, planDaemonControl, labelFor, systemUnitPathFor, pathFor, findOnPath, dockerPathProblem, COMMON_DOCKER_DIRS, clearForeignLaunchdUnits, removeAllLaunchdUnits, loadedCrewLabels, describeForeignLaunchdUnits, withUserBusEnv } from './install.ts';
 import { DEFAULT_RIGHT_OF_WAY_MINUTES, DEFAULT_ISOLATE_MAX_CANDIDATES, setRunningCrewVersion, REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, validateEffective, renderBranchName, effectiveBranchTemplate, usesLegacyPrefixDir, type ShipRepoSettings, type RepoConfig } from './repo-config.ts';
-import { runRelease, runFleetPasses, batchCapActive, BATCH_CAPPED_EVENT, BATCH_CAP_CLEARED_EVENT, selfRepairLine, summarizeOutcome, emitReleaseSummary, type RepoReleaseSummary, type RoutedReleaseSummary } from './release-run.ts';
+import { runRelease, runFleetPasses, batchCapActive, batchCapEvent, BATCH_CAPPED_EVENT, BATCH_CAP_CLEARED_EVENT, selfRepairLine, summarizeOutcome, emitReleaseSummary, type RepoReleaseSummary, type RoutedReleaseSummary } from './release-run.ts';
 import { decideRelease, describeHeld, heldByBlockers, planReleasedBranches, releaseIdle, reportUnplaceable } from './release.ts';
 import { locateBranchForTicket, pushedBranchForTicket } from './ticket-branch.ts';
 import { remoteOf } from './remote-dir.ts';
@@ -2820,17 +2820,19 @@ async function releasePhase(
     }
 
     // CREW-3872: a gate that failed with nobody isolated caps the next batch; the first release that
-    // ships lifts the cap. Each is written once, on a ticket of the batch, with the scope the reader matches.
+    // ships lifts the cap, and so does a failure the base shows on its own (CREW-4215). Each is written
+    // once, on a ticket of the batch, with the scope the reader matches.
     if (!dryRun) {
-      const shipped = outcome.deployed || outcome.integrated;
       const note = outcome.merged[0]?.ticket ?? outcome.batchDeferral?.deferred[0];
+      const type = batchCapEvent(outcome, batchCapped);
       try {
-        if (outcome.unisolatedFailure && !batchCapped && note) {
-          await tracker.postEvent(note.id,
-            `${scope}: the release gate failed and no branch was isolated — the next release takes at most ${repo.release.isolateFailures?.maxCandidates ?? DEFAULT_ISOLATE_MAX_CANDIDATES} branches until one ships`,
-            releaseSeat(c), BATCH_CAPPED_EVENT, { scope });
-        } else if (shipped && batchCapped && note) {
-          await tracker.postEvent(note.id, `${scope}: a release shipped — the batch cap is lifted`, releaseSeat(c), BATCH_CAP_CLEARED_EVENT, { scope });
+        if (type && note) {
+          const said = type === BATCH_CAPPED_EVENT
+            ? `the release gate failed and no branch was isolated — the next release takes at most ${repo.release.isolateFailures?.maxCandidates ?? DEFAULT_ISOLATE_MAX_CANDIDATES} branches until one ships`
+            : outcome.baseRed && !outcome.deployed && !outcome.integrated
+              ? 'the gate fails on the base alone — the batch cap is lifted'
+              : 'a release shipped — the batch cap is lifted';
+          await tracker.postEvent(note.id, `${scope}: ${said}`, releaseSeat(c), type, { scope });
         }
       } catch (e) {
         remit.warn(`could not record the release batch cap on the board: ${(e as Error).message}`, { step: 'release' });

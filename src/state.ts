@@ -276,6 +276,7 @@ export class State {
     const gateReported = `.test-gate-reported-${suffix}`;
     const heldReported = `.release-held-${suffix}`;
     const prodSeen = `.pipeline-production-${suffix}`;
+    const cappedFailed = `.capped-batch-failed-${suffix}`;
     const read = (f: string): string | null => {
       try { return readFileSync(this.path(f), 'utf8').trim() || null; } catch { return null; }
     };
@@ -312,6 +313,19 @@ export class State {
         return next;
       },
       clearTestGateFailed: (): void => { rmSync(this.path(gateFailed), { force: true }); },
+      /**
+       * Consecutive unisolated failures of one capped batch (CREW-4215). A different batch
+       * restarts the count.
+       */
+      cappedFailures: (signature: string): number => {
+        const [prev, n] = (read(cappedFailed) ?? '').split(' ');
+        return prev === signature ? Number.parseInt(n ?? '', 10) || 0 : 0;
+      },
+      noteCappedFailed: (signature: string): void => {
+        const [prev, n] = (read(cappedFailed) ?? '').split(' ');
+        writeFileSync(this.path(cappedFailed), `${signature} ${prev === signature ? (Number.parseInt(n ?? '', 10) || 0) + 1 : 1}\n`);
+      },
+      clearCappedFailed: (): void => { rmSync(this.path(cappedFailed), { force: true }); },
       /** Whether the board was already told about this head's red gate. */
       heldReported: (): string | null => {
         try { return readFileSync(this.path(heldReported), 'utf8').replace(/\n$/, '') || null; } catch { return null; }
