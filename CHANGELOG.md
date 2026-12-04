@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.175.8] — 2026-12-04
+
+- CREW-4232 Tickets filed by crew, a seat or a Pair session now name this machine's operator in the new Operator field, when the tracker has it and the operator's Crew row has a User; `crew doctor` reports the column.
+
 ## [0.175.7] — 2026-12-04
 
 - CREW-4218 A branch that fails the release gate a second time with a different check is handed back to the dev lane with the new output instead of being parked for a person, and an escalation alert says the lane may push the fix to the named branch.
