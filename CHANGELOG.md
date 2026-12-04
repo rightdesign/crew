@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.175.6] — 2026-12-04
+
+- CREW-4216 A claim write that fails (a 502 during a release) no longer leaves its ticket locked for the ship; a lock the daemon leaked is taken over once no run works the ticket.
+- CREW-4217 A role that finds nothing runnable on one route no longer starves the same role on another route of the same ship.
+
 ## [0.175.5] — 2026-12-04
 
 - CREW-4215 A release no longer stalls when the gate fails on the base by itself and the fix is a verified branch the batch had left out; a repeatedly failing capped batch now lets the other branches have a turn.
