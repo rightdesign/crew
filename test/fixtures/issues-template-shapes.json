@@ -98,6 +98,10 @@
     "computed": false,
     "kind": "link"
    },
+   "operator_id": {
+    "computed": false,
+    "kind": "link"
+   },
    "held_by_ship_id": {
     "computed": false,
     "kind": "link"

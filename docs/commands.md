@@ -105,7 +105,7 @@ The row is matched by `machine_id`. A workspace whose Ships table has no `machin
 | Command | What it does |
 | --- | --- |
 | `crew agents sync [route] [--force] [--revoke-seat-keys]` | Push personas and skill files into the workspace's Agents and Agent Skills tables (`--force` overwrites a diverged persona; `--revoke-seat-keys` revokes this ship's seat keys on the server and clears them from the keychain, so the next sync mints fresh ones). A row with "Customize prompt" on is never synced, with or without `--force`; the command reports it as an override and still exits 0. |
-| `crew agents prompt ROLE [route]` | Print one persona's current prompt (e.g. `pair`, for a SessionStart hook). |
+| `crew agents prompt ROLE [route]` | Print one persona's current prompt (e.g. `pair`, for a SessionStart hook). For `pair` it also names the Operator column and row id to set on a filed ticket, when the workspace has the column and this machine's operator is a person with a User. |
 | `crew skills sync [route]` | Push only the skill files. |
 
 A skill file's front matter may also carry `trigger` (the phrase that starts the skill) and `persona` (the persona it runs as, by name, e.g. `Pair`). `crew agents sync` writes `trigger` to the Agent Skills row as text and `persona` as a reference to the Agents row of that name; the platform reads both columns to start the skill from its phrase under that persona. A persona name with no Agents row leaves the column empty and prints a warning; a workspace whose Agent Skills table lacks either column skips the value with a note. Either key that is not a string refuses the sync, naming the file.

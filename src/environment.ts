@@ -89,6 +89,22 @@ export interface EnvironmentInput {
   sandbox?: { workDir: string };
 }
 
+/** The Operator line (CREW-4232); silent unless there is a row to stamp. */
+function operatorBullet(a: Authorship, contract: Contract): string[] {
+  return a.operatorId
+    ? [`- \`${contract.columns.operator}\`: \`${a.operatorId}\` — the person responsible for this machine; write it exactly as listed on a ticket you file, never on an existing ticket`]
+    : [];
+}
+
+/**
+ * What the Pair prompt appends (CREW-4232). A Pair session gets its persona
+ * alone, with no Environment section, so this is where it learns the Operator.
+ */
+export function pairFilingNote(a: Authorship | null | undefined, contract: Contract): string {
+  if (!a?.operatorId) return '';
+  return `\n\n## Filing a new ticket\n\nWhen you file a ticket from this machine, also set:\n\n${operatorBullet(a, contract).join('\n')}\n`;
+}
+
 /**
  * The authorship bullets for the filing block (CREW-1371 D6). Only the columns
  * this workspace actually has are named: an agent told to write a column the
@@ -100,6 +116,7 @@ function authorshipBullets(a: Authorship | null | undefined, contract: Contract)
   if (!a) return [];
   return [
     ...(a.issueAuthor ? [`- \`${contract.columns.author}\`: your own Crew row id, from "Your crew" above — who filed it`] : []),
+    ...operatorBullet(a, contract),
     ...(a.issueShip && a.shipId ? [`- \`${contract.columns.ship}\`: \`${a.shipId}\` — this ship, where it was filed from`] : []),
     ...(a.commentShip && a.shipId ? [`- \`${contract.comments.ship}\` on every comment you post: \`${a.shipId}\` — this ship`] : []),
   ];

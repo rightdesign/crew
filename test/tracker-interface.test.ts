@@ -239,7 +239,7 @@ test('role ids are unique and every field role names a table role', () => {
   assert.equal(new Set(ids).size, ids.length);
   const tables = new Set(TABLE_ENTRIES.map((t) => t.role));
   for (const e of FIELD_ENTRIES) assert.ok(tables.has(e.table), e.role);
-  assert.deepEqual(def.version, { major: 1, minor: 4 });
+  assert.deepEqual(def.version, { major: 1, minor: 5 });
 });
 
 test('docs/WORK_TRACKER.md matches the definition (regenerate with `node --experimental-strip-types scripts/gen-tracker-reference.ts`)', () => {
@@ -313,4 +313,13 @@ test('repos.projects is an optional multi-link to projects, so an app without th
   assert.ok(r);
   assert.equal(r.optional, true);
   assert.equal(DEFAULT_CONTRACT.repos.projects, 'projects');
+});
+
+test('issues.operator is an optional link, so an app without the column still conforms (CREW-4232)', () => {
+  const r = trackerInterfaceDefinition().roles.find((x) => x.id === 'issues.operator');
+  assert.ok(r && r.type === 'field');
+  assert.equal(r.optional, true);
+  assert.equal(r.fieldKind, 'link');
+  assert.equal(r.label, 'Operator');
+  assert.equal(DEFAULT_CONTRACT.columns.operator, 'operator_id');
 });

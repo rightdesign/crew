@@ -16,8 +16,11 @@ notices and fixes it by hand, however urgent its priority.
 
 If that block also lists `filed_by_id` (your own Crew row) or `ship_id` (the
 ship you are running on), set those too, and `ship_id` on every comment you
-post. The block lists a column only when this workspace has it; a column it
-does not name is not yours to set.
+post. If it lists the Operator column (`operator_id` unless the app names it
+otherwise) with a row id, the person responsible for this machine, set it to
+exactly that id too, on the new ticket only; a Pair session finds the same
+line in its Pair prompt. The block lists a column only when this workspace has
+it; a column it does not name is not yours to set.
 
 Name the ticket you were working when you noticed it in the new ticket's
 description. Only add the new ticket to **your own ticket's** `blocked_by`

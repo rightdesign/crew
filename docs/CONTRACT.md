@@ -54,6 +54,15 @@ ticket goes after any positioned one. It is a tiebreak, never an override — it
 beats the severity and epic tiebreakers but can never move a ticket across an
 effective-priority band.
 
+`operator_id` (a link to the Crew table, `columns.operator`, role
+`issues.operator`, optional) names the person responsible for a filed ticket.
+Crew sets it on its own creates, and lists it in the filing block and in the
+Pair prompt, only when the Issues table has the column and this machine's
+operator row is a person with its User (`crew.userId`) set. It is never a
+seat's or an agent's row, never overwrites a value already set and is never
+written on an update. Otherwise the ticket is filed without it. `crew doctor`
+reports whether the column is present, on its authorship line.
+
 `crew_assisted` (a Yes/No, `columns.crewAssisted`) records that the
 crew's building or verifying lane worked the ticket. When a run of a role in
 the route's `assistedRoles` (default `[dev, qa]`; `[]` turns it off; see

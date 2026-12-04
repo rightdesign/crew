@@ -96,7 +96,7 @@ import { planStamp, applyStamp, RELEASE_CLAIMED_EVENT, applyMergeStamp, applyExt
 import { applyReview } from './review.ts';
 import { verifiedShaFor } from './verified-tip.ts';
 import { sandboxEnv } from './sandbox-brief.ts';
-import { renderEnvironment } from './environment.ts';
+import { renderEnvironment, pairFilingNote } from './environment.ts';
 import { withRepoMaps, mapFilePath, inspectMapFile } from './repo-map.ts';
 import { notify, describeRelease, recoveredFailureHeadlines } from './notify.ts';
 import { applyFailureAlert, applyFailureRecovery } from './failure-alert.ts';
@@ -4137,7 +4137,14 @@ switch (command) {
       }
       try {
         const prompt = await currentPersonaPrompt(promptTarget, role, { userAgent: cfg.ship.userAgent });
-        process.stdout.write(prompt + (role === 'pair' ? harnessPromptNote(value('harness')) : ''));
+        let pairNotes = '';
+        if (role === 'pair') {
+          // CREW-4232: best-effort, so a failed read never costs a session its prompt.
+          const tracker = new Tracker(promptTarget, cfg.ship);
+          const authorship = await tracker.authorshipProbe().catch(() => null);
+          pairNotes = pairFilingNote(authorship, tracker.contract) + harnessPromptNote(value('harness'));
+        }
+        process.stdout.write(prompt + pairNotes);
       } catch (e) {
         if (e instanceof AgentsSyncError) { die('crew agents prompt', e.message, '`crew doctor`', 2); }
         throw e;
@@ -7972,7 +7979,7 @@ switch (command) {
     const missingAuthorship = await tracker.missingAuthorshipColumns();
     R.line(
       missingAuthorship.length === 0
-        ? 'authorship:       filed_by_id, ship_id present\n'
+        ? `authorship:       ${tracker.contract.columns.author}, ${tracker.contract.columns.operator}, ${tracker.contract.columns.ship} present\n`
         : `authorship:       missing ${missingAuthorship.join(', ')} — update the Issues template\n`,
     );
     // ISSUE-2791: forge host / ship kind / relay URL columns. Absent reads as

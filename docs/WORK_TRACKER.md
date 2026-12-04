@@ -2,7 +2,7 @@
 
 <!-- Generated from src/tracker-interface.ts by `node --experimental-strip-types scripts/gen-tracker-reference.ts`. Do not edit by hand. -->
 
-Interface `work-tracker`, owner `crew`, version 1.4. This crew reads versions 1.0 or a later 1.x.
+Interface `work-tracker`, owner `crew`, version 1.5. This crew reads versions 1.0 or a later 1.x.
 
 An app that implements this interface declares a mapping from each role below to its own table, field or status value, and crew reads the app through that mapping. A table or column keeps working under any name as long as the mapping says so. An app that declares nothing is read from the defaults in the last column, found by table display name, and crew raises a non-blocking attention item asking the operator to update the app’s template.
 
@@ -44,6 +44,7 @@ An app that implements this interface declares a mapping from each role below to
 | `issues.reportType` | `report_type` | a choice field | no | Without it questions, investigations and coordinating tickets are treated as builds. |
 | `issues.epic` | `epic_id` | a link field | no | Without it tickets cannot belong to an epic. |
 | `issues.author` | `filed_by_id` | a link field | no | Without it a filed ticket does not name its filer. |
+| `issues.operator` | `operator_id` | a link field | no | Without it a filed ticket does not name the person responsible for it, so per-person counts miss it. |
 | `issues.ship` | `ship_id` | a link field | no | Without it a ticket does not name the machine it was filed from. |
 | `issues.heldBy` | `held_by_ship_id` | a link field | no | Without it two machines can claim the same ticket. |
 | `issues.resolutionNote` | `resolution_note` | a text field | no | Without it a close that needs a reason cannot give one. |
@@ -137,6 +138,10 @@ An app that implements this interface declares a mapping from each role below to
 | `answers.label` | `label` | a text field | no | Without it an answer has no short label to show on a button. |
 | `answers.detail` | `detail` | a text field | no | Without it an answer has no full instruction to act on when chosen. |
 | `answers.order` | `position` | a number field | no | Without it the answers show in the order they were created, not the order the seat intended. |
+
+## Changes in version 1.5
+
+Adds the optional role `issues.operator` (default column `operator_id`, a link to the Crew table): the person responsible for a filed ticket. Crew sets it, on create only, to the Crew row of the machine’s operator when that row is a person with a User; it never overwrites one already set. An app that leaves the column out, including every app at an earlier 1.x, behaves as before.
 
 ## Changes in version 1.4
 

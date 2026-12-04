@@ -78,6 +78,12 @@ export interface ContractColumns {
    */
   author: string;
   /**
+   * The Crew row of the person responsible for a ticket (CREW-4232's
+   * `operator_id`, "Operator"): the filing machine's operator, and only a
+   * person's row with a User. Optional like `author`; written on create only.
+   */
+  operator: string;
+  /**
    * The Ships row a ticket was filed from (CREW-1371's `ship_id`, "Filed
    * from"). Optional, like `author` — absent on a workspace that has not
    * taken the column.

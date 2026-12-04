@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderEnvironment, type EnvironmentRepo } from '../src/environment.ts';
+import { renderEnvironment, pairFilingNote, type EnvironmentRepo } from '../src/environment.ts';
 import { resolveRepoConfig, parseRepoConfig } from '../src/repo-config.ts';
 import { DEFAULT_CONTRACT } from '../src/contract.ts';
 import type { Route } from '../src/config.ts';
@@ -142,7 +142,7 @@ test('authorship bullets name only the columns the workspace has, and this ship\
   const withRepo = [{ ...repo('synthesis', '/w/synthesis', SYN), id: 'repo-1' }];
   const present = renderEnvironment({
     route, userAgent: 'crew/1', repos: withRepo, contract: DEFAULT_CONTRACT,
-    authorship: { issueAuthor: true, issueShip: true, issueHeld: true, commentShip: true, commentPublicReply: true, shipId: 'ship-9' },
+    authorship: { issueAuthor: true, issueOperator: false, operatorId: null, issueShip: true, issueHeld: true, commentShip: true, commentPublicReply: true, shipId: 'ship-9' },
   });
   assert.match(present, /`filed_by_id`: your own Crew row id/);
   assert.match(present, /`ship_id`: `ship-9`/);
@@ -152,7 +152,7 @@ test('authorship bullets name only the columns the workspace has, and this ship\
   // an agent write a column the workspace rejects, so nothing is named at all.
   const absent = renderEnvironment({
     route, userAgent: 'crew/1', repos: withRepo, contract: DEFAULT_CONTRACT,
-    authorship: { issueAuthor: false, issueShip: false, issueHeld: false, commentShip: false, commentPublicReply: false, shipId: 'ship-9' },
+    authorship: { issueAuthor: false, issueOperator: false, operatorId: null, issueShip: false, issueHeld: false, commentShip: false, commentPublicReply: false, shipId: 'ship-9' },
   });
   assert.doesNotMatch(absent, /filed_by_id/);
   assert.doesNotMatch(absent, /ship-9/);
@@ -160,6 +160,31 @@ test('authorship bullets name only the columns the workspace has, and this ship\
   // No probe at all (a caller that did not read the workspace) says nothing either.
   const unprobed = renderEnvironment({ route, userAgent: 'crew/1', repos: withRepo, contract: DEFAULT_CONTRACT });
   assert.doesNotMatch(unprobed, /filed_by_id/);
+});
+
+const authorshipWith = (operatorId: string | null) => ({
+  issueAuthor: true, issueOperator: true, operatorId, issueShip: false, issueHeld: false,
+  commentShip: false, commentPublicReply: false, shipId: null,
+});
+
+test('the filing block lists the operator column and row id, mapped name included (CREW-4232)', () => {
+  const repos = [{ ...repo('synthesis', '/w/synthesis', SYN), id: 'repo-1' }];
+  const base = { route, userAgent: 'crew/1', repos };
+  const out = renderEnvironment({ ...base, contract: DEFAULT_CONTRACT, authorship: authorshipWith('person-1') });
+  assert.match(out, /- `operator_id`: `person-1` /);
+  const mapped = { ...DEFAULT_CONTRACT, columns: { ...DEFAULT_CONTRACT.columns, operator: 'owner_person' } };
+  const renamed = renderEnvironment({ ...base, contract: mapped, authorship: authorshipWith('person-1') });
+  assert.match(renamed, /- `owner_person`: `person-1` /);
+  assert.doesNotMatch(renamed, /operator_id/);
+  assert.doesNotMatch(renderEnvironment({ ...base, contract: DEFAULT_CONTRACT, authorship: authorshipWith(null) }), /operator_id/);
+});
+
+test('the Pair prompt gets a filing note only when there is an operator to stamp (CREW-4232)', () => {
+  const note = pairFilingNote(authorshipWith('person-1'), DEFAULT_CONTRACT);
+  assert.match(note, /## Filing a new ticket/);
+  assert.match(note, /- `operator_id`: `person-1` /);
+  assert.equal(pairFilingNote(authorshipWith(null), DEFAULT_CONTRACT), '');
+  assert.equal(pairFilingNote(null, DEFAULT_CONTRACT), '');
 });
 
 test('the brief names this ship so comments can say "Brads-Mac-mini", not a uuid (CREW-1389)', () => {

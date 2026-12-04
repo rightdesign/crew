@@ -295,7 +295,7 @@ test('projectRow() returns the row, issue_prefix included', async (t) => {
  */
 function mockAuthorshipApi(
   t: { after(fn: () => void): void },
-  opts: { issueFields: string[]; commentFields: string[]; ships: Array<{ id: string; name: string }> },
+  opts: { issueFields: string[]; commentFields: string[]; operatorRow?: Record<string, unknown>; ships: Array<{ id: string; name: string }> },
 ): Array<{ model: string; body: Record<string, unknown> }> {
   const creates: Array<{ model: string; body: Record<string, unknown> }> = [];
   const originalFetch = globalThis.fetch;
@@ -315,6 +315,9 @@ function mockAuthorshipApi(
       return json({ id: 'comments-model-id', fields: opts.commentFields.map((columnName) => ({ columnName })) });
     }
     if (path === '/api/data-models/ships-model-id/records') return json(opts.ships);
+    if (path === '/api/data-models/crew-model-id/records/operator-id') {
+      return opts.operatorRow ? json(opts.operatorRow) : new Response('{}', { status: 404 });
+    }
     return json([]);
   }) as typeof fetch;
   t.after(() => { globalThis.fetch = originalFetch; });
@@ -359,6 +362,62 @@ test('fileTicket() writes no ship_id when this ship has no Ships row, but still 
   await tracker.fileTicket({ title: 'boom' }, 'seat-dev');
 
   assert.deepEqual(creates[0]!.body, { title: 'boom', filed_by_id: 'seat-dev' });
+});
+
+const PERSON = { id: 'operator-id', user_id: 'user-1' };
+
+async function filedWith(
+  t: { after: (fn: () => void) => void },
+  o: { issueFields?: string[]; operatorRow?: Record<string, unknown>; route?: Route; fields?: Record<string, unknown> },
+): Promise<Record<string, unknown>> {
+  const creates = mockAuthorshipApi(t, {
+    issueFields: o.issueFields ?? ['title', 'operator_id'], commentFields: [], ships: [], operatorRow: o.operatorRow,
+  });
+  const tracker = new Tracker(o.route ?? ROUTE_WITH_SHIPS(), { userAgent: 'crew-test', name: 'test-ship' });
+  await tracker.fileTicket(o.fields ?? { title: 'boom' }, 'seat-dev');
+  return creates[0]!.body;
+}
+
+test('fileTicket() stamps the operator whose Crew row has a User (CREW-4232)', async (t) => {
+  assert.deepEqual(await filedWith(t, { operatorRow: PERSON }), { title: 'boom', operator_id: 'operator-id' });
+});
+
+test('fileTicket() leaves the operator out for a row with no User, an agent row or a missing row (CREW-4232)', async (t) => {
+  for (const operatorRow of [{ id: 'operator-id', user_id: null }, { ...PERSON, agent_id: 'agent-1' }, undefined]) {
+    assert.deepEqual(await filedWith(t, { operatorRow }), { title: 'boom' });
+  }
+});
+
+test('fileTicket() never puts a seat row in the operator column (CREW-4232)', async (t) => {
+  const route = ROUTE_WITH_SHIPS();
+  route.resolved!.seats = { dev: 'operator-id' };
+  assert.deepEqual(await filedWith(t, { operatorRow: PERSON, route }), { title: 'boom' });
+});
+
+test('fileTicket() writes nothing when the machine has no operator (CREW-4232)', async (t) => {
+  const route = ROUTE_WITH_SHIPS();
+  route.resolved!.operator = '';
+  assert.deepEqual(await filedWith(t, { operatorRow: PERSON, route }), { title: 'boom' });
+});
+
+test('fileTicket() is unchanged when Issues has no operator column (CREW-4232)', async (t) => {
+  assert.deepEqual(await filedWith(t, { issueFields: ['title'], operatorRow: PERSON }), { title: 'boom' });
+});
+
+test('fileTicket() writes the column an app maps issues.operator to (CREW-4232)', async (t) => {
+  const route = ROUTE_WITH_SHIPS();
+  route.contract = { columns: { operator: 'owner_person' } } as Route['contract'];
+  assert.deepEqual(
+    await filedWith(t, { issueFields: ['title', 'owner_person'], operatorRow: PERSON, route }),
+    { title: 'boom', owner_person: 'operator-id' },
+  );
+});
+
+test('fileTicket() keeps an operator the caller already set (CREW-4232)', async (t) => {
+  assert.deepEqual(
+    await filedWith(t, { operatorRow: PERSON, fields: { title: 'boom', operator_id: 'someone-else' } }),
+    { title: 'boom', operator_id: 'someone-else' },
+  );
 });
 
 test('postEvent() posts to the Issues event log with the seat as actor and the ship in metadata (CREW-1574)', async (t) => {
@@ -460,7 +519,7 @@ test('missingAuthorshipColumns() names each column the workspace lacks, so docto
   });
   const tracker = new Tracker(ROUTE_WITH_SHIPS(), { userAgent: 'crew-test', name: 'test-ship' });
 
-  assert.deepEqual(await tracker.missingAuthorshipColumns(), ['Issues.ship_id', 'Issues.held_by_ship_id', 'Comments.ship_id']);
+  assert.deepEqual(await tracker.missingAuthorshipColumns(), ['Issues.operator_id', 'Issues.ship_id', 'Issues.held_by_ship_id', 'Comments.ship_id']);
 });
 
 test('missingRuntimeColumns() names the forge_host / kind / instance_class / relay_url columns a workspace lacks (ISSUE-2791)', async (t) => {

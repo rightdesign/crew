@@ -150,6 +150,7 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
   f('issues', 'reportType', 'columns.reportType', 'report_type', 'choice', 'Report type', 'Without it questions, investigations and coordinating tickets are treated as builds.', opt),
   f('issues', 'epic', 'columns.epic', 'epic_id', 'link', 'Epic', 'Without it tickets cannot belong to an epic.', opt),
   f('issues', 'author', 'columns.author', 'filed_by_id', 'link', 'Filed by', 'Without it a filed ticket does not name its filer.', opt),
+  f('issues', 'operator', 'columns.operator', 'operator_id', 'link', 'Operator', 'Without it a filed ticket does not name the person responsible for it, so per-person counts miss it.', opt),
   f('issues', 'ship', 'columns.ship', 'ship_id', 'link', 'Filed from ship', 'Without it a ticket does not name the machine it was filed from.', opt),
   f('issues', 'heldBy', 'columns.heldBy', 'held_by_ship_id', 'link', 'Held by ship', 'Without it two machines can claim the same ticket.', opt),
   f('issues', 'resolutionNote', 'columns.resolutionNote', 'resolution_note', 'text', 'Resolution note', 'Without it a close that needs a reason cannot give one.', opt),
@@ -264,7 +265,7 @@ export const QUESTION_STATUS_MEANINGS: readonly { id: string; label: string; def
 ];
 
 /** The version this crew publishes; `ACCEPTED_INTERFACE_VERSIONS` is what it reads. */
-export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 4 };
+export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 5 };
 
 /** The definition as the platform stores it. */
 export function trackerInterfaceDefinition(): InterfaceDefinition {
@@ -463,6 +464,10 @@ export function renderReferencePage(): string {
     }
     lines.push('');
   }
+  lines.push('## Changes in version 1.5');
+  lines.push('');
+  lines.push('Adds the optional role `issues.operator` (default column `operator_id`, a link to the Crew table): the person responsible for a filed ticket. Crew sets it, on create only, to the Crew row of the machine\u2019s operator when that row is a person with a User; it never overwrites one already set. An app that leaves the column out, including every app at an earlier 1.x, behaves as before.');
+  lines.push('');
   lines.push('## Changes in version 1.4');
   lines.push('');
   lines.push('Adds the optional status meaning `obsolete` (default value `closed_obsolete`): closed, resolved, for a ticket overtaken or no longer wanted. It releases a dependent exactly as `wontFix` does. It counts only in an app that maps it; an app declared at an earlier 1.x, or one that leaves it unmapped, behaves as before.');

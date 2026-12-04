@@ -344,6 +344,13 @@ export interface AttachmentsProbe {
 export interface Authorship {
   /** Issues has the `contract.columns.author` column (`filed_by_id`). */
   issueAuthor: boolean;
+  /** Issues has the `contract.columns.operator` column (`operator_id`, CREW-4232). */
+  issueOperator: boolean;
+  /**
+   * The Crew row to write there: this machine's operator, only when the column
+   * exists and that row is a person with a User. Null otherwise.
+   */
+  operatorId: string | null;
   /** Issues has the `contract.columns.ship` column (`ship_id`). */
   issueShip: boolean;
   /** Issues has the `contract.columns.heldBy` column (`held_by_ship_id`). */
@@ -1397,14 +1404,31 @@ export class Tracker {
       // No name (a caller that only beats or patches, never stamps) means no row to find.
       this.shipName ? this.myShipRow(this.shipName) : Promise.resolve(undefined),
     ]);
+    const issueOperator = issueFields.has(this.contract.columns.operator);
     return {
       issueAuthor: issueFields.has(this.contract.columns.author),
+      issueOperator,
+      operatorId: issueOperator ? await this.stampableOperator() : null,
       issueShip: issueFields.has(this.contract.columns.ship),
       issueHeld: issueFields.has(this.contract.columns.heldBy),
       commentShip: commentFields.has(this.contract.comments.ship),
       commentPublicReply: commentFields.has(this.contract.comments.publicReply),
       shipId: shipRow?.id ?? null,
     };
+  }
+
+  /**
+   * This machine's operator row, if it may go in the Operator column
+   * (CREW-4232): a person's row with its User set, never a seat's or an
+   * agent's. A row that cannot be read is not stamped.
+   */
+  private async stampableOperator(): Promise<string | null> {
+    const resolved = this.route.resolved;
+    const id = resolved?.operator;
+    if (!id || Object.values(resolved.seats).includes(id)) return null;
+    const row = await this.crewRow(id);
+    if (!row || row.agent_id) return null;
+    return (row as CrewRow & Record<string, unknown>)[this.contract.crew.userId] ? id : null;
   }
 
   /**
@@ -1570,6 +1594,7 @@ export class Tracker {
     const auth = await this.authorshipProbe();
     const missing: string[] = [];
     if (!auth.issueAuthor) missing.push(`Issues.${this.contract.columns.author}`);
+    if (!auth.issueOperator) missing.push(`Issues.${this.contract.columns.operator}`);
     if (!auth.issueShip) missing.push(`Issues.${this.contract.columns.ship}`);
     if (!auth.issueHeld) missing.push(`Issues.${this.contract.columns.heldBy}`);
     if (!auth.commentShip) missing.push(`Comments.${this.contract.comments.ship}`);
@@ -1648,8 +1673,11 @@ export class Tracker {
     // Stamped after the caller's own fields, so the filer is never whatever a
     // caller happened to put in `fields` (CREW-1371: authorship is the seat
     // and ship this process runs as, not something a field list asserts).
+    const operator = this.contract.columns.operator;
     return this.client.records.create<Ticket>(this.models.issues, {
       ...fields,
+      // CREW-4232: an Operator the caller already set is kept.
+      ...(auth.operatorId && !fields[operator] ? { [operator]: auth.operatorId } : {}),
       ...(auth.issueAuthor && memberId ? { [this.contract.columns.author]: memberId } : {}),
       ...(auth.issueShip && auth.shipId ? { [this.contract.columns.ship]: auth.shipId } : {}),
     });
