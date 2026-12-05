@@ -130,6 +130,15 @@ status): the dependent cannot stack on a branch in another repo. The release
 phase's own `blocked_by` hold keeps the plain rule too, since it merges a batch
 oldest-first.
 
+**Ticket numbers in event messages.** What the crew writes to the Issues event
+log names each ticket as a wiki-link, `[[issues:CREW-123]]`, so the app shows it
+as a link to the record. The table part is the Issues table's own name, and the
+key is the value of whatever field that table has set as its key: where that is
+not the form the crew wrote, the written number is kept as the link's alias
+(`[[issues:CREW-123|ISSUE-123]]`). Only numbers that name a real ticket are linked,
+and code, quoted output, URLs, branch names and paths stay as written. On a table
+with no key field the messages are plain text.
+
 **Parking on a dependency.** When a ticket needs work in another repository,
 its lane files that work as its own ticket, adds it to the waiting ticket's
 `blocked_by`, comments, and returns the ticket to `accepted` (keeping its

@@ -17,6 +17,7 @@ import type { EpicRow } from './epics.ts';
 import type { MapRow } from './map-brief.ts';
 import type { StyleGuideImageTable, StyleGuideRow, StyleGuideSource } from './style-guide.ts';
 import type { ClaimAffinity } from './claim.ts';
+import { linkTicketRefs, ticketRefCandidates } from './ticket-links.ts';
 import { openShipAttention, type ShipAttentionItem } from './ship-attention.ts';
 import { State } from './state.ts';
 import { isArchivedProject, projectWorkModes, type WorkMode } from './work-mode.ts';
@@ -396,6 +397,7 @@ export class Tracker {
    */
   private authorship?: Promise<Authorship>;
   private crewAssistedColumn?: Promise<boolean>;
+  private ticketLinks?: { table: string; keyColumn: string; columns: string[] } | null;
   private attachments?: Promise<AttachmentsProbe>;
   private readonly stateDir: string | undefined;
 
@@ -1252,18 +1254,57 @@ export class Tracker {
    * for something a seat or person said. `type` is a short snake_case name
    * (`pushed`, `claimed`, `bounced`, …); `body` is the human message and keeps
    * whatever wording the caller already used. Attributed to the seat's Crew
-   * row, with the posting ship in `metadata`.
+   * row, with the posting ship in `metadata`. Ticket numbers in the message's
+   * prose are written as wiki-links (`linkedMessage`).
    */
   async postEvent(
     ticketId: string, body: string, memberId: string, type = 'note', extra?: Record<string, unknown>,
   ): Promise<void> {
     const auth = await this.authorshipProbe();
+    const message = await this.linkedMessage(body);
     const res = await this.eventsFetch('POST', `/records/${ticketId}/events`, {
-      type, message: body, actorRecordId: memberId,
+      type, message, actorRecordId: memberId,
       ...(auth.shipId || extra ? { metadata: { ...(auth.shipId ? { ship_id: auth.shipId } : {}), ...extra } } : {}),
     });
     if (res.status === 404) throw new ConfigError(EVENT_LOG_MISSING);
     if (!res.ok) throw new Error(`posting a ${type} event failed: HTTP ${res.status}${await refusalReason(res)}`);
+  }
+
+  /**
+   * `body` with each ticket number that names a real ticket written as
+   * `[[<table>:<key>]]` (CREW-4296), the key being whatever field the Issues
+   * table has set as its key. A table with no key field, and a lookup that
+   * fails, leave the text as it was: the note matters more than its links.
+   */
+  private async linkedMessage(body: string): Promise<string> {
+    const written = ticketRefCandidates(body);
+    if (written.length === 0) return body;
+    try {
+      if (this.ticketLinks === undefined) {
+        // `keyColumnName` is on the wire; the client's `DataModel` need not declare it.
+        const model: { tableName?: string; keyColumnName?: string | null; fields: Array<{ columnName: string }> } =
+          await this.client.dataModels.get(this.models.issues);
+        const columns = [this.contract.columns.tag, this.contract.columns.key]
+          .filter((c) => model.fields.some((f) => f.columnName === c));
+        this.ticketLinks = model.tableName && model.keyColumnName
+          ? { table: model.tableName, keyColumn: model.keyColumnName, columns } : null;
+      }
+      if (!this.ticketLinks) return body;
+      const { table, keyColumn, columns } = this.ticketLinks;
+      const keys = new Map<string, string>();
+      for (const column of columns) {
+        const wanted = written.filter((w) => !keys.has(w));
+        for (const row of await this.ticketsByIn(column, wanted)) {
+          const cells: Record<string, unknown> = { ...row };
+          const name = cells[column];
+          const key = cells[keyColumn];
+          if (typeof name === 'string' && typeof key === 'string') keys.set(name, key);
+        }
+      }
+      return linkTicketRefs(body, table, keys);
+    } catch {
+      return body;
+    }
   }
 
   /**

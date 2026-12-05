@@ -153,3 +153,13 @@ test('the stranded note lists a differently named remote branch and the expected
   }
   assert.doesNotMatch(flagComment(planStrandedVerified(candidate(), 'main', 'origin', [])), /another name/);
 });
+
+test('both notes name the ticket where the event linker can link it (CREW-4296)', async () => {
+  const { linkTicketRefs } = await import('../src/ticket-links.ts');
+  const { flagComment, escalateComment } = await import('../src/stranded-verified.ts');
+  const s = planStrandedVerified(candidate(), 'main', 'origin', []);
+  const keys = new Map([['ISSUE-345', 'ISSUE-345']]);
+  for (const note of [flagComment(s), escalateComment(s)]) {
+    assert.match(linkTicketRefs(note, 'issues', keys), /\[\[issues:ISSUE-345\]\]/);
+  }
+});

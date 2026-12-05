@@ -33,6 +33,7 @@
  * deny on `git push --force*` is untouched.
  */
 
+import { EVENT_MESSAGE_LIMIT } from './ticket-links.ts';
 import { closedStatuses, type Contract } from './contract.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
@@ -389,8 +390,8 @@ async function identicalBounces(i: Pick<HandoffGuardInput, 'writer'>, ticketRow:
   return n;
 }
 
-/** The event log refuses a `message` over this many characters (CREW-3307). */
-export const EVENT_MESSAGE_LIMIT = 5000;
+export { EVENT_MESSAGE_LIMIT };
+
 /** A note is held under this, a margin below the limit. */
 const NOTE_BUDGET = 4800;
 

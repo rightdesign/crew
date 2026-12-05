@@ -26,9 +26,9 @@ const stranded = (): StrandedVerified => ({
 
 test('the stranded flag and escalation comments name the tag and list every searched name', () => {
   const flag = flagComment(stranded());
-  assert.match(flag, /`CREW-12` is `verified`/);
+  assert.match(flag, /CREW-12 is `verified`/);
   assert.match(flag, /bounded `ISSUE-3760` or `CREW-12` in a commit/);
-  assert.match(escalateComment(stranded()), /`CREW-12` was flagged/);
+  assert.match(escalateComment(stranded()), /CREW-12 was flagged/);
 });
 
 test('claim skip messages map ids to tags, falling back to the id', () => {

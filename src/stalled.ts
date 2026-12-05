@@ -121,7 +121,7 @@ export function stalledComment(s: Stalled, ships: ShipRow[], now: number = Date.
     : `No ship holds it and none is engaged on it. It is waiting for the next ship that polls its lane; its status and assignee are left as they are.`;
   return `${STALLED_MARKER}
 
-**Stalled — no activity on \`${displayKey(s.ticket)}\` for ${mins} minutes (\`${s.ticket.status}\`).**
+**Stalled — no activity on ${displayKey(s.ticket)} for ${mins} minutes (\`${s.ticket.status}\`).**
 
 ${who}`;
 }
