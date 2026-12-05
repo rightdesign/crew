@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.179.0] — 2026-12-05
+
+- A repository can follow a style guide from the Issues app: crew assembles it into a document in its state directory and tells every lane seat working that repository to read it before changing or reviewing anything a person sees (CREW-4263)
+
 ## [0.178.0] — 2026-12-05
 
 - CREW-4262 A project marked archived in the tracker is no longer worked: no lane starts its tickets and crew files nothing against it, until the flag is cleared.
