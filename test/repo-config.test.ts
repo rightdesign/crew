@@ -110,6 +110,26 @@ test('merged config is validated too — ship settings do not escape the rules',
   assert.ok(validateEffective(ci).some((p) => /needs a CI provider/.test(p)));
 });
 
+const deployNeverRuns = (mode: string) =>
+  `release.mode "${mode}" never runs a deploy hook, so the configured one will not run — remove it, or use "local" if the crew should deploy`;
+
+test('a deploy hook under a ship-supplied integrate or external mode is reported, as the file parser refuses it', () => {
+  const repo = parseRepoConfig('version: 1\nhooks: { test: t, build: b, deploy: d, merged: m }\n', 'f');
+  for (const mode of ['integrate', 'external'] as const) {
+    const eff = resolveRepoConfig(repo, { release: { mode } as any }, '/tmp/x');
+    assert.equal(eff.provenance['release.mode'], 'ship');
+    assert.deepEqual(validateEffective(eff), [deployNeverRuns(mode)]);
+  }
+});
+
+test('a ship deploy hook under a file that states integrate or external is reported too', () => {
+  for (const mode of ['integrate', 'external']) {
+    const repo = parseRepoConfig(`version: 1\nhooks: { test: t, build: b, merged: m }\nrelease: { mode: ${mode} }\n`, 'f');
+    const eff = resolveRepoConfig(repo, { hooks: { deploy: 'd' } }, '/tmp/x');
+    assert.deepEqual(validateEffective(eff), [deployNeverRuns(mode)]);
+  }
+});
+
 test('external needs no CI provider — it never touches CI at all, unlike ci_manual/ci_auto', () => {
   const c = parseRepoConfig('version: 1\nhooks:\n  test: t\n  build: b\n  merged: m\nrelease:\n  mode: external\n', 'f');
   const eff = resolveRepoConfig(c, undefined, '/tmp/x');

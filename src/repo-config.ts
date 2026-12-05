@@ -1683,6 +1683,13 @@ export function validateEffective(cfg: EffectiveRepoConfig): string[] {
         `(this ship's settings make it "${cfg.release.mode}") — CI-mode repos keep multi-ship merging`,
     );
   }
+  // The parser refuses this pair in one file; here either half may be the ship's.
+  if ((cfg.release.mode === 'integrate' || cfg.release.mode === 'external') && cfg.hooks.deploy) {
+    problems.push(
+      `release.mode "${cfg.release.mode}" never runs a deploy hook, so the configured one will not run — ` +
+        'remove it, or use "local" if the crew should deploy',
+    );
+  }
   if (cfg.release.mode === 'external' && !cfg.hooks.merged) {
     problems.push(
       'release.mode "external" without a merged hook — the crew hands work off and then ' +

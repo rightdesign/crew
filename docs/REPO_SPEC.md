@@ -824,6 +824,11 @@ them takes the row's.
 - `platform` and `shell` are separate on purpose: `linux` does not imply bash.
   But `shell` is a local execution detail and is deliberately **not** on the
   Ship record.
+- **`integrate` and `external` take no `hooks.deploy`.** The file parser refuses
+  the pair; when the mode and the hook come from different places (a ship's
+  `release.mode` under a file that has a deploy hook, or a ship's deploy hook
+  under a file that states the mode), it is a release-readiness finding: the
+  hook will not run.
 - **`pipeline` requires `release.pipeline` and a `release.ci.provider` of `buildkite`, and refuses `hooks.deploy`.** The crew observes the pipeline's runs and the two environments' health-checks instead of a `released` hook.
 - **`ci_manual` and `ci_auto` require `hooks.released`.** Without it the crew
   has no way to tell whether a release it triggered — or merely pushed to —
