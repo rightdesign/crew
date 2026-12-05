@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.1] — 2026-12-05
+
+- `crew footprint`, `crew ask` and `crew sync` now run without a route on a ship with several routes, and the footprint step in the dev brief names its route (CREW-4270)
+- CREW-4284 Two crew tests that failed once under load (daemon refusal with a disabled route, release re-run after a failed CI run) now allow for a slow machine.
+
 ## [0.181.0] — 2026-12-05
 
 - Crew now records on a repository's Repos row (`settings_overridden`) which app settings its `.crew.yaml` overrides, so the Issues app can mark those fields (CREW-4265)
