@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.3] — 2026-12-05
+
+- `crew doctor` now reports release readiness when a repository ends up with release.mode integrate or external and a deploy hook from different places, since that hook never runs (CREW-4273)
+
 ## [0.181.2] — 2026-12-05
 
 - CREW-4288 The attachment recipe in the agent brief now uses a record URL that resolves instead of returning 404.
