@@ -565,3 +565,101 @@ test('release.rebuildPrimary is a boolean, off when absent (CREW-3864)', () => {
   assert.throws(() => parseRepoConfig(`${MIN}release:\n  rebuildPrimary: yes please\n`, 'f'), /release\.rebuildPrimary must be true or false/);
   assert.throws(() => parseRepoConfig(`${MIN}release:\n  rebuildPrimary: 1\n`, 'f'), /release\.rebuildPrimary must be true or false/);
 });
+
+// CREW-4268: precedence turns on whether the file states a setting, never on
+// whether its value happens to differ from the default.
+const CI_SHIP = {
+  branch: { base: 'trunk', name: 'ship/{number}', push: 'ship-push/{number}', remote: 'upstream' },
+  release: {
+    mode: 'ci_auto' as const, ci: { provider: 'github' as const },
+    verify: { match: 'version' as const, timeoutSeconds: 900, intervalSeconds: 30 },
+    versioning: 'none' as const, versionFiles: ['pkg/package.json'], changelog: 'HISTORY.md',
+    tag: 'rel-{version}', tagPattern: 'rel-*',
+  },
+};
+const SHIP_SETTINGS: Array<[string, (c: ReturnType<typeof resolveRepoConfig>) => unknown]> = [
+  ['branch.base', (c) => c.branch.base],
+  ['branch.name', (c) => c.branch.name],
+  ['branch.push', (c) => c.branch.push],
+  ['branch.remote', (c) => c.branch.remote],
+  ['release.mode', (c) => c.release.mode],
+  ['release.ci.provider', (c) => c.release.ci.provider],
+  ['release.verify.match', (c) => c.release.verify.match],
+  ['release.verify.timeoutSeconds', (c) => c.release.verify.timeoutSeconds],
+  ['release.verify.intervalSeconds', (c) => c.release.verify.intervalSeconds],
+  ['release.versioning', (c) => c.release.versioning],
+  ['release.versionFiles', (c) => c.release.versionFiles],
+  ['release.changelog', (c) => c.release.changelog],
+  ['release.tag', (c) => c.release.tag],
+  ['release.tagPattern', (c) => c.release.tagPattern],
+];
+
+test('a setting the file states wins over the ship, even when it states the default', () => {
+  const repo = parseRepoConfig(MIN + `branch: { base: main, name: "issue-{number}", push: "issue-{number}", remote: origin }
+release:
+  mode: local
+  ci: { provider: none }
+  verify: { match: commit, timeoutSeconds: 600, intervalSeconds: 15 }
+  versioning: auto
+  versionFiles: [package.json]
+  changelog: CHANGELOG.md
+  tag: "v{version}"
+  tagPattern: "v*"
+`, 'f');
+  const eff = resolveRepoConfig(repo, CI_SHIP, '/tmp/x');
+  const expected: unknown[] = ['main', 'issue-{number}', 'issue-{number}', 'origin', 'local', 'none', 'commit', 600, 15,
+    'auto', ['package.json'], 'CHANGELOG.md', 'v{version}', 'v*'];
+  SHIP_SETTINGS.forEach(([setting, get], i) => {
+    assert.deepEqual(get(eff), expected[i], setting);
+    assert.equal(eff.provenance[setting], 'repo', setting);
+    assert.ok(eff.shadowed.includes(setting), `${setting} is reported as shadowed`);
+  });
+});
+
+test('a setting the file does not state falls to the ship', () => {
+  const eff = resolveRepoConfig(parseRepoConfig(MIN, 'f'), CI_SHIP, '/tmp/x');
+  const expected: unknown[] = ['trunk', 'ship/{number}', 'ship-push/{number}', 'upstream', 'ci_auto', 'github', 'version', 900, 30,
+    'none', ['pkg/package.json'], 'HISTORY.md', 'rel-{version}', 'rel-*'];
+  SHIP_SETTINGS.forEach(([setting, get], i) => {
+    assert.deepEqual(get(eff), expected[i], setting);
+    assert.equal(eff.provenance[setting], 'ship', setting);
+  });
+  assert.deepEqual(eff.shadowed.filter((s) => !s.startsWith('hooks.')), []);
+});
+
+test('a setting neither states is the default, and is reported as one', () => {
+  const eff = resolveRepoConfig(parseRepoConfig(MIN, 'f'), undefined, '/tmp/x');
+  const expected: unknown[] = ['main', 'issue-{number}', 'issue-{number}', 'origin', 'local', 'none', 'commit', 600, 15,
+    'auto', ['package.json'], 'CHANGELOG.md', 'v{version}', 'v*'];
+  SHIP_SETTINGS.forEach(([setting, get], i) => {
+    assert.deepEqual(get(eff), expected[i], setting);
+    assert.equal(eff.provenance[setting], 'default', setting);
+  });
+});
+
+test('a file saying "no changelog" or "no tag" is a statement, not a gap', () => {
+  for (const off of ['false', 'null']) {
+    const repo = parseRepoConfig(MIN + `release: { changelog: ${off}, tag: ${off} }\n`, 'f');
+    for (const ship of [undefined, CI_SHIP]) {
+      const eff = resolveRepoConfig(repo, ship, '/tmp/x');
+      assert.equal(eff.release.changelog, null, `changelog: ${off}`);
+      assert.equal(eff.release.tag, null, `tag: ${off}`);
+      assert.equal(eff.provenance['release.tag'], 'repo');
+    }
+  }
+});
+
+test('an unstated tagPattern follows a tag the file states, not the ship\'s pattern', () => {
+  for (const [tag, pattern] of [['release-{version}', 'release-*'], ['v{version}', 'v*']]) {
+    const repo = parseRepoConfig(MIN + `release: { tag: "${tag}" }\n`, 'f');
+    const eff = resolveRepoConfig(repo, CI_SHIP, '/tmp/x');
+    assert.equal(eff.release.tagPattern, pattern);
+    assert.equal(eff.provenance['release.tagPattern'], 'repo');
+  }
+});
+
+test('an unstated branch.push still follows a branch.name the file states', () => {
+  const repo = parseRepoConfig(MIN + 'branch: { name: "feature/{number}" }\n', 'f');
+  assert.equal(resolveRepoConfig(repo, undefined, '/tmp/x').branch.push, 'feature/{number}');
+  assert.equal(resolveRepoConfig(repo, CI_SHIP, '/tmp/x').branch.push, 'ship-push/{number}');
+});

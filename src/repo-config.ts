@@ -499,9 +499,11 @@ export interface RepoConfig {
   /** Where this was read from, for error messages and `doctor`. */
   file: string;
   /**
-   * Which of the settings a `Repos` row can also hold the file states itself
-   * (CREW-4260). The parser fills defaults in, so only this distinguishes
-   * "the file says main" from "the file says nothing".
+   * Which settings the file states itself, of those a `Repos` row can hold
+   * plus `release.tag` and `release.tagPattern` (CREW-4260, CREW-4268). The
+   * parser fills defaults in, so only this distinguishes "the file says main"
+   * from "the file says nothing"; precedence is decided from it, never from
+   * whether a value differs from the default.
    */
   declared?: string[];
 }
@@ -1124,19 +1126,19 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
           : String(raw.release?.changelog ?? 'CHANGELOG.md'),
     },
     file,
-    declared: declaredRowSettings(raw),
+    declared: declaredSettings(raw),
   };
 }
 
-/** The row-capable settings `raw` states. `changelog: null` is a statement ("keeps none"); elsewhere null is not. */
-function declaredRowSettings(raw: unknown): string[] {
-  return REPO_ROW_SETTINGS.map((r) => r.setting).filter((setting) => {
+/** The settings `raw` states. A null `changelog` or `tag` is a statement ("keeps none"); elsewhere null is not. */
+function declaredSettings(raw: unknown): string[] {
+  return [...REPO_ROW_SETTINGS.map((r) => r.setting), 'release.tag', 'release.tagPattern'].filter((setting) => {
     let at: unknown = raw;
     for (const part of setting.split('.')) {
       if (!at || typeof at !== 'object') return false;
       at = (at as Record<string, unknown>)[part];
     }
-    return at !== undefined && (at !== null || setting === 'release.changelog');
+    return at !== undefined && (at !== null || setting === 'release.changelog' || setting === 'release.tag');
   });
 }
 
@@ -1340,7 +1342,9 @@ export function resolveRepoConfig(
   const shadowed: string[] = [];
 
   const pick = <T>(key: string, fromRepo: T | undefined, fromShip: T | undefined, fallback: T): T => {
-    if (fromRepo !== undefined && fromRepo !== null) {
+    // A null from the repo is a statement (`changelog: false`), so only
+    // undefined means unstated; the ship has no way to say "none".
+    if (fromRepo !== undefined) {
       if (fromShip !== undefined && fromShip !== null) shadowed.push(key);
       provenance[key] = 'repo';
       return fromRepo;
@@ -1352,6 +1356,14 @@ export function resolveRepoConfig(
     provenance[key] = 'default';
     return fallback;
   };
+
+  // The parsed file carries defaults for what it does not say, so only a
+  // setting it declares counts as the repo's.
+  const stated = <T>(setting: string, value: T): T | undefined => (repo?.declared?.includes(setting) ? value : undefined);
+  // An unstated tagPattern is derived from the tag, so a tag the file states
+  // brings its pattern with it: a ship's pattern would not find those tags.
+  const statedTagPattern = stated('release.tagPattern', repo?.release.tagPattern)
+    ?? (stated('release.tag', repo?.release.tag) ? repo?.release.tagPattern : undefined);
 
   if (ship?.worktrees?.nameOverride) {
     if (repo?.worktrees.name) shadowed.push('worktrees.name');
@@ -1371,10 +1383,10 @@ export function resolveRepoConfig(
 
   provenance['platform'] = repo ? 'repo' : 'default';
 
-  const mode = pick('release.mode', repo?.release.mode, ship?.release?.mode, DEFAULTS.mode);
+  const mode = pick('release.mode', stated('release.mode', repo?.release.mode), ship?.release?.mode, DEFAULTS.mode);
   const provider = pick(
     'release.ci.provider',
-    repo?.release.ci.provider === 'none' ? undefined : repo?.release.ci.provider,
+    stated('release.ci.provider', repo?.release.ci.provider),
     ship?.release?.ci?.provider,
     DEFAULTS.provider,
   );
@@ -1403,14 +1415,11 @@ export function resolveRepoConfig(
     },
     docs: repo?.docs ?? {},
     branch: {
-      base: pick('branch.base', repo?.branch.base === 'main' ? undefined : repo?.branch.base,
-        ship?.branch?.base, 'main'),
-      name: pick('branch.name', repo?.branch.name === 'issue-{number}' ? undefined : repo?.branch.name,
-        ship?.branch?.name, 'issue-{number}'),
-      push: pick('branch.push', repo?.branch.push === repo?.branch.name ? undefined : repo?.branch.push,
+      base: pick('branch.base', stated('branch.base', repo?.branch.base), ship?.branch?.base, 'main'),
+      name: pick('branch.name', stated('branch.name', repo?.branch.name), ship?.branch?.name, 'issue-{number}'),
+      push: pick('branch.push', stated('branch.push', repo?.branch.push),
         ship?.branch?.push, repo?.branch.name ?? 'issue-{number}'),
-      remote: pick('branch.remote', repo?.branch.remote === 'origin' ? undefined : repo?.branch.remote,
-        ship?.branch?.remote, 'origin'),
+      remote: pick('branch.remote', stated('branch.remote', repo?.branch.remote), ship?.branch?.remote, 'origin'),
       ...(pick('branch.lowercase', repo?.branch.lowercase, ship?.branch?.lowercase, false)
         ? { lowercase: true } : {}),
     },
@@ -1432,14 +1441,13 @@ export function resolveRepoConfig(
         ref: pick('release.ci.ref', repo?.release.ci.ref, ship?.release?.ci?.ref, undefined as string | undefined),
       },
       verify: {
-        match: pick('release.verify.match',
-          repo?.release.verify.match === 'commit' ? undefined : repo?.release.verify.match,
+        match: pick('release.verify.match', stated('release.verify.match', repo?.release.verify.match),
           ship?.release?.verify?.match, DEFAULTS.match),
         timeoutSeconds: pick('release.verify.timeoutSeconds',
-          repo?.release.verify.timeoutSeconds === DEFAULTS.timeoutSeconds ? undefined : repo?.release.verify.timeoutSeconds,
+          stated('release.verify.timeoutSeconds', repo?.release.verify.timeoutSeconds),
           ship?.release?.verify?.timeoutSeconds, DEFAULTS.timeoutSeconds),
         intervalSeconds: pick('release.verify.intervalSeconds',
-          repo?.release.verify.intervalSeconds === DEFAULTS.intervalSeconds ? undefined : repo?.release.verify.intervalSeconds,
+          stated('release.verify.intervalSeconds', repo?.release.verify.intervalSeconds),
           ship?.release?.verify?.intervalSeconds, DEFAULTS.intervalSeconds),
       },
       ...(repo?.release.pipeline ? { pipeline: repo.release.pipeline } : {}),
@@ -1450,17 +1458,14 @@ export function resolveRepoConfig(
       rightOfWayMinutes: repo?.release.rightOfWayMinutes ?? ship?.release?.rightOfWayMinutes ?? DEFAULT_RIGHT_OF_WAY_MINUTES,
       ...(repo?.release.parallelGates ? { parallelGates: true } : {}),
       rebuildPrimary: repo?.release.rebuildPrimary ?? false,
-      versioning: pick('release.versioning',
-        repo?.release.versioning === 'auto' ? undefined : repo?.release.versioning,
+      versioning: pick('release.versioning', stated('release.versioning', repo?.release.versioning),
         ship?.release?.versioning, DEFAULTS.versioning),
-      versionFiles: pick(
-        'release.versionFiles', repo?.release.versionFiles, ship?.release?.versionFiles, DEFAULTS.versionFiles,
-      ),
-      tag: pick('release.tag', repo?.release.tag === 'v{version}' ? undefined : repo?.release.tag,
-        ship?.release?.tag, 'v{version}'),
-      tagPattern: pick('release.tagPattern', repo?.release.tagPattern === 'v*' ? undefined : repo?.release.tagPattern,
-        ship?.release?.tagPattern, 'v*'),
-      changelog: pick('release.changelog', repo?.release.changelog, ship?.release?.changelog, DEFAULTS.changelog),
+      versionFiles: pick('release.versionFiles', stated('release.versionFiles', repo?.release.versionFiles),
+        ship?.release?.versionFiles, DEFAULTS.versionFiles),
+      tag: pick('release.tag', stated('release.tag', repo?.release.tag), ship?.release?.tag, 'v{version}'),
+      tagPattern: pick('release.tagPattern', statedTagPattern, ship?.release?.tagPattern, 'v*'),
+      changelog: pick('release.changelog', stated('release.changelog', repo?.release.changelog),
+        ship?.release?.changelog, DEFAULTS.changelog),
     },
     file: repo?.file ?? `${dir} (no .crew.yaml — configured by this ship)`,
     provenance,
@@ -1525,7 +1530,7 @@ function applyRow(
     if (value === undefined) continue;
     const target = ROW_TARGETS[key];
     if (repo?.declared?.includes(setting)) {
-      // The file states it, possibly as the default value, which reads as unstated above.
+      // `pick` already credits the repo; copy and the docs paths do not go through it.
       if ((c.provenance[setting] ?? 'default') === 'default') c.provenance[setting] = 'repo';
       const differs = rowDifference(key, setting, value, target.get(c));
       if (differs) differences.push(differs);
@@ -1694,10 +1699,9 @@ export function validateEffective(cfg: EffectiveRepoConfig): string[] {
         'would be reported as successful merely for having been pushed',
     );
   }
-  // NB: when a repo defines `bump` it still carries the DEFAULT versionFiles,
-  // so provenance reads 'repo' and cannot distinguish "declared" from
-  // "defaulted". The shadow list is the honest signal: it means the ship
-  // declared something the repo's value displaced.
+  // A repo that defines `bump` cannot also declare versionFiles, so a ship's
+  // setting reaches the effective config; the shadow list covers a config
+  // where the repo's value displaced it instead.
   if (cfg.release.versioning === 'none' && cfg.hooks.bump) {
     problems.push('release.versioning is "none", so the bump hook will never be called');
   }

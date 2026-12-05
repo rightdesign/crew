@@ -785,6 +785,14 @@ them takes the row's.
   the repo also declares, the repo wins and the shadowed setting is
   *reported* by `crew doctor` rather than silently ignored — a hook that looks
   configured but never runs is exactly the failure this spec exists to avoid.
+- **"Declares" means the file says it, whatever the value.** A setting the file
+  states wins even when it states the default (`branch.base: main`,
+  `release.versioning: auto`), including `changelog: false` and `tag: false`. A
+  setting the file leaves out falls to the ship, then the `Repos` row, then the
+  default. Two values follow others in the file: an unstated `release.tagPattern`
+  is derived from a `release.tag` the file states, ahead of a ship's pattern; and
+  an unstated `branch.push` takes the ship's `branch.push` if it has one, else
+  follows `branch.name`.
 - **The merged result is validated, not just the file.** A repo with no
   `.crew.yaml` does not escape the consistency rules (a `local` release still
   needs a deploy hook) just because its settings arrived from the ship. These are *release-readiness*
