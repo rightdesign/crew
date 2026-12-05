@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.176.0] — 2026-12-05
+
+- A repository's settings can be set on its Repos row in the Issues app; the repository's .crew.yaml and the ship's settings still win, and crew doctor names any value it cannot accept (CREW-4260)
+
 ## [0.175.10] — 2026-12-04
 
 - CREW-4240 `crew doctor` now raises an attention item, with its remedy, when this machine's operator is missing, its Crew row is gone or the row has no User, so tickets filed here would carry no Operator; `crew connect` says the same.
