@@ -13,7 +13,7 @@ you picked up, and on any comment that has them, before you start.
 1. **Read the Media Library record for that id.** The `attachments` column is
    a reference into the workspace's Media Library table; its `storage_key`
    and `mime_type` are what you need:
-   `GET /api/workspaces/<workspaceId>/data-models/<Media Library id>/records/<id>`
+   `GET /api/data-models/<Media Library id>/records/<id>`
    (MCP: `records_controller_find_one`). The Environment section's "Opening
    a ticket's attachments" names the table id; if it is absent, find the
    table by name in a workspace-level model listing — never by reading the

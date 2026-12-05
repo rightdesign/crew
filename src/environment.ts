@@ -367,7 +367,7 @@ export function renderEnvironment(i: EnvironmentInput): string {
         '',
         '```sh',
         `curl -s -H "Authorization: Bearer $${API_KEY_VAR}" -H "User-Agent: ${i.userAgent}" \\`,
-        `  "${base}/api/workspaces/${workspaceId}/data-models/${mediaLibraryModelId}/records/<attachment id>"`,
+        `  "${base}/api/data-models/${mediaLibraryModelId}/records/<attachment id>"`,
         '# → JSON with `storage_key` ("<uuid>/<filename>") and `mime_type`',
         `curl -s -o <scratch dir>/<filename> -H "Authorization: Bearer $${API_KEY_VAR}" -H "User-Agent: ${i.userAgent}" \\`,
         `  "${base}/api/workspaces/${workspaceId}/files/<storage_key>"`,

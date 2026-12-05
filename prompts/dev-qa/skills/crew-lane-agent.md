@@ -381,7 +381,7 @@ before going further, and never change a ticket's `report_type` yourself.
    An `attachments` value on the ticket or a comment is a list of Media
    Library record ids — not file ids and not URLs, so no `files/<id>` path
    will ever work. For each id: (1) read the Media Library record,
-   `GET /api/workspaces/<workspaceId>/data-models/<Media Library id>/records/<id>`
+   `GET /api/data-models/<Media Library id>/records/<id>`
    (the Environment section's "Opening a ticket's attachments" gives the
    table id), and take its `storage_key`; (2) fetch the bytes with
    `GET /api/workspaces/<workspaceId>/files/<storage_key>` (the MCP form is
