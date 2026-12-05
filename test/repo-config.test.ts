@@ -566,6 +566,15 @@ test('release.rebuildPrimary is a boolean, off when absent (CREW-3864)', () => {
   assert.throws(() => parseRepoConfig(`${MIN}release:\n  rebuildPrimary: 1\n`, 'f'), /release\.rebuildPrimary must be true or false/);
 });
 
+test('a ship release.tag with no tagPattern derives the pattern from that tag (CREW-4272)', () => {
+  const eff = resolveRepoConfig(null, { hooks: { test: 't', build: 'b' }, release: { tag: 'rel-{version}' } as any }, '/tmp/x');
+  assert.equal(eff.release.tag, 'rel-{version}');
+  assert.equal(eff.release.tagPattern, 'rel-*');
+  const stated = resolveRepoConfig(null, { hooks: { test: 't', build: 'b' }, release: { tag: 'rel-{version}', tagPattern: 'x*' } as any }, '/tmp/x');
+  assert.equal(stated.release.tagPattern, 'x*');
+  assert.equal(resolveRepoConfig(null, { hooks: { test: 't', build: 'b' } }, '/tmp/x').release.tagPattern, 'v*');
+});
+
 // CREW-4268: precedence turns on whether the file states a setting, never on
 // whether its value happens to differ from the default.
 const CI_SHIP = {

@@ -1472,6 +1472,11 @@ export function resolveRepoConfig(
     shadowed,
   };
   if (row) applyRow(effective, repo, ship, row);
+  // An unstated tagPattern follows the tag that is in force, wherever that tag came from
+  // (a ship or the tracker row, not only the repo file): the search must find what a release writes.
+  if (effective.provenance['release.tagPattern'] === 'default' && effective.release.tag?.includes('{version}')) {
+    effective.release.tagPattern = effective.release.tag.replace(/\{version\}/g, '*');
+  }
   return effective;
 }
 
