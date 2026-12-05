@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.177.1] — 2026-12-05
+
+- `crew doctor` now notes, per repository, each setting where its `.crew.yaml` overrides a different value on its Issues app Repos row, naming both values and which is in effect (CREW-4264)
+
 ## [0.177.0] — 2026-12-05
 
 - CREW-4261 A seat assigned to projects now takes tickets only from those projects, in every lane. Some workspaces filled a seat's Projects field by hand while it did nothing, so before upgrading check each seat's Projects list: add any project the seat should keep working, or clear the list. The first cycle after upgrading logs one line naming each restricted seat and its projects.
