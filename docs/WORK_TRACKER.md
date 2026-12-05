@@ -222,6 +222,8 @@ An app that implements this interface declares a mapping from each role below to
 
 Adds the optional style guide tables (`styleGuides`, `styleGuideTokens`, `styleGuideEntries`, `styleGuideExamples`), their fields, and `repos.styleGuide`, the guide a repository follows. For a ticket in such a repository crew assembles the guide into a Markdown document in its state directory and names it in the seat’s prompt. An app without the tables, including every app at an earlier 1.x, behaves as before.
 
+Version 1.7 is also the first to record two optional roles that were added under 1.6 without raising the version, so "1.6" does not say whether a crew release reads them: `crew.projects` (the projects a seat is assigned to; read from crew 0.177.0) and `projects.archived` (default column `archived`, a project that is no longer worked; read from crew 0.178.0). An app without the columns behaves as before: no seat is limited and no project is archived.
+
 ## Changes in version 1.6
 
 Adds optional `repos.*` roles for the repository settings crew reads from a repository’s row (`platform`, `release_mode`, `versioning` and the rest of the Repos fields above); `repos.ciProvider` is now read as a setting too. An empty cell, or a table without the column, means not set. The repository’s own `.crew.yaml` and the ship’s settings win over the row. Hooks, shell and sandbox settings are never read from a row. An app that adds none of the columns, including every app at an earlier 1.x, behaves as before.
