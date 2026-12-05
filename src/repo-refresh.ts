@@ -103,13 +103,15 @@ export function repoStyleGuidesOf(rows: Array<{ id: string }>, columns: Contract
  *
  * The rows' style guide links come along (CREW-4263), and the document of a
  * guide no row names any more is removed.
+ *
+ * Returns the rows read, for the steps that also need them (CREW-4265).
  */
 export async function refreshRepoRows(o: {
   route: Route;
   stateDir: string;
   columns: ContractRepos;
   fetchRows: () => Promise<Array<{ id: string }>>;
-}): Promise<void> {
+}): Promise<Array<{ id: string }> | undefined> {
   const resolved = o.route.resolved;
   if (!resolved?.reposModelId) return;
   let rows: Array<{ id: string }>;
@@ -120,7 +122,7 @@ export async function refreshRepoRows(o: {
   };
   try { pruneStyleGuides(styleGuideRoot(o.stateDir, o.route.route), Object.values(next.repoStyleGuides ?? {})); } catch { /* the next cycle tries again */ }
   const changed = (['repoSettings', 'repoStyleGuides'] as const).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(resolved[k]));
-  if (changed.length === 0) return;
+  if (changed.length === 0) return rows;
   const lay = (target: object): void => {
     for (const k of changed) {
       if (next[k]) Object.assign(target, { [k]: next[k] }); else delete (target as Record<string, unknown>)[k];
@@ -128,7 +130,7 @@ export async function refreshRepoRows(o: {
   };
   lay(resolved);
   const path = resolvedPathFor(o.stateDir, o.route.route);
-  if (!existsSync(path)) return;
+  if (!existsSync(path)) return rows;
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
     lay(raw);
@@ -136,6 +138,7 @@ export async function refreshRepoRows(o: {
   } catch {
     // The in-memory route is already right for this process; the next cycle writes again.
   }
+  return rows;
 }
 
 export interface RefreshOptions {

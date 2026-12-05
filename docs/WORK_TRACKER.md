@@ -2,7 +2,7 @@
 
 <!-- Generated from src/tracker-interface.ts by `node --experimental-strip-types scripts/gen-tracker-reference.ts`. Do not edit by hand. -->
 
-Interface `work-tracker`, owner `crew`, version 1.7. This crew reads versions 1.0 or a later 1.x.
+Interface `work-tracker`, owner `crew`, version 1.8. This crew reads versions 1.0 or a later 1.x.
 
 An app that implements this interface declares a mapping from each role below to its own table, field or status value, and crew reads the app through that mapping. A table or column keeps working under any name as long as the mapping says so. An app that declares nothing is read from the defaults in the last column, found by table display name, and crew raises a non-blocking attention item asking the operator to update the app’s template.
 
@@ -123,6 +123,7 @@ An app that implements this interface declares a mapping from each role below to
 | `repos.appUrl` | `app_url` | a text field | no | Without it the setup checklist has no link to where the app is served. |
 | `repos.project` | `project_id` | a link field | no | Without it setup tickets cannot tell which project a repository belongs to. This is the repository’s home project. |
 | `repos.projects` | `projects` | a link field | no | Without it only the repository’s home project can work tickets in it. The other projects whose tickets may be worked there; the home project is not repeated. |
+| `repos.settingsOverridden` | `settings_overridden` | a text field | no | Without it the app cannot mark the settings a repository’s own file overrides. |
 | `repos.styleGuide` | `style_guide_id` | a link field | no | Without it a repository cannot name the style guide it follows. |
 
 ## Epics fields
@@ -217,6 +218,10 @@ An app that implements this interface declares a mapping from each role below to
 | `styleGuideExamples.snippet` | `snippet` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideExamples.caption` | `caption` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideExamples.position` | `position` | a number field | no | Without it that part is missing from the style guide document crew gives a seat. |
+
+## Changes in version 1.8
+
+Adds the optional role `repos.settingsOverridden` (default column `settings_overridden`, long text). Crew writes it: the column names of the settings the repository’s own file on its base branch states differently from the row, one per line, sorted, empty when there are none. An app without the column, including every app at an earlier 1.x, behaves as before.
 
 ## Changes in version 1.7
 

@@ -79,6 +79,7 @@ import { Emitter } from './events.ts';
 import { isUpgradeRequired, raiseFromUpgradeRequired } from './crew-floor.ts';
 import { discoverForRoute } from './pr-links.ts';
 import { fileCopyTicketsForRoute } from './style-guide-copy.ts';
+import { recordOverriddenSettings } from './repo-settings-overridden.ts';
 import { briefMapFor } from './map-brief.ts';
 import { decideCycle, rosterFor, writeDigest, type CycleDecision } from './poll.ts';
 import { claimStatuses, parkReplyAt, rankedCandidates, withHoldCheck } from './select.ts';
@@ -788,6 +789,8 @@ async function applyRouteDecision(o: RunOnePassOptions, ctx: RoleAgentContext, d
   await discoverForRoute(o.route, o.ship, decision.tickets, emit);
   // CREW-4266: a committed style guide copy that is behind gets one ticket.
   await fileCopyTicketsForRoute(o.route, o.ship, emit);
+  // CREW-4265: which app settings each repository's file overrides.
+  await recordOverriddenSettings({ route: o.route, tracker: new Tracker(o.route, o.ship), rows: decision.repoRows, log: emit });
   // CREW-1401: stalled work is flagged every pass, and this ship's own
   // `stalled:*` attention items clear here once the ticket moves again.
   {
