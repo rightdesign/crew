@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.0] — 2026-12-05
+
+- Crew now records on a repository's Repos row (`settings_overridden`) which app settings its `.crew.yaml` overrides, so the Issues app can mark those fields (CREW-4265)
+
 ## [0.180.0] — 2026-12-05
 
 - CREW-4266 A repository that sets `docs.styleGuideCopy` (or `style_guide_copy_path` on its Repos row) now gets one ticket whenever the committed copy is missing or older than its style guide, and the new `crew style-guide REPO [--write]` command prints the guide or writes the copy and its images into a ticket worktree.
