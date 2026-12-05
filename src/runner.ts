@@ -19,7 +19,7 @@
  */
 
 import { sandboxEnvExports } from './sandbox-image.ts';
-import { containerEngineStubScript, SANDBOX_STUB_DIR, DEFAULT_SANDBOX_WORKDIR, writeFilesScript } from './sandbox-brief.ts';
+import { containerEngineStubScript, SANDBOX_STUB_DIR, DEFAULT_SANDBOX_WORKDIR, writeFilesScript, uploadDirsScript } from './sandbox-brief.ts';
 import { spawn, execFile, execFileSync, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -280,6 +280,11 @@ export class SandboxRunner implements Runner {
       // CREW-2922: the symbol bridge's Gemini settings and the `typescript-lsp` plugin, written before the harness starts.
       if (plan.sandboxFiles?.length) {
         await this.os(['sandbox', 'exec', '-n', name, '--no-login-shell', '--', 'sh', '-c', writeFilesScript(plan.sandboxFiles)]);
+      }
+      // CREW-4263: the style guide document and its images.
+      if (plan.sandboxUploads?.length) {
+        await this.os(['sandbox', 'exec', '-n', name, '--no-login-shell', '--', 'sh', '-c', uploadDirsScript(plan.sandboxUploads)]);
+        for (const u of plan.sandboxUploads) await this.os(['sandbox', 'upload', name, u.hostPath, u.path]);
       }
 
       const harness = cfg.agentBin ?? basename(plan.bin);

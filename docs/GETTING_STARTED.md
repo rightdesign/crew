@@ -27,6 +27,7 @@ For the shortest version, see [Install](/install).
 - [Part 2 — On a Mac: the Crew app](#part-2-on-a-mac-the-crew-app)
 - [Part 3 — On Linux or by script: the CLI](#part-3-on-linux-or-by-script-the-cli)
 - [Giving the crew its first ticket](#giving-the-crew-its-first-ticket)
+- [Style guides](#style-guides)
 - [Attaching a checkout to a route](#attaching-a-checkout-to-a-route)
 - [Connecting a repo that has no `.crew.yaml`](#connecting-a-repo-that-has-no-crew-yaml)
 - [Advanced: an existing `crew.yaml`](#advanced-an-existing-crew-yaml)
@@ -673,6 +674,40 @@ is always a person's decision; the crew never approves a ticket itself.
 
 From there you can follow it in the app or with `crew watch`: development, QA,
 then release if the repository is configured for it.
+
+---
+
+## Style guides
+
+A repository can follow a style guide: a visual reference (colors, type,
+measures, icons, components, surfaces, patterns and imagery) kept in the Style
+Guides tables of the tracker app. Name the guide on the repository's `Repos`
+row (`style_guide_id`). Nothing else is needed on the machine.
+
+Before a run on a ticket in that repository, crew assembles the guide into one
+Markdown document and adds a line to the seat's prompt naming it, telling the
+seat to read it before changing or reviewing anything a person sees. Every lane
+seat gets the line; nothing else from the guide goes into the prompt. Pair
+sessions are not started by crew, so they get no line.
+
+- **Where it is.** `style-guides/<route>/<guide id>/guide.md` in crew's state
+  directory, with its images in `images/` beside it. It is outside every
+  checkout and worktree, and repositories that share a guide share the file. A
+  sandboxed run gets a copy under `/sandbox/.crew/style-guides/`.
+- **When it is rebuilt.** When it is missing, or the guide's
+  `content_changed_at` is later than the value written at the top of the file.
+  Otherwise only the guide's own row is read.
+- **When it is removed.** When no repository names the guide any more.
+- **When something goes wrong.** An image that cannot be fetched is named in
+  the document as unavailable. A failed build keeps the previous document, and
+  `crew doctor` reports it until a build succeeds.
+- **Added after you connected?** An app that declares the work tracker
+  interface is picked up on the next poll once it maps the tables. Otherwise
+  run `crew connect` again.
+
+The generated document does not replace `docs.designGuide`, which still names a
+repository's own design brief to the design seat. Do not edit the generated
+file; change the guide in the app.
 
 ---
 

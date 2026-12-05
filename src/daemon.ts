@@ -90,6 +90,7 @@ import { applySweep } from './blocked.ts';
 import { applyEpicSync } from './epics.ts';
 import { decideFleet } from './fleet.ts';
 import { runStalledSweep } from './stalled.ts';
+import { styleGuideForRun } from './style-guide.ts';
 import { type AgentPlan, AgentSpawnError, WorkspaceAuthRefused, WorkspaceAllowanceExhausted, streamShowsAllowanceRefusal, planAgentRun, spawnAgent } from './agent.ts';
 import { guardRunHandoff, replayRoutePending } from './handoff-guard.ts';
 import { listPendingHandoffs } from './pending-handoff.ts';
@@ -1331,6 +1332,7 @@ async function runRoleAgentLocked(
   const tracker = new Tracker(route, ship, { apiKey: identity.apiKey });
   let ticketHint = decision.actionable.top?.issue_id;
   let ticketRepo = repoTargetFor(route, decision.actionable.top?.repo_id)?.name;
+  let ticketRepoId = decision.actionable.top?.repo_id;
   let workingId = decision.actionable.top?.id ?? null;
   let parkReply: string | undefined;
 
@@ -1410,6 +1412,7 @@ async function runRoleAgentLocked(
 
       const target = repoTargetFor(route, result.ticket.repo_id);
       ticketRepo = target?.name;
+      ticketRepoId = result.ticket.repo_id;
       try {
         if (target && !skipsHostCheckout(ship) && ensureRepoCheckout(target.dir, target.remote, { scheme: ship.cloneScheme, host: target.forgeHost })) {
           emit.emit(`cloned ${target.name} into ${target.dir}`, { step: 'select', role });
@@ -1434,6 +1437,10 @@ async function runRoleAgentLocked(
     environment: await buildEnvironment(route, ship, ticketHint),
     apiKey: identity.apiKey, seatKind: identity.kind,
     cycle: emit.cycle, runId, ticket: ticketHint, repo: ticketRepo,
+    styleGuide: await styleGuideForRun({
+      route, stateDir: ship.stateDir, repoId: ticketRepoId,
+      source: () => new Tracker(route, ship).styleGuideSource(), warn: (m) => emit.warn(m, { step: 'agent' }),
+    }),
     ticketRecordId: workingId,
     ...personaPromptOptions(await fetchPersonaPrompt(route, role, { userAgent: ship.userAgent })),
     skillOverrides: await fetchSkillOverrides(route, { userAgent: ship.userAgent }),

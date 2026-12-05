@@ -18,6 +18,7 @@ import { dirname } from 'node:path';
 import { resolvedPathFor, type Route, type ResolvedIds } from './config.ts';
 import type { ContractRepos } from './contract.ts';
 import { repoRowCells, type RepoRowCells } from './repo-row-settings.ts';
+import { pruneStyleGuides, styleGuideRoot } from './style-guide.ts';
 import { clearShipAttention, raiseShipAttention, type RaiseOptions, type ShipAttentionItem } from './ship-attention.ts';
 
 /** One `Repos` row, as far as the resolved file mirrors it. */
@@ -85,10 +86,23 @@ export function repoSettingsOf(rows: Array<{ id: string }>, columns: ContractRep
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
+/** Repo id -> the style guide its row names (CREW-4263), in a stable order. Undefined when none does. */
+export function repoStyleGuidesOf(rows: Array<{ id: string }>, columns: ContractRepos): Record<string, string> | undefined {
+  const entries = [...rows].sort((a, b) => a.id.localeCompare(b.id)).flatMap((r) => {
+    const v = (r as Record<string, unknown>)[columns.styleGuide];
+    const id = Array.isArray(v) ? v[0] : v;
+    return typeof id === 'string' && id ? [[r.id, id] as const] : [];
+  });
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
 /**
  * Bring the rows' settings in the resolved ids and file up to date (CREW-4260),
  * once per poll cycle. A failed read keeps what was known, and nothing is
  * rewritten when nothing changed (a rewrite makes the daemon reload).
+ *
+ * The rows' style guide links come along (CREW-4263), and the document of a
+ * guide no row names any more is removed.
  */
 export async function refreshRepoRows(o: {
   route: Route;
@@ -98,15 +112,26 @@ export async function refreshRepoRows(o: {
 }): Promise<void> {
   const resolved = o.route.resolved;
   if (!resolved?.reposModelId) return;
-  let next: Record<string, RepoRowCells> | undefined;
-  try { next = repoSettingsOf(await o.fetchRows(), o.columns); } catch { return; }
-  if (JSON.stringify(next) === JSON.stringify(resolved.repoSettings)) return;
-  if (next) resolved.repoSettings = next; else delete resolved.repoSettings;
+  let rows: Array<{ id: string }>;
+  try { rows = await o.fetchRows(); } catch { return; }
+  const next = {
+    repoSettings: repoSettingsOf(rows, o.columns),
+    repoStyleGuides: resolved.styleGuidesModelId ? repoStyleGuidesOf(rows, o.columns) : undefined,
+  };
+  try { pruneStyleGuides(styleGuideRoot(o.stateDir, o.route.route), Object.values(next.repoStyleGuides ?? {})); } catch { /* the next cycle tries again */ }
+  const changed = (['repoSettings', 'repoStyleGuides'] as const).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(resolved[k]));
+  if (changed.length === 0) return;
+  const lay = (target: object): void => {
+    for (const k of changed) {
+      if (next[k]) Object.assign(target, { [k]: next[k] }); else delete (target as Record<string, unknown>)[k];
+    }
+  };
+  lay(resolved);
   const path = resolvedPathFor(o.stateDir, o.route.route);
   if (!existsSync(path)) return;
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
-    if (next) raw['repoSettings'] = next; else delete raw['repoSettings'];
+    lay(raw);
     writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`);
   } catch {
     // The in-memory route is already right for this process; the next cycle writes again.

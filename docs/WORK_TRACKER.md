@@ -2,7 +2,7 @@
 
 <!-- Generated from src/tracker-interface.ts by `node --experimental-strip-types scripts/gen-tracker-reference.ts`. Do not edit by hand. -->
 
-Interface `work-tracker`, owner `crew`, version 1.6. This crew reads versions 1.0 or a later 1.x.
+Interface `work-tracker`, owner `crew`, version 1.7. This crew reads versions 1.0 or a later 1.x.
 
 An app that implements this interface declares a mapping from each role below to its own table, field or status value, and crew reads the app through that mapping. A table or column keeps working under any name as long as the mapping says so. An app that declares nothing is read from the defaults in the last column, found by table display name, and crew raises a non-blocking attention item asking the operator to update the app’s template.
 
@@ -22,6 +22,10 @@ An app that implements this interface declares a mapping from each role below to
 | `locks` | Locks | no | Without it ships cannot take the release lock through the board. |
 | `questions` | Questions | no | Without it a seat that parks a ticket for an answer cannot also ask the question as a record with proposed answers; the comment still carries it. |
 | `answers` | Answers | no | Without it a question cannot offer proposed answers. |
+| `styleGuides` | Style Guides | no | Without it a repository cannot follow a style guide. |
+| `styleGuideTokens` | Style Guide Tokens | no | Without it a style guide has no colors, text styles, measures or icon rules. |
+| `styleGuideEntries` | Style Guide Entries | no | Without it a style guide has no components, surfaces or patterns. |
+| `styleGuideExamples` | Style Guide Examples | no | Without it a style guide entry has no examples. |
 
 ## Issues fields
 
@@ -119,6 +123,7 @@ An app that implements this interface declares a mapping from each role below to
 | `repos.appUrl` | `app_url` | a text field | no | Without it the setup checklist has no link to where the app is served. |
 | `repos.project` | `project_id` | a link field | no | Without it setup tickets cannot tell which project a repository belongs to. This is the repository’s home project. |
 | `repos.projects` | `projects` | a link field | no | Without it only the repository’s home project can work tickets in it. The other projects whose tickets may be worked there; the home project is not repeated. |
+| `repos.styleGuide` | `style_guide_id` | a link field | no | Without it a repository cannot name the style guide it follows. |
 
 ## Epics fields
 
@@ -158,6 +163,64 @@ An app that implements this interface declares a mapping from each role below to
 | `answers.label` | `label` | a text field | no | Without it an answer has no short label to show on a button. |
 | `answers.detail` | `detail` | a text field | no | Without it an answer has no full instruction to act on when chosen. |
 | `answers.order` | `position` | a number field | no | Without it the answers show in the order they were created, not the order the seat intended. |
+
+## Style Guides fields
+
+| Role | Default column | Shape | Required | What goes wrong without it |
+| --- | --- | --- | --- | --- |
+| `styleGuides.name` | `name` | any column | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuides.version` | `version` | any column | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuides.summary` | `summary` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuides.principles` | `principles` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuides.foundation` | `foundation` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuides.notes` | `notes` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuides.logo` | `logo` | a file (one or several) field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuides.referenceImages` | `reference_images` | a file (one or several) field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuides.contentChangedAt` | `content_changed_at` | a date field | no | Without it that part is missing from the style guide document crew gives a seat. |
+
+## Style Guide Tokens fields
+
+| Role | Default column | Shape | Required | What goes wrong without it |
+| --- | --- | --- | --- | --- |
+| `styleGuideTokens.guide` | `style_guide_id` | a link field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.kind` | `kind` | any column | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.group` | `group` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.label` | `label` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.tokenName` | `token_name` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.lightValue` | `light_value` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.darkValue` | `dark_value` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.recipe` | `recipe` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.sampleText` | `sample_text` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.usage` | `usage` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.position` | `position` | a number field | no | Without it that part is missing from the style guide document crew gives a seat. |
+
+## Style Guide Entries fields
+
+| Role | Default column | Shape | Required | What goes wrong without it |
+| --- | --- | --- | --- | --- |
+| `styleGuideEntries.guide` | `style_guide_id` | a link field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideEntries.kind` | `kind` | any column | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideEntries.name` | `name` | any column | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideEntries.origin` | `origin` | any column | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideEntries.summary` | `summary` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideEntries.rules` | `rules` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideEntries.variants` | `variants` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideEntries.builtFrom` | `built_from` | a link field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideEntries.position` | `position` | a number field | no | Without it that part is missing from the style guide document crew gives a seat. |
+
+## Style Guide Examples fields
+
+| Role | Default column | Shape | Required | What goes wrong without it |
+| --- | --- | --- | --- | --- |
+| `styleGuideExamples.entry` | `entry_id` | a link field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideExamples.image` | `image` | a file (one or several) field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideExamples.snippet` | `snippet` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideExamples.caption` | `caption` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideExamples.position` | `position` | a number field | no | Without it that part is missing from the style guide document crew gives a seat. |
+
+## Changes in version 1.7
+
+Adds the optional style guide tables (`styleGuides`, `styleGuideTokens`, `styleGuideEntries`, `styleGuideExamples`), their fields, and `repos.styleGuide`, the guide a repository follows. For a ticket in such a repository crew assembles the guide into a Markdown document in its state directory and names it in the seat’s prompt. An app without the tables, including every app at an earlier 1.x, behaves as before.
 
 ## Changes in version 1.6
 

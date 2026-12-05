@@ -40,13 +40,14 @@ import { reportAgentRun, startAgentRunRow, LiveRunReporter, markMessage, memberN
 import { HandoffTranscriptTracker } from './handoff-transcript.ts';
 import { writePendingHandoff, stateDirOfStream } from './pending-handoff.ts';
 import { waitingSeatNotes, consumeSeatNotes, seatNotesSection } from './seat-notes.ts';
-import { DEFAULT_SANDBOX_WORKDIR, swapSandboxSkills } from './sandbox-brief.ts';
+import { DEFAULT_SANDBOX_WORKDIR, SANDBOX_STYLE_GUIDE_DIR, swapSandboxSkills, type SandboxUpload } from './sandbox-brief.ts';
 import { SANDBOX_BRIDGE_PATH, readSandboxState, sandboxImageForRun, sandboxImageMissing } from './sandbox-image.ts';
 import { expandSkillMarkers, SkillIncludeError, type ExpandResult } from './skill-include.ts';
 import { listLocalSkills } from './skills.ts';
 import { runnerFor, runnerOfSidecar, type Runner, type StartedRun, type RunnerKind } from './runner.ts';
 import { deadlineFor, msUntilDeadline, resolveMaxRunMinutes, WALL_CLOCK_REASON } from './run-limit.ts';
 import { appendAdditions } from './prompt-additions.ts';
+import { STYLE_GUIDE_FILE, styleGuideFiles, styleGuideLine, type StyleGuideRef } from './style-guide.ts';
 import { readPersonaFile } from './persona-file.ts';
 import { TicketAttributionTracker, isClaimWrite, canonicalTicketKey } from './ticket-attribution.ts';
 import { selfLaunch } from './runtime-info.ts';
@@ -159,6 +160,8 @@ export interface AgentPlan {
   sandboxImageReason?: string;
   /** CREW-2922: files the runner writes into the sandbox before launching the harness (the symbol bridge's Gemini settings, the `typescript-lsp` plugin). */
   sandboxFiles?: SandboxFile[];
+  /** CREW-4263: host files (binary allowed) the runner uploads into the sandbox before launching the harness. */
+  sandboxUploads?: SandboxUpload[];
   /**
    * CREW-3118: the harness reads further user messages on stdin while it runs (the adapter has streaming
    * input and the run is on the host), so `spawnAgent` keeps stdin open after the prompt. Absent otherwise.
@@ -303,6 +306,11 @@ export interface PlanOptions {
    * Undefined for a run with no ticket (triage, no candidate).
    */
   repo?: string;
+  /**
+   * CREW-4263: the ticket repository's style guide document, already built by
+   * the caller (`styleGuideForRun`); the prompt gets one line naming it.
+   */
+  styleGuide?: StyleGuideRef;
   /**
    * `role`'s linked Agent row id, straight from `agents.ts`'s
    * `resolveAgentId` (ISSUE-670) — the same cache-then-seat-fallback
@@ -564,9 +572,14 @@ export function planAgentRun(o: PlanOptions): AgentPlan {
   }
   // CREW-2800: a sandboxed run reads the sandbox setup skill where the policy names the worktree one.
   if (o.ship.runner === 'sandbox') expanded = { ...expanded, text: swapSandboxSkills(expanded.text) };
+  // CREW-4263: a sandbox has no state directory, so its copy is uploaded and named where it lands.
+  const guideDir = o.styleGuide && (o.ship.runner === 'sandbox' ? `${SANDBOX_STYLE_GUIDE_DIR}/${o.styleGuide.guideId}` : o.styleGuide.dir);
+  const sandboxUploads: SandboxUpload[] = o.styleGuide && o.ship.runner === 'sandbox'
+    ? styleGuideFiles(o.styleGuide.dir).map((f) => ({ hostPath: join(o.styleGuide!.dir, f), path: `${guideDir}/${f}` }))
+    : [];
   const prompt = assemblePrompt({
     roster: o.roster,
-    environment: o.environment,
+    environment: guideDir ? `${o.environment}\n\n${styleGuideLine(`${guideDir}/${STYLE_GUIDE_FILE}`)}` : o.environment,
     common: '',
     brief: expanded.text,
     digest,
@@ -677,6 +690,7 @@ export function planAgentRun(o: PlanOptions): AgentPlan {
           ...(sandboxChoice ? { sandboxImageReason: sandboxChoice.reason } : {}),
           sandboxPolicy: sandboxPolicyInputFor(o.route, toolchain, { harnessBin: invocation.bin, repo: o.repo, sandbox: o.ship.sandbox, contract: o.repoContract }),
           ...(sandboxFiles.length ? { sandboxFiles } : {}),
+          ...(sandboxUploads.length ? { sandboxUploads } : {}),
         }
       : {}),
     resolution: { toolchain: seat.toolchainWhy, model: seat.modelWhy },

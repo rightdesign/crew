@@ -353,6 +353,11 @@ override already said about columns, priority order, or anything else.
 
 ## State kept per route
 
+`<stateDir>/style-guides/<route>/` holds the assembled style guide documents
+([Style guides](GETTING_STARTED.md#style-guides)): one directory per guide, plus
+`<guide id>.error.json` while its last build has failed. It is a cache; crew
+rebuilds what is missing.
+
 A few files under `<stateDir>` are scoped to one route (`State.safe(route)`
 in state.ts) rather than shared across the whole ship: `.fairness-<route>-*`
 (starvation), `.release-blocked-<route>`/`.deploy-failed-sha-<route>`

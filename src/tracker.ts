@@ -15,6 +15,7 @@ import { ConfigError, resolveApiKey } from './config.ts';
 import { DEFAULT_CONTRACT, EVENT_LOG_MISSING, PERISCOPE_COLUMNS, closedStatuses, resolveContract, withReleasedToQaResolved, type Contract } from './contract.ts';
 import type { EpicRow } from './epics.ts';
 import type { MapRow } from './map-brief.ts';
+import type { StyleGuideImageTable, StyleGuideRow, StyleGuideSource } from './style-guide.ts';
 import type { ClaimAffinity } from './claim.ts';
 import { openShipAttention, type ShipAttentionItem } from './ship-attention.ts';
 import { State } from './state.ts';
@@ -815,6 +816,67 @@ export class Tracker {
     const model = this.route.resolved?.reposModelId;
     if (!model) return [];
     return this.listAll<{ id: string; name?: string | null; remote?: string | null; forge_host?: string | null }>(model, 'Repos');
+  }
+
+  /**
+   * The reads behind a style guide document (CREW-4263), or undefined when the
+   * workspace lacks any of the four tables.
+   */
+  styleGuideSource(): StyleGuideSource | undefined {
+    const r = this.route.resolved;
+    const guides = r?.styleGuidesModelId;
+    const tokensModel = r?.styleGuideTokensModelId;
+    const entriesModel = r?.styleGuideEntriesModelId;
+    const examplesModel = r?.styleGuideExamplesModelId;
+    if (!r || !guides || !tokensModel || !entriesModel || !examplesModel) return undefined;
+    const imageTables: Record<StyleGuideImageTable, string> = { styleGuides: guides, styleGuideExamples: examplesModel };
+    const c = this.contract;
+    const where = (model: string, what: string, filter: Filter) => this.listAll<StyleGuideRow>(model, what, encodeFilters([filter]));
+    // An image cell holds record ids in the Media Library its own column references.
+    const libraries = new Map<string, Promise<string>>();
+    const libraryOf = (table: StyleGuideImageTable, column: string): Promise<string> => {
+      const key = `${table}.${column}`;
+      let found = libraries.get(key);
+      if (!found) {
+        found = this.client.dataModels.get(imageTables[table]).then(async (model) => {
+          const fieldType = model.fields.find((f) => f.columnName === column)?.fieldType as { targetModelId?: string | null } | undefined;
+          const target = fieldType?.targetModelId ?? (await this.attachmentsProbe()).mediaLibraryModelId;
+          if (!target) throw new Error(`no Media Library behind ${key}`);
+          return target;
+        });
+        libraries.set(key, found);
+      }
+      return found;
+    };
+    return {
+      guide: async (id) => {
+        try {
+          return await this.client.records.get<StyleGuideRow>(guides, id);
+        } catch (e) {
+          if (e instanceof TablationApiError && e.status === 404) return null;
+          throw e;
+        }
+      },
+      tokens: (guideId) => where(tokensModel, 'style guide tokens', { columnName: c.styleGuideTokens.guide, operator: 'EQ', value: guideId }),
+      entries: (guideId) => where(entriesModel, 'style guide entries', { columnName: c.styleGuideEntries.guide, operator: 'EQ', value: guideId }),
+      examples: async (entryIds) => {
+        const out: StyleGuideRow[] = [];
+        // Chunked so the filter stays within a URL.
+        for (let i = 0; i < entryIds.length; i += 50) {
+          out.push(...await where(examplesModel, 'style guide examples', { columnName: c.styleGuideExamples.entry, operator: 'IN', value: entryIds.slice(i, i + 50) }));
+        }
+        return out;
+      },
+      image: async (table, column, recordId) => {
+        const record = await this.client.records.get<{ id: string; storage_key?: string | null }>(await libraryOf(table, column), recordId);
+        const key = record.storage_key;
+        if (!key) throw new Error(`image ${recordId} has no stored file`);
+        const url = `${this.route.baseUrl.replace(/\/+$/, '')}/api/workspaces/${r.workspaceId}/files/${key.split('/').map(encodeURIComponent).join('/')}`;
+        const res = await fetch(url, { headers: { Authorization: `Bearer ${resolveApiKey(this.route)}`, 'User-Agent': this.userAgent }, signal: AbortSignal.timeout(60_000) });
+        if (!res.ok) throw new Error(`image ${recordId}: HTTP ${res.status}`);
+        return { name: key.slice(key.lastIndexOf('/') + 1), bytes: new Uint8Array(await res.arrayBuffer()) };
+      },
+    };
   }
 
   /** Delete a `Repos` row (`crew sample-ticket --remove`). */

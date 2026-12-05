@@ -42,6 +42,8 @@ if (group === 'sandbox' && verb === 'exec') {
   if (cmd[0] === 'sh' && cmd[2]) cmd[2] = cmd[2].replace('/sandbox/prompt.txt', '/dev/null');
   if (cmd[0] === 'sh' && /^git (clone|config --global --add safe\.directory)/.test(cmd[2] ?? '')) process.exit(0);   // the clone/checkout prep step
   // FAKE_OS_STDIN_LOG: swallow the client's stdin and record how many bytes arrived.
+  // CREW-4263: the upload directories exist only inside a real sandbox.
+  if (cmd[0] === 'sh' && cmd[2]?.startsWith("mkdir -p '/sandbox/.crew/style-guides/")) process.exit(0);
   const log = process.env.FAKE_OS_STDIN_LOG;
   const child = spawn(cmd[0], cmd.slice(1), { stdio: [log ? 'ignore' : 'inherit', 'inherit', 'inherit'], env: process.env });
   if (log) {

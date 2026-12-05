@@ -96,6 +96,13 @@ export const TABLE_ENTRIES: readonly TableEntry[] = [
   { role: 'locks', defaultName: 'Locks', label: 'Locks table', optional: true, whatBreaks: 'Without it ships cannot take the release lock through the board.' },
   { role: 'questions', defaultName: 'Questions', label: 'Questions table', optional: true, whatBreaks: 'Without it a seat that parks a ticket for an answer cannot also ask the question as a record with proposed answers; the comment still carries it.' },
   { role: 'answers', defaultName: 'Answers', label: 'Answers table', optional: true, whatBreaks: 'Without it a question cannot offer proposed answers.' },
+  // Style guides (interface 1.7, CREW-4263): `style-guide.ts` assembles them.
+  ...([
+    ['styleGuides', 'Style Guides', 'Style guides table', 'Without it a repository cannot follow a style guide.'],
+    ['styleGuideTokens', 'Style Guide Tokens', 'Style guide tokens table', 'Without it a style guide has no colors, text styles, measures or icon rules.'],
+    ['styleGuideEntries', 'Style Guide Entries', 'Style guide entries table', 'Without it a style guide has no components, surfaces or patterns.'],
+    ['styleGuideExamples', 'Style Guide Examples', 'Style guide examples table', 'Without it a style guide entry has no examples.'],
+  ] as const).map(([role, defaultName, label, whatBreaks]) => ({ role, defaultName, label, optional: true, whatBreaks })),
 ];
 
 export interface FieldEntry {
@@ -211,6 +218,51 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
   f('repos', 'appUrl', 'repos.appUrl', 'app_url', 'text', 'App URL', 'Without it the setup checklist has no link to where the app is served.', opt),
   f('repos', 'project', 'repos.project', 'project_id', 'link', 'Repository home project', 'Without it setup tickets cannot tell which project a repository belongs to. This is the repository\u2019s home project.', { ...opt, linkTo: 'projects' }),
   f('repos', 'projects', 'repos.projects', 'projects', 'link', 'Additional projects', 'Without it only the repository\u2019s home project can work tickets in it. The other projects whose tickets may be worked there; the home project is not repeated.', { ...opt, multiple: true, linkTo: 'projects' }),
+  // Style guides (interface 1.7, CREW-4263). Crew only reads these.
+  f('repos', 'styleGuide', 'repos.styleGuide', 'style_guide_id', 'link', 'Repository style guide', 'Without it a repository cannot name the style guide it follows.', { ...opt, linkTo: 'styleGuides' }),
+  ...([
+    ['styleGuides', 'name', 'name', 'any', 'Style guide name'],
+    ['styleGuides', 'version', 'version', 'any', 'Style guide version'],
+    ['styleGuides', 'summary', 'summary', 'text', 'Look and feel'],
+    ['styleGuides', 'principles', 'principles', 'text', 'Principles'],
+    ['styleGuides', 'foundation', 'foundation', 'text', 'Foundation'],
+    ['styleGuides', 'notes', 'notes', 'text', 'Style guide notes'],
+    ['styleGuides', 'logo', 'logo', 'file', 'Logo'],
+    ['styleGuides', 'referenceImages', 'reference_images', 'file', 'Reference images'],
+    ['styleGuides', 'contentChangedAt', 'content_changed_at', 'date', 'Content changed at'],
+    ['styleGuideTokens', 'guide', 'style_guide_id', 'link', 'Token style guide'],
+    ['styleGuideTokens', 'kind', 'kind', 'any', 'Token kind'],
+    ['styleGuideTokens', 'group', 'group', 'text', 'Token group'],
+    ['styleGuideTokens', 'label', 'label', 'text', 'Token label'],
+    ['styleGuideTokens', 'tokenName', 'token_name', 'text', 'Token name in code'],
+    ['styleGuideTokens', 'lightValue', 'light_value', 'text', 'Light value'],
+    ['styleGuideTokens', 'darkValue', 'dark_value', 'text', 'Dark value'],
+    ['styleGuideTokens', 'recipe', 'recipe', 'text', 'Recipe'],
+    ['styleGuideTokens', 'sampleText', 'sample_text', 'text', 'Sample text'],
+    ['styleGuideTokens', 'usage', 'usage', 'text', 'Token usage'],
+    ['styleGuideTokens', 'position', 'position', 'number', 'Token order'],
+    ['styleGuideEntries', 'guide', 'style_guide_id', 'link', 'Entry style guide'],
+    ['styleGuideEntries', 'kind', 'kind', 'any', 'Entry kind'],
+    ['styleGuideEntries', 'name', 'name', 'any', 'Entry name'],
+    ['styleGuideEntries', 'origin', 'origin', 'any', 'Entry origin'],
+    ['styleGuideEntries', 'summary', 'summary', 'text', 'Entry summary'],
+    ['styleGuideEntries', 'rules', 'rules', 'text', 'Entry rules'],
+    ['styleGuideEntries', 'variants', 'variants', 'text', 'Entry variants'],
+    ['styleGuideEntries', 'builtFrom', 'built_from', 'link', 'Built from'],
+    ['styleGuideEntries', 'position', 'position', 'number', 'Entry order'],
+    ['styleGuideExamples', 'entry', 'entry_id', 'link', 'Example entry'],
+    ['styleGuideExamples', 'image', 'image', 'file', 'Example image'],
+    ['styleGuideExamples', 'snippet', 'snippet', 'text', 'Snippet'],
+    ['styleGuideExamples', 'caption', 'caption', 'text', 'Caption'],
+    ['styleGuideExamples', 'position', 'position', 'number', 'Example order'],
+  ] as const).map(([table, name, column, kind, label]) => f(table, name, `${table}.${name}`, column, kind, label,
+    'Without it that part is missing from the style guide document crew gives a seat.', {
+      ...opt,
+      ...(kind === 'file' ? { multiple: 'either' as const } : {}),
+      ...(name === 'builtFrom' ? { multiple: true as const, linkTo: 'styleGuideEntries' } : {}),
+      ...(name === 'guide' ? { linkTo: 'styleGuides' } : {}),
+      ...(name === 'entry' ? { linkTo: 'styleGuideEntries' } : {}),
+    })),
   f('crew', 'userId', 'crew.userId', 'user_id', 'any', 'Workspace membership', 'Without it the platform cannot find the adding member’s seat (the field holds the workspace membership id of the person the seat is).', opt),
   f('crew', 'projects', 'crew.projects', 'projects', 'link', 'Assigned projects', 'Without it a seat cannot be limited to some projects; every seat works every project it can reach. When an agent seat lists projects it takes tickets only from those; a person\u2019s row is never restricted.', { ...opt, multiple: true, linkTo: 'projects' }),
   // The optional questions part (interface 1.1, CREW-3588). The shapes are the
@@ -290,7 +342,7 @@ export const QUESTION_STATUS_MEANINGS: readonly { id: string; label: string; def
 ];
 
 /** The version this crew publishes; `ACCEPTED_INTERFACE_VERSIONS` is what it reads. */
-export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 6 };
+export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 7 };
 
 /** The definition as the platform stores it. */
 export function trackerInterfaceDefinition(): InterfaceDefinition {
@@ -385,6 +437,8 @@ export function contractFromMapping(base: Contract, mapping: InterfaceMapping): 
   const groups: Record<string, object> = {
     columns: next.columns, comments: next.comments, epics: next.epics, maps: next.maps,
     questions: next.questions, answers: next.answers, repos: next.repos, crew: next.crew,
+    styleGuides: next.styleGuides, styleGuideTokens: next.styleGuideTokens,
+    styleGuideEntries: next.styleGuideEntries, styleGuideExamples: next.styleGuideExamples,
   };
   for (const e of FIELD_ENTRIES) {
     const col = mapping.fields[e.role];
@@ -489,6 +543,10 @@ export function renderReferencePage(): string {
     }
     lines.push('');
   }
+  lines.push('## Changes in version 1.7');
+  lines.push('');
+  lines.push('Adds the optional style guide tables (`styleGuides`, `styleGuideTokens`, `styleGuideEntries`, `styleGuideExamples`), their fields, and `repos.styleGuide`, the guide a repository follows. For a ticket in such a repository crew assembles the guide into a Markdown document in its state directory and names it in the seat\u2019s prompt. An app without the tables, including every app at an earlier 1.x, behaves as before.');
+  lines.push('');
   lines.push('## Changes in version 1.6');
   lines.push('');
   lines.push('Adds optional `repos.*` roles for the repository settings crew reads from a repository\u2019s row (`platform`, `release_mode`, `versioning` and the rest of the Repos fields above); `repos.ciProvider` is now read as a setting too. An empty cell, or a table without the column, means not set. The repository\u2019s own `.crew.yaml` and the ship\u2019s settings win over the row. Hooks, shell and sandbox settings are never read from a row. An app that adds none of the columns, including every app at an earlier 1.x, behaves as before.');

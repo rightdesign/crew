@@ -198,6 +198,10 @@ export interface Discovered {
   epicsModelId?: string;
   /** The optional `Maps` table (CREW-3444). */
   mapsModelId?: string;
+  styleGuidesModelId?: string;
+  styleGuideTokensModelId?: string;
+  styleGuideEntriesModelId?: string;
+  styleGuideExamplesModelId?: string;
   /** The optional `Periscopes` table (EPIC-077); its columns are checked by `crew doctor`. */
   periscopesModelId?: string;
   /** The questions part's tables (CREW-3588): only for a declared app that maps the part. */
@@ -711,6 +715,11 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
   out.epicsModelId = find('epics');
   // Optional, like Epics: without it no brief carries a Map.
   out.mapsModelId = find('maps');
+  // Optional (CREW-4263): without them no repository follows a style guide.
+  out.styleGuidesModelId = find('styleGuides');
+  out.styleGuideTokensModelId = find('styleGuideTokens');
+  out.styleGuideEntriesModelId = find('styleGuideEntries');
+  out.styleGuideExamplesModelId = find('styleGuideExamples');
   // Optional too: a workspace without it cannot host periscopes (EPIC-077).
   out.periscopesModelId = find('periscopes');
   // The questions part (interface 1.1) exists only through a declaration: an

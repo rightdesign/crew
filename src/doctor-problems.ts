@@ -1,6 +1,7 @@
 import type { ShipAttentionItem } from './ship-attention.ts';
 import { hookCommand, DOCKER_DAEMON_KEY, DOCKER_REMEDY } from './ship-attention.ts';
 import { formatRowDifference, formatRowProblem, type RepoRowDifference, type RepoRowProblem } from './repo-row-settings.ts';
+import type { StyleGuideFailure } from './style-guide.ts';
 
 /**
  * The structured form of what `crew doctor` finds (CREW-2542), for
@@ -132,6 +133,15 @@ export function repoFindings(o: {
     } else passed++;
   }
   return { problems, passed };
+}
+
+/** CREW-4263: style guide documents whose last build failed; runs still read any previous one. */
+export function styleGuideProblems(route: string, failures: StyleGuideFailure[]): DoctorProblem[] {
+  return failures.map((f) => ({
+    severity: 'attention', kind: 'style_guide_build_failed', route,
+    message: `${route}: the style guide "${f.name}" could not be assembled (${f.at}): ${f.message}. Seats keep reading the previous document, if there is one`,
+    remedy: 'check that crew can read the style guide tables; the next run on a repository that follows the guide tries again',
+  }));
 }
 
 /**

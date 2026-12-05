@@ -348,3 +348,24 @@ test("a repository's environment reaches the sandbox through --env-from, never a
   const run = r.plan(STREAM);
   assert.equal(run.sandboxRepoEnv, undefined);
 });
+
+test('style guide files are uploaded into the sandbox, directories first (CREW-4263)', async () => {
+  const r = rig();
+  const plan = r.plan(STREAM, { sandboxUploads: [
+    { hostPath: '/state/g/guide.md', path: '/sandbox/.crew/style-guides/g/guide.md' },
+    { hostPath: '/state/g/images/a.png', path: '/sandbox/.crew/style-guides/g/images/a.png' },
+  ] });
+  const started = await withOrigin(plan.sandboxConfig).start(plan, { env: process.env, streamFd: 2, emit: r.emitter() });
+  started.child.stdin?.on('error', () => {});
+  started.child.stdin?.end();
+  await new Promise((res) => started.child.on('close', res));
+  const calls = r.calls();
+  const mkdir = calls.findIndex((c) => c.argv.join(' ').includes("mkdir -p '/sandbox/.crew/style-guides/g' '/sandbox/.crew/style-guides/g/images'"));
+  const uploads = calls.flatMap((c, i) => (c.argv[1] === 'upload' ? [{ i, args: c.argv.slice(-2) }] : []));
+  assert.deepEqual(uploads.map((u) => u.args), [
+    ['/state/g/guide.md', '/sandbox/.crew/style-guides/g/guide.md'],
+    ['/state/g/images/a.png', '/sandbox/.crew/style-guides/g/images/a.png'],
+  ]);
+  assert.ok(mkdir >= 0 && mkdir < uploads[0]!.i, 'the directories exist before the first upload');
+  await withOrigin(plan.sandboxConfig).release(started.handle, r.emitter());
+});

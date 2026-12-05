@@ -26,6 +26,18 @@ export const SANDBOX_SKILL_SWAPS: ReadonlyArray<readonly [host: string, sandbox:
 /** Where the stub `docker`/`podman` live; put first on the harness's `PATH`. */
 export const SANDBOX_STUB_DIR = '/sandbox/.crew-bin';
 
+/** CREW-4263: where a run's style guide document is uploaded, one directory per guide. */
+export const SANDBOX_STYLE_GUIDE_DIR = '/sandbox/.crew/style-guides';
+
+/** One host file copied into a sandbox with `sandbox upload`, which takes any bytes of any size. */
+export interface SandboxUpload { hostPath: string; path: string }
+
+/** The shell line that makes the directories those uploads land in. */
+export function uploadDirsScript(uploads: ReadonlyArray<SandboxUpload>): string {
+  const dirs = [...new Set(uploads.map((u) => u.path.slice(0, u.path.lastIndexOf('/')) || '/'))];
+  return `mkdir -p ${dirs.map(shSingle).join(' ')}`;
+}
+
 /** The container-engine CLIs a sandbox refuses. */
 export const CONTAINER_ENGINES = ['docker', 'podman', 'nerdctl', 'docker-compose'] as const;
 

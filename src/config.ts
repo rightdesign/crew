@@ -134,6 +134,16 @@ export interface ResolvedIds {
    */
   repoSettings?: Record<string, RepoRowCells>;
   /**
+   * Repo id -> the style guide its `Repos` row names (CREW-4263), refreshed
+   * every poll cycle. Absent when none names one or there are no guide tables.
+   */
+  repoStyleGuides?: Record<string, string>;
+  /** The four style guide tables (CREW-4263), when this workspace has them. */
+  styleGuidesModelId?: string;
+  styleGuideTokensModelId?: string;
+  styleGuideEntriesModelId?: string;
+  styleGuideExamplesModelId?: string;
+  /**
    * The `Ships` table, when this workspace has one. The ship is matched by
    * NAME (`ship.name`) rather than by a stored id: a machine's name is what
    * an operator recognises on the board, and it is stable enough in practice.
@@ -1104,6 +1114,11 @@ function parseResolved(raw: any, m: Missing, where: string): ResolvedIds | undef
     repoRemotes: raw.repoRemotes,
     repoForgeHosts: raw.repoForgeHosts,
     ...(raw.repoSettings && typeof raw.repoSettings === 'object' ? { repoSettings: raw.repoSettings } : {}),
+    ...(raw.repoStyleGuides && typeof raw.repoStyleGuides === 'object' ? { repoStyleGuides: raw.repoStyleGuides } : {}),
+    styleGuidesModelId: raw.styleGuidesModelId,
+    styleGuideTokensModelId: raw.styleGuideTokensModelId,
+    styleGuideEntriesModelId: raw.styleGuideEntriesModelId,
+    styleGuideExamplesModelId: raw.styleGuideExamplesModelId,
     models: {
       issues: m.req(raw.models?.issues, `${where}.resolved.models.issues`),
       comments: m.req(raw.models?.comments, `${where}.resolved.models.comments`),

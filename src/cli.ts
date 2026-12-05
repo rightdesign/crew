@@ -18,7 +18,7 @@ import { periscopesForStatus, portListening, urlPort, writePeriscopeSidecar, rem
 import { openPreviewTunnel, stopRecordedTunnel, type PreviewRelay } from './periscope-relay.ts';
 import { SHELLS, shellFor, shellInitScript } from './shell-init.ts';
 import { dockerGate } from './passengers-cycle.ts';
-import { noProjectsFinding, unworkedProjectFindings, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, type DoctorProblem } from './doctor-problems.ts';
+import { noProjectsFinding, unworkedProjectFindings, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, styleGuideProblems, type DoctorProblem } from './doctor-problems.ts';
 import { sandboxHookGaps, imageHasBinary, imageStoreProblem } from './sandbox-hooks.ts';
 import {
   planSandbox, shipSandboxRef, SHIP_SANDBOX_KEY, readBridgeBundle, readWarmFiles, type WarmFiles, readSandboxState, sandboxImageFor, sandboxBuildTick, sandboxImageStatus, spawnBuildRunner, engineHasImage, engineRemoveImage,
@@ -59,8 +59,9 @@ import { DEFAULT_NOOP_REPEATS, settleParkRun } from './noop-runs.ts';
 import { applyHoldReleases, noteReaccepted, holdWarnings, noteTakeover, originBranchSha } from './ship-affinity.ts';
 import { namesOf, resolveTopCandidate } from './claim.ts';
 import { markCrewAssistedAtLaunch } from './crew-assisted.ts';
-import { refreshUnknownRepos, persistRepoRows, repoSettingsOf } from './repo-refresh.ts';
+import { refreshUnknownRepos, persistRepoRows, repoSettingsOf, repoStyleGuidesOf } from './repo-refresh.ts';
 import { formatRowDifference, formatRowProblem } from './repo-row-settings.ts';
+import { styleGuideFailures, styleGuideForRun, styleGuideRoot } from './style-guide.ts';
 import { applySweep, blockerInfoMap, computeBlockedIds, missingBlockerIds } from './blocked.ts';
 import { applyEpicSync, describeEpicStep } from './epics.ts';
 import { planConflictBounce, applyConflictBounce } from './conflict.ts';
@@ -3321,6 +3322,7 @@ switch (command) {
           apiKey: resolveApiKey(w.route),
           cycle: wemit.cycle, ticket: w.decision.actionable.top?.issue_id,
           repo: repoTargetFor(w.route, w.decision.actionable.top?.repo_id)?.name,
+          styleGuide: await styleGuideForRun({ route: w.route, stateDir: cfg.ship.stateDir, repoId: w.decision.actionable.top?.repo_id, source: () => undefined, build: false }),
           ...personaPromptOptions(await fetchPersonaPrompt(w.route, w.role, { userAgent: cfg.ship.userAgent })),
           skillOverrides: await fetchSkillOverrides(w.route, { userAgent: cfg.ship.userAgent }),
           agentPersona: await fetchSeatPersona(w.route, w.role, { userAgent: cfg.ship.userAgent }),
@@ -3349,6 +3351,7 @@ switch (command) {
       // before this ticket, and the next poll re-ranks everything fresh.
       let fleetTicketHint = w.decision.actionable.top?.issue_id;
       let fleetTicketRepo = repoTargetFor(w.route, w.decision.actionable.top?.repo_id)?.name;
+      let fleetTicketRepoId = w.decision.actionable.top?.repo_id;
       let fleetWorkingId = w.decision.actionable.top?.id ?? null;
       let fleetPark: { ticket: Ticket; reply: string } | undefined;
       if (w.role === 'dev' || w.role === 'design' || w.role === 'qa') {
@@ -3414,6 +3417,7 @@ switch (command) {
           // could derive a path for. See `ensureRepoCheckout`'s own doc.
           const target = repoTargetFor(w.route, result.ticket.repo_id);
           fleetTicketRepo = target?.name;
+          fleetTicketRepoId = result.ticket.repo_id;
           try {
             if (target && !skipsHostCheckout(cfg.ship) && ensureRepoCheckout(target.dir, target.remote, { scheme: cfg.ship.cloneScheme, host: target.forgeHost })) {
               wemit.note(`cloned ${target.name} into ${target.dir}`, { step: 'select', role: w.role });
@@ -3433,6 +3437,10 @@ switch (command) {
         environment: await environmentFor(w.route, fleetTicketHint),
         apiKey: resolveApiKey(w.route),
         cycle: wemit.cycle, ticket: fleetTicketHint, repo: fleetTicketRepo,
+        styleGuide: await styleGuideForRun({
+          route: w.route, stateDir: cfg.ship.stateDir, repoId: fleetTicketRepoId,
+          source: () => new Tracker(w.route, cfg.ship).styleGuideSource(), warn: (m) => wemit.warn(m, { step: 'agent' }),
+        }),
         ...personaPromptOptions(await fetchPersonaPrompt(w.route, w.role, { userAgent: cfg.ship.userAgent })),
         skillOverrides: await fetchSkillOverrides(w.route, { userAgent: cfg.ship.userAgent }),
         agentPersona: await fetchSeatPersona(w.route, w.role, { userAgent: cfg.ship.userAgent }),
@@ -3589,6 +3597,7 @@ switch (command) {
       // back as-is.
       let ticketHint = decision.actionable.top?.issue_id;
       let ticketRepo = repoTargetFor(route, decision.actionable.top?.repo_id)?.name;
+      let ticketRepoId = decision.actionable.top?.repo_id;
       let workingId = decision.actionable.top?.id ?? null;
       let park: { ticket: Ticket; reply: string } | undefined;
       if (!dryRun && (current === 'dev' || current === 'design' || current === 'qa')) {
@@ -3657,6 +3666,7 @@ switch (command) {
           // above and `ensureRepoCheckout`'s own doc in git.ts.
           const target = repoTargetFor(route, result.ticket.repo_id);
           ticketRepo = target?.name;
+          ticketRepoId = result.ticket.repo_id;
           try {
             if (target && !skipsHostCheckout(cfg.ship) && ensureRepoCheckout(target.dir, target.remote, { scheme: cfg.ship.cloneScheme, host: target.forgeHost })) {
               emit.note(`cloned ${target.name} into ${target.dir}`, { step: 'select', role: current });
@@ -3679,6 +3689,11 @@ switch (command) {
         environment: await environmentFor(route, ticketHint),
         apiKey: resolveApiKey(route),
         cycle: emit.cycle, ticket: ticketHint, repo: ticketRepo,
+        // A dry run builds nothing; it names a document already there.
+        styleGuide: await styleGuideForRun({
+          route, stateDir: cfg.ship.stateDir, repoId: ticketRepoId, build: !dryRun,
+          source: () => new Tracker(route, cfg.ship).styleGuideSource(), warn: (m) => emit.warn(m, { step: 'agent' }),
+        }),
         ...personaPromptOptions(await fetchPersonaPrompt(route, current, { userAgent: cfg.ship.userAgent })),
         skillOverrides: await fetchSkillOverrides(route, { userAgent: cfg.ship.userAgent }),
         agentPersona: await fetchSeatPersona(route, current, { userAgent: cfg.ship.userAgent }),
@@ -5309,11 +5324,12 @@ switch (command) {
       const resolved = {
         workspaceId: found.workspaceId, projectId: found.projectId,
         areaModelId: found.areaModelId, areaId: found.areaId,
-        shipsModelId: found.shipsModelId, epicsModelId: found.epicsModelId, mapsModelId: found.mapsModelId, periscopesModelId: found.periscopesModelId, questionsModelId: found.questionsModelId, answersModelId: found.answersModelId, locksModelId: found.locksModelId,
+        shipsModelId: found.shipsModelId, epicsModelId: found.epicsModelId, mapsModelId: found.mapsModelId, styleGuidesModelId: found.styleGuidesModelId, styleGuideTokensModelId: found.styleGuideTokensModelId, styleGuideEntriesModelId: found.styleGuideEntriesModelId, styleGuideExamplesModelId: found.styleGuideExamplesModelId, periscopesModelId: found.periscopesModelId, questionsModelId: found.questionsModelId, answersModelId: found.answersModelId, locksModelId: found.locksModelId,
         recordLinkViewId: found.recordLinkViewId,
         reposModelId: found.reposModelId, repoNames: found.repoNames, repoRemotes: found.repoRemotes, repoForgeHosts: found.repoForgeHosts,
         repoHomeProjects: found.repoHomeProjects, repoAdditionalProjects: found.repoAdditionalProjects,
         repoSettings: repoSettingsOf(found.repoRows ?? [], { ...DEFAULT_CONTRACT.repos, ...(declared?.contract?.repos ?? existingRoute?.contract?.repos) }),
+        repoStyleGuides: found.styleGuidesModelId ? repoStyleGuidesOf(found.repoRows ?? [], { ...DEFAULT_CONTRACT.repos, ...(declared?.contract?.repos ?? existingRoute?.contract?.repos) }) : undefined,
         models: found.models, seats: found.seats, holds: found.holds.map((h) => ({ id: h.id, role: h.name })),
         ...(found.releaseSeat ? { releaseSeat: found.releaseSeat } : {}),
         connectedAt: new Date().toISOString(),
@@ -7748,6 +7764,7 @@ switch (command) {
         problems.push(...await unworkedProjectNotices(new Tracker(route, cfg.ship), route.route));
       }
       for (const message of roleCapWarnings(cfg.ship)) problems.push({ severity: 'note', kind: 'role_cap_above_ship_cap', message });
+      problems.push(...styleGuideProblems(route.route, styleGuideFailures(styleGuideRoot(cfg.ship.stateDir, route.route))));
       // CREW-3117: a bundled persona image that failed to upload is a warning, not a failure.
       for (const f of routeAvatarFailures(cfg.ship.stateDir, route.route)) problems.push({ severity: 'note', kind: 'persona_avatar_upload_failed', route: route.route, message: `${f.role} persona avatar failed to upload: ${f.detail}`, remedy: 'run `crew agents sync` again' });
       if (daemonLiveness) {
@@ -7973,6 +7990,10 @@ switch (command) {
     // own contract. `shadowed` was computed and never read by anything until
     // ISSUE-350 — a setting the ship declares and the repo overrides is
     // otherwise invisible, and reads as though it were in use.
+    for (const p of styleGuideProblems(route.route, styleGuideFailures(styleGuideRoot(cfg.ship.stateDir, route.route)))) {
+      R.line(`style guide:       WARN ${p.message}\n`);
+    }
+
     R.repoNames = reposOf(route).map((t) => t.name);
     for (const r of await resolvedRepos(route)) {
       const { config } = r;

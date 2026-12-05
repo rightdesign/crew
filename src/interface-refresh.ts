@@ -24,6 +24,8 @@ type Declared = Extract<InterfaceState, { kind: 'declared' }>;
 const OPTIONAL_TABLES = [
   ['ships', 'shipsModelId'], ['epics', 'epicsModelId'], ['maps', 'mapsModelId'],
   ['periscopes', 'periscopesModelId'], ['locks', 'locksModelId'],
+  ['styleGuides', 'styleGuidesModelId'], ['styleGuideTokens', 'styleGuideTokensModelId'],
+  ['styleGuideEntries', 'styleGuideEntriesModelId'], ['styleGuideExamples', 'styleGuideExamplesModelId'],
 ] as const;
 
 export interface RefreshPatch {
@@ -32,6 +34,7 @@ export interface RefreshPatch {
   models?: Partial<Record<'issues' | 'comments' | 'crew', string>>;
   mapsModelId?: string; shipsModelId?: string; epicsModelId?: string; periscopesModelId?: string; locksModelId?: string;
   questionsModelId?: string; answersModelId?: string;
+  styleGuidesModelId?: string; styleGuideTokensModelId?: string; styleGuideEntriesModelId?: string; styleGuideExamplesModelId?: string;
 }
 
 /** True when the app's declaration is one crew reads and the snapshot may be re-resolved from it. */
@@ -42,7 +45,9 @@ export function refreshable(state: InterfaceState): state is Declared {
 /** Cheap check, no tracker read: does the stored snapshot already match this declaration? */
 export function snapshotCurrent(resolved: ResolvedIds | undefined, state: Declared): boolean {
   if (!resolved?.trackerInterface || resolved.trackerInterface.mappingKey !== mappingKey(state.mapping)) return false;
-  // A snapshot written by a crew that did not know the questions part carries the same mapping key.
+  // A snapshot written by a crew that did not know the questions part carries the same mapping key,
+  // and so does one from before the style guide tables (CREW-4263).
+  if (mappedTableName(state.mapping, 'styleGuides') && !resolved.styleGuidesModelId) return false;
   return !questionsPartMapped(state.mapping) || (!!resolved.questionsModelId && !!resolved.answersModelId);
 }
 

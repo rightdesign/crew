@@ -317,6 +317,25 @@ export interface ContractRepos extends Record<RepoRowKey, string> {
   project: string;
   /** The additional projects whose tickets may be worked in the repository (CREW-4142). */
   projects: string;
+  /** The style guide the repository follows (CREW-4263). */
+  styleGuide: string;
+}
+
+/** The style guide tables (CREW-4263): column names, read only by `style-guide.ts`. */
+export interface ContractStyleGuides {
+  name: string; version: string; summary: string; principles: string; foundation: string; notes: string;
+  logo: string; referenceImages: string; contentChangedAt: string;
+}
+export interface ContractStyleGuideTokens {
+  guide: string; kind: string; group: string; label: string; tokenName: string; lightValue: string;
+  darkValue: string; recipe: string; sampleText: string; usage: string; position: string;
+}
+export interface ContractStyleGuideEntries {
+  guide: string; kind: string; name: string; origin: string; summary: string; rules: string;
+  variants: string; builtFrom: string; position: string;
+}
+export interface ContractStyleGuideExamples {
+  entry: string; image: string; snippet: string; caption: string; position: string;
 }
 
 /** The `Crew` table columns the platform reads (interface 1.2, CREW-3633). */
@@ -364,6 +383,10 @@ export interface Contract {
   answers: ContractAnswers;
   repos: ContractRepos;
   crew: ContractCrew;
+  styleGuides: ContractStyleGuides;
+  styleGuideTokens: ContractStyleGuideTokens;
+  styleGuideEntries: ContractStyleGuideEntries;
+  styleGuideExamples: ContractStyleGuideExamples;
   questionStatuses: ContractQuestionStatuses;
   /** Most urgent first. Cannot be inferred from the values themselves. */
   priorityOrder: string[];
@@ -440,6 +463,10 @@ export const DEFAULT_CONTRACT: Contract = {
   answers: defaultGroup<ContractAnswers>('answers'),
   repos: defaultGroup<ContractRepos>('repos'),
   crew: defaultGroup<ContractCrew>('crew'),
+  styleGuides: defaultGroup<ContractStyleGuides>('styleGuides'),
+  styleGuideTokens: defaultGroup<ContractStyleGuideTokens>('styleGuideTokens'),
+  styleGuideEntries: defaultGroup<ContractStyleGuideEntries>('styleGuideEntries'),
+  styleGuideExamples: defaultGroup<ContractStyleGuideExamples>('styleGuideExamples'),
   questionStatuses: defaultQuestionStatuses(),
   priorityOrder: ['p0', 'p1', 'p2', 'p3'],
   severityOrder: ['s1', 's2', 's3', 's4'],
@@ -479,6 +506,10 @@ export function resolveContract(override?: Partial<Contract> | null): Contract {
     answers: { ...DEFAULT_CONTRACT.answers, ...override.answers },
     repos: { ...DEFAULT_CONTRACT.repos, ...override.repos },
     crew: { ...DEFAULT_CONTRACT.crew, ...override.crew },
+    styleGuides: { ...DEFAULT_CONTRACT.styleGuides, ...override.styleGuides },
+    styleGuideTokens: { ...DEFAULT_CONTRACT.styleGuideTokens, ...override.styleGuideTokens },
+    styleGuideEntries: { ...DEFAULT_CONTRACT.styleGuideEntries, ...override.styleGuideEntries },
+    styleGuideExamples: { ...DEFAULT_CONTRACT.styleGuideExamples, ...override.styleGuideExamples },
     questionStatuses: { ...DEFAULT_CONTRACT.questionStatuses, ...override.questionStatuses },
     priorityOrder: override.priorityOrder ?? DEFAULT_CONTRACT.priorityOrder,
     severityOrder: override.severityOrder ?? DEFAULT_CONTRACT.severityOrder,
