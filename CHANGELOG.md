@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.2] — 2026-12-05
+
+- CREW-4288 The attachment recipe in the agent brief now uses a record URL that resolves instead of returning 404.
+
 ## [0.181.1] — 2026-12-05
 
 - `crew footprint`, `crew ask` and `crew sync` now run without a route on a ship with several routes, and the footprint step in the dev brief names its route (CREW-4270)
