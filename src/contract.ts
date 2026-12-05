@@ -319,6 +319,8 @@ export interface ContractRepos extends Record<RepoRowKey, string> {
   projects: string;
   /** The style guide the repository follows (CREW-4263). */
   styleGuide: string;
+  /** Written by crew: the settings the repository's file overrides (CREW-4265). */
+  settingsOverridden: string;
 }
 
 /** The style guide tables (CREW-4263): column names, read only by `style-guide.ts`. */

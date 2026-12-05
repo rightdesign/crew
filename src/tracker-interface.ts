@@ -218,6 +218,8 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
   f('repos', 'appUrl', 'repos.appUrl', 'app_url', 'text', 'App URL', 'Without it the setup checklist has no link to where the app is served.', opt),
   f('repos', 'project', 'repos.project', 'project_id', 'link', 'Repository home project', 'Without it setup tickets cannot tell which project a repository belongs to. This is the repository\u2019s home project.', { ...opt, linkTo: 'projects' }),
   f('repos', 'projects', 'repos.projects', 'projects', 'link', 'Additional projects', 'Without it only the repository\u2019s home project can work tickets in it. The other projects whose tickets may be worked there; the home project is not repeated.', { ...opt, multiple: true, linkTo: 'projects' }),
+  // Interface 1.8 (CREW-4265): the one repository column crew writes.
+  f('repos', 'settingsOverridden', 'repos.settingsOverridden', 'settings_overridden', 'text', 'Overridden settings', 'Without it the app cannot mark the settings a repository’s own file overrides.', opt),
   // Style guides (interface 1.7, CREW-4263). Crew only reads these.
   f('repos', 'styleGuide', 'repos.styleGuide', 'style_guide_id', 'link', 'Repository style guide', 'Without it a repository cannot name the style guide it follows.', { ...opt, linkTo: 'styleGuides' }),
   ...([
@@ -342,7 +344,7 @@ export const QUESTION_STATUS_MEANINGS: readonly { id: string; label: string; def
 ];
 
 /** The version this crew publishes; `ACCEPTED_INTERFACE_VERSIONS` is what it reads. */
-export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 7 };
+export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 8 };
 
 /** The definition as the platform stores it. */
 export function trackerInterfaceDefinition(): InterfaceDefinition {
@@ -543,6 +545,10 @@ export function renderReferencePage(): string {
     }
     lines.push('');
   }
+  lines.push('## Changes in version 1.8');
+  lines.push('');
+  lines.push('Adds the optional role `repos.settingsOverridden` (default column `settings_overridden`, long text). Crew writes it: the column names of the settings the repository’s own file on its base branch states differently from the row, one per line, sorted, empty when there are none. An app without the column, including every app at an earlier 1.x, behaves as before.');
+  lines.push('');
   lines.push('## Changes in version 1.7');
   lines.push('');
   lines.push('Adds the optional style guide tables (`styleGuides`, `styleGuideTokens`, `styleGuideEntries`, `styleGuideExamples`), their fields, and `repos.styleGuide`, the guide a repository follows. For a ticket in such a repository crew assembles the guide into a Markdown document in its state directory and names it in the seat\u2019s prompt. An app without the tables, including every app at an earlier 1.x, behaves as before.');

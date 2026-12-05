@@ -121,6 +121,7 @@ import { probeDaemonUnit, readDaemonStamp, daemonLineText, daemonKnownDead, relo
 import { Tracker, type Ticket, displayKey } from './tracker.ts';
 import { discoverForRoute, linkDoctorLines } from './pr-links.ts';
 import { copyRepoConfig, copyRepoId, fileCopyTicketsForRoute, writeStyleGuideCopy } from './style-guide-copy.ts';
+import { recordOverriddenSettings } from './repo-settings-overridden.ts';
 import { reportStartFailure, clearStartFailure, fallbackStateDir } from './daemon-start-failure.ts';
 import { buildRoutesAvailable, formatRoutesAvailable } from './routes-available.ts';
 import { buildProjectsReport, formatProjectsReport, createProject, offerFirstProject, ProjectsError } from './projects-cmd.ts';
@@ -3249,6 +3250,8 @@ switch (command) {
       for (const e of fleet.entries) {
         if (e.error || !e.decision) continue;
         await fileCopyTicketsForRoute(e.route, cfg.ship, emit.forRoute(e.route.route), dryRun || command === 'poll');
+        // CREW-4265: which app settings each repository's file overrides.
+        await recordOverriddenSettings({ route: e.route, tracker: new Tracker(e.route, cfg.ship), rows: e.decision.repoRows, log: emit.forRoute(e.route.route), dryRun: dryRun || command === 'poll' });
       }
 
       for (const e of fleet.entries) {
@@ -3546,6 +3549,7 @@ switch (command) {
     if (!dryRun) await discoverForRoute(route, cfg.ship, decision.tickets, emit);
     // CREW-4266: as above.
     await fileCopyTicketsForRoute(route, cfg.ship, emit, dryRun || command === 'poll');
+    await recordOverriddenSettings({ route, tracker: new Tracker(route, cfg.ship), rows: decision.repoRows, log: emit, dryRun: dryRun || command === 'poll' });
 
     const role = (value('role') as RoleName | undefined) ?? decision.selection.selected;
     if (command === 'poll') break;

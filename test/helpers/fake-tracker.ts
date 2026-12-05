@@ -40,8 +40,15 @@ export class FakeTracker {
 
   /** Models whose POST is answered 403, for a key that may not add rows (CREW-4026). */
   private refusedPosts = new Set<string>();
-  refuse(model: string, method: 'POST'): this {
-    if (method === 'POST') this.refusedPosts.add(model);
+  /** Models whose PATCH is answered 403 (CREW-4265). */
+  private refusedPatches = new Set<string>();
+  refuse(model: string, method: 'POST' | 'PATCH'): this {
+    (method === 'POST' ? this.refusedPosts : this.refusedPatches).add(model);
+    return this;
+  }
+  /** Undo `refuse`. */
+  allow(model: string, method: 'POST' | 'PATCH'): this {
+    (method === 'POST' ? this.refusedPosts : this.refusedPatches).delete(model);
     return this;
   }
 
@@ -133,6 +140,7 @@ export class FakeTracker {
       req.on('end', () => {
         const parsed = body ? (JSON.parse(body) as Record<string, unknown>) : {};
         if (req.method === 'PATCH' && parts[4]) {
+          if (this.refusedPatches.has(model)) return send(403, { message: 'Forbidden' });
           const row = rows.find((r) => r.id === parts[4]);
           if (!row) return send(404, { message: 'no such record' });
           // Conditional write (ISSUE-395, ISSUE-394's same primitive):

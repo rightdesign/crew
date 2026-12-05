@@ -747,6 +747,20 @@ attention item. `crew doctor --json` carries each one as a problem of severity
 `note` and kind `repo_row_overridden`, with `repo`, `setting`, `appValue` and
 `fileValue`.
 
+Crew also records the same differences on the row, so the app can mark those
+fields: `settings_overridden` (the optional role `repos.settingsOverridden`)
+holds the column name of each overridden setting, one per line, sorted, and is
+empty when there are none. A table without the column is skipped.
+
+- The file is read as committed on the base branch, which a ship fetches first.
+  An uncommitted edit, or one on a ticket's branch, changes nothing until it is
+  on the base branch.
+- The cell is written after a poll cycle, by a ship that has a checkout of the
+  repository, and only when the set has changed. Only that column is written.
+- If the fetch or the write fails, or the file cannot be read, the cell is left
+  as it is and a later cycle tries again.
+- The account crew connects with must be allowed to edit that column.
+
 ### What the app cannot hold
 
 Hooks (`hooks`, `labels`), `shell`, and everything under `sandbox`, network

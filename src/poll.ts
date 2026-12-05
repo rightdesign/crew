@@ -64,6 +64,8 @@ export interface CycleDecision {
   epicSync: EpicStep[];
   /** Tickets past the building roles that still carry a ship hold (CREW-1386); applied by the caller beside `sweep`. */
   holdReleases?: Ticket[];
+  /** This cycle's `Repos` rows (CREW-4265); absent when they were not read. */
+  repoRows?: Array<{ id: string }>;
   /** Tickets gone quiet with nothing engaged on them (CREW-1401). */
   stalled?: Stalled[];
   stranded: Ticket[];
@@ -143,7 +145,7 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
     optional('project work modes', tracker.projectWorkModes(), new Map()),
   ]);
   // CREW-4260: settings changed on a Repos row take effect from this cycle on.
-  await refreshRepoRows({ route, stateDir: ship.stateDir, columns: tracker.contract.repos, fetchRows: () => tracker.repoRowsForMap() });
+  const repoRows = await refreshRepoRows({ route, stateDir: ship.stateDir, columns: tracker.contract.repos, fetchRows: () => tracker.repoRowsForMap() });
   // CREW-3689: a seat left idle by an earlier version still names its last ticket.
   await clearStaleIdleSeats(tracker, route, crewRows, liveRuns(state.dir), emit);
   const scopeHolds = new Set(holdIds(buildRoster(configuredMembers(route), crewRows)));
@@ -385,7 +387,7 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   const actionable = actionableSummary(selectionInput, selection.pending);
   const decision: CycleDecision = {
     tickets, comments, roster, ships, blocked, footprints: footprintPlan, footprintEvents, info, sweep, epicSync, holdReleases, stalled, stranded, selection, actionable, watermark, directionEvents, statusChanges,
-    selectionInput, attention: attentionCurrent, unroutable,
+    selectionInput, attention: attentionCurrent, unroutable, repoRows,
   };
 
   // AFTER every role has been evaluated, never during: advancing inside the
