@@ -28,6 +28,8 @@ export function positionalArgs(argv: readonly string[]): string[] {
 
 const WORKTREE_ROLES = ['dev', 'design', 'qa'];
 
+const isTicketArg = (s: string | undefined): boolean => !!s && /^(?:[A-Za-z]+-)?\d+$/.test(s.trim());
+
 /**
  * `crew worktree [route] NNN (CREW-1551): the route is optional, so a lone
  * ticket number at positional[1] must never be looked up as a route name —
@@ -46,9 +48,8 @@ export function splitWorktreeArgs(
   const args = positional.slice(1);
   if (args.length > 1 && WORKTREE_ROLES.includes(args[args.length - 1] ?? '')) args.pop();
   const [a, b] = [args[0], args[1]];
-  const isTicket = (s: string | undefined) => !!s && /^(?:[A-Za-z]+-)?\d+$/.test(s.trim());
   if (b !== undefined) return { route: a, ticket: b };
-  if (a !== undefined && isTicket(a) && !routeNames.includes(a)) return { ticket: a };
+  if (a !== undefined && isTicketArg(a) && !routeNames.includes(a)) return { ticket: a };
   return { route: a, ticket: undefined };
 }
 
@@ -73,6 +74,37 @@ export function pickWorktreeRoute(
     error: `no open ticket ISSUE-${ticketNumber} served by this ship — looked on ${looked}` +
       (found.length ? `; found it only on ${found.join(', ')}, which has no checkout for its repo` : ''),
   };
+}
+
+/**
+ * The route typed on `crew footprint [route] NNN` or `crew ask [route] NNN`
+ * (CREW-4270): the first positional, unless it is a ticket number. The brief
+ * and the lane skills print these commands for seats to run as written, so a
+ * ticket number there must never be looked up as a route name.
+ */
+export function ticketCommandRoute(positional: readonly string[], routeNames: readonly string[]): string | undefined {
+  const a = positional[1];
+  return a !== undefined && isTicketArg(a) && !routeNames.includes(a) ? undefined : a;
+}
+
+/**
+ * Which route `crew footprint NNN` or `crew ask NNN` writes to when none was
+ * named on a multi-route ship (CREW-4270). Unlike `pickWorktreeRoute` it needs
+ * no checkout, and it never takes the first of two matches: ticket numbers are
+ * per board, and these commands write to the one they pick.
+ */
+export function pickTicketRoute(
+  ticketNumber: number,
+  candidates: readonly { route: string; hit?: { repoId: string | null }; servedRepoIds: readonly string[] }[],
+): { route: string } | { error: string } {
+  const hits = candidates.filter((c) => c.hit);
+  const served = hits.filter((c) => c.servedRepoIds.includes(c.hit?.repoId ?? ''));
+  const best = served.length ? served : hits;
+  const names = (list: typeof candidates) => list.map((c) => c.route).join(', ');
+  const [only] = best;
+  if (only && best.length === 1) return { route: only.route };
+  if (!only) return { error: `no open ticket ISSUE-${ticketNumber} on any enabled route — looked on ${names(candidates)}` };
+  return { error: `ISSUE-${ticketNumber} is open on more than one route (${names(best)}) — name one before the ticket number` };
 }
 
 /**

@@ -565,7 +565,7 @@ export function writeDigest(
     const fp = d.footprintEvents;
     const recorded = fp ? d.tickets.filter((t) => fp.declared.has(t.id) && !['fixed', 'qa', 'verified'].includes(String(t.status)))
       .map((t) => ({ ticket: displayKey(t), paths: footprintOf(t, fp.declared, fp.pushed) })) : [];
-    const body = role === 'qa' ? qaDigest(input) : `${buildingDigest(input)}\n\n${footprintDigestSection(recorded)}`;
+    const body = role === 'qa' ? qaDigest(input) : `${buildingDigest(input)}\n\n${footprintDigestSection(o.route.route, recorded)}`;
     const text = own ? `${ownRunBanner(own)}\n\n${body}` : body;
     const path = digestPath(stateDir, routeSlug(o.route.route), role, runId);
     writeFileSync(path, text);
