@@ -174,3 +174,30 @@ export function noProjectsFinding(route: string, projectCount: number): DoctorPr
     remedy: NO_PROJECTS_REMEDY,
   };
 }
+
+/**
+ * CREW-4261 (EPIC-112 Map v1 §8): an automatic project with actionable tickets
+ * that every agent seat is restricted away from. A notice, never a failure: it
+ * only says no seat is assigned to the project. Silent when there are no agent
+ * seats at all (nothing is restricted), when any seat has no restriction, or
+ * when any seat lists the project.
+ */
+export function unworkedProjectFindings(o: {
+  route: string;
+  projects: Array<{ id: string; name?: string; mode: string }>;
+  /** Agent seats on the ships the route can see; `projects` is the seat's restriction, empty for none. */
+  seats: Array<{ projects: Set<string> }>;
+  tickets: Array<{ project_id?: string | null; status: string }>;
+  actionableStatuses: string[];
+}): DoctorProblem[] {
+  if (o.seats.length === 0 || o.seats.some((s) => s.projects.size === 0)) return [];
+  const actionable = new Set(o.actionableStatuses);
+  const withWork = new Set(o.tickets.filter((t) => t.project_id && actionable.has(t.status)).map((t) => t.project_id!));
+  return o.projects
+    .filter((p) => p.mode === 'automatic' && withWork.has(p.id) && !o.seats.some((s) => s.projects.has(p.id)))
+    .map((p) => ({
+      severity: 'note' as const, kind: 'project_unworked', route: o.route,
+      message: `route ${o.route}: project ${p.name ?? p.id} has open tickets but no seat is assigned to it (every seat is restricted to other projects)`,
+      remedy: `add ${p.name ?? p.id} to a seat's Projects, or clear a seat's Projects to let it work every project`,
+    }));
+}

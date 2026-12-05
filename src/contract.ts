@@ -315,6 +315,12 @@ export interface ContractRepos extends Record<RepoRowKey, string> {
 /** The `Crew` table columns the platform reads (interface 1.2, CREW-3633). */
 export interface ContractCrew {
   userId: string;
+  /**
+   * The projects a seat is assigned to (CREW-4261, EPIC-112 Map v1 §8): a multi
+   * link to Projects. An agent seat listing any takes tickets only from them.
+   * A table without the column, or an empty list, restricts nothing.
+   */
+  projects: string;
 }
 
 export interface ContractQuestions {

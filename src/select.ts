@@ -16,7 +16,7 @@ import { DEFAULT_CONTRACT, type Contract } from './contract.ts';
 import type { Ticket, StatusChange, Comment } from './tracker.ts';
 import type { RoleName } from './config.ts';
 import type { ShipRow } from './tracker.ts';
-import { isAutomatic, withinWorkMode, type WorkModes } from './work-mode.ts';
+import { isAutomatic, withinSeatProjects, withinWorkMode, type WorkModes } from './work-mode.ts';
 import { heldByLiveOtherShip, heldByOtherShip } from './ship-affinity.ts';
 
 export interface SelectionInput {
@@ -109,7 +109,7 @@ export const buildingSlice = (tickets: Ticket[], role: 'dev' | 'design'): Ticket
  * and never assigns itself.
  */
 export const triageSlice = (tickets: Ticket[], triageSeat?: string, wm?: WorkModes): Ticket[] =>
-  triageSeat ? tickets.filter((t) => t.assignee_id === triageSeat && isAutomatic(t, wm)) : [];
+  triageSeat ? withinSeatProjects(tickets.filter((t) => t.assignee_id === triageSeat && isAutomatic(t, wm)), wm, triageSeat) : [];
 
 export function sliceFor(tickets: Ticket[], role: RoleName): Ticket[] {
   if (role === 'qa') return qaSlice(tickets);
@@ -203,11 +203,11 @@ function answeredParks(role: 'dev' | 'design', i: SelectionInput): Array<{ ticke
   const people = i.people ?? i.holds;
   const needsHuman = (i.contract ?? DEFAULT_CONTRACT).statuses.needsHuman;
   const builders = i.buildingSeats ?? new Set([i.seats.dev, i.seats.design].filter((s): s is string => !!s));
-  const slice = withinWorkMode(
+  const slice = withinSeatProjects(withinWorkMode(
     notInStoppedRepo(notHeldByOtherShip(sliceFor(i.tickets, role), i), i),
     i.workModes,
     { parkedReplies: true },
-  );
+  ), i.workModes, me);
   return slice.flatMap((t) => {
     if (t.status !== needsHuman || i.blocked.has(t.id)) return [];
     if (t.assignee_id && t.assignee_id !== me && !people.has(t.assignee_id)) return [];
@@ -249,7 +249,7 @@ export function buildingRoleHasWork(
 ): { hasWork: boolean; reason: string } {
   const me = i.seats[role];
   if (!me) return { hasWork: false, reason: 'this ship does not crew that role' };
-  const mine = withinWorkMode(notInStoppedRepo(notHeldByOtherShip(sliceFor(i.tickets, role), i), i), i.workModes);
+  const mine = withinSeatProjects(withinWorkMode(notInStoppedRepo(notHeldByOtherShip(sliceFor(i.tickets, role), i), i), i.workModes), i.workModes, me);
 
   const startable = mine.filter(
     (t) =>
@@ -329,7 +329,7 @@ export function buildingRoleHasWork(
  * "Waiting on blockers".
  */
 export function qaCandidates(i: SelectionInput): Ticket[] {
-  return withinWorkMode(notHeldByOtherShip(qaSlice(i.tickets), i), i.workModes)
+  return withinSeatProjects(withinWorkMode(notHeldByOtherShip(qaSlice(i.tickets), i), i.workModes), i.workModes, i.seats.qa)
     .filter((t) => !isHeld(t, i.holds) && !i.blocked.has(t.id));
 }
 
@@ -408,7 +408,7 @@ export function roleCandidates(role: RoleName, i: SelectionInput): Ticket[] {
   if (role === 'pair') return [];
   const me = i.seats[role];
   if (!me) return [];
-  const open = withinWorkMode(notInStoppedRepo(notHeldByOtherShip(sliceFor(i.tickets, role), i), i), i.workModes).filter(
+  const open = withinSeatProjects(withinWorkMode(notInStoppedRepo(notHeldByOtherShip(sliceFor(i.tickets, role), i), i), i.workModes), i.workModes, me).filter(
     (t) =>
       (((t.status === 'accepted' || t.status === 'blocked') && !i.blocked.has(t.id)) ||
         (t.status === 'in_progress' &&

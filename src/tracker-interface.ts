@@ -211,6 +211,7 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
   f('repos', 'project', 'repos.project', 'project_id', 'link', 'Repository home project', 'Without it setup tickets cannot tell which project a repository belongs to. This is the repository\u2019s home project.', { ...opt, linkTo: 'projects' }),
   f('repos', 'projects', 'repos.projects', 'projects', 'link', 'Additional projects', 'Without it only the repository\u2019s home project can work tickets in it. The other projects whose tickets may be worked there; the home project is not repeated.', { ...opt, multiple: true, linkTo: 'projects' }),
   f('crew', 'userId', 'crew.userId', 'user_id', 'any', 'Workspace membership', 'Without it the platform cannot find the adding member’s seat (the field holds the workspace membership id of the person the seat is).', opt),
+  f('crew', 'projects', 'crew.projects', 'projects', 'link', 'Assigned projects', 'Without it a seat cannot be limited to some projects; every seat works every project it can reach. When an agent seat lists projects it takes tickets only from those; a person\u2019s row is never restricted.', { ...opt, multiple: true, linkTo: 'projects' }),
   // The optional questions part (interface 1.1, CREW-3588). The shapes are the
   // ones the platform's Record choices requirement asks of its questions and
   // answers tables; `questionsPartMapped` says when a mapping carries enough of
@@ -505,7 +506,7 @@ export function renderReferencePage(): string {
   lines.push('');
   lines.push('## Roles the platform reads (version 1.2)');
   lines.push('');
-  lines.push('Optional. The platform\u2019s scheduler, project setup checklist and repository pages read `issues.description`, `issues.needsPlanning`, the `repos.*` roles and `crew.userId`. An app that maps none of them, including every app at version 1.0 or 1.1, still conforms; the platform then reports the function that needs a missing role as not ready, naming the role.');
+  lines.push('Optional. The platform\u2019s scheduler, project setup checklist and repository pages read `issues.description`, `issues.needsPlanning`, the `repos.*` roles and `crew.userId`. Crew itself also reads the optional `crew.projects`. An app that maps none of them, including every app at version 1.0 or 1.1, still conforms; the platform then reports the function that needs a missing role as not ready, naming the role.');
   lines.push('');
   lines.push('## The questions part (version 1.1)');
   lines.push('');

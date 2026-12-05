@@ -484,6 +484,30 @@ export class State {
   }
 
   /**
+   * The seat project restrictions already announced in the log for one route
+   * (CREW-4261), seat id -> sorted project ids. `poll.ts` logs a restricted
+   * seat once, when its list first appears or changes, and persists the new
+   * map. A missing or corrupt file reads as empty, so the first cycle after an
+   * upgrade announces every restricted seat once.
+   */
+  seatProjectsAnnounced(route: string) {
+    const file = `.seat-projects-${State.safe(route)}.json`;
+    return {
+      previous: (): Record<string, string[]> => {
+        try {
+          const parsed = JSON.parse(readFileSync(this.path(file), 'utf8'));
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, string[]> : {};
+        } catch {
+          return {};
+        }
+      },
+      persist: (next: Record<string, string[]>): void => {
+        writeFileSync(this.path(file), JSON.stringify(next));
+      },
+    };
+  }
+
+  /**
    * Open ship-level attention items (CREW-1373), ship-wide rather than
    * per-route: a parked role or a missing hook command is about this
    * machine. A corrupt or missing file reads as empty.

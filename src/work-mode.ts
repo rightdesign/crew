@@ -26,6 +26,54 @@ export interface WorkModes {
   modes: Map<string, WorkMode>;
   /** Crew row ids that are an agent (non-null `agent_id`) and not a hold of this ship. */
   agentAssignees: Set<string>;
+  /**
+   * Crew row id -> the projects an AGENT seat is restricted to (CREW-4261).
+   * Only rows with a non-empty list appear; absent or empty restricts nothing.
+   */
+  seatProjects?: Map<string, Set<string>>;
+}
+
+/** The ids a Crew row's multi-link holds, tolerating a missing column, null, a bare id or `{id}` objects. */
+function linkIds(v: unknown): string[] {
+  const list = Array.isArray(v) ? v : v ? [v] : [];
+  return list
+    .map((x) => (typeof x === 'string' ? x : x && typeof x === 'object' && typeof (x as { id?: unknown }).id === 'string' ? (x as { id: string }).id : ''))
+    .filter(Boolean);
+}
+
+/**
+ * Each agent seat's project restriction (CREW-4261, EPIC-112 Map v1 §8). A
+ * person's row (no agent, or a hold) is never restricted: the list only steers
+ * which projects offer them in the assignee picker. An empty list, or a Crew
+ * table without the column, yields no entry, so that seat works every project.
+ */
+export function seatProjectRestrictions(
+  crewRows: Array<{ id: string; agent_id?: string | null }>,
+  column: string,
+  isHoldRow: (id: string) => boolean,
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const r of crewRows) {
+    if (!r.agent_id || isHoldRow(r.id)) continue;
+    const ids = linkIds((r as Record<string, unknown>)[column]);
+    if (ids.length) out.set(r.id, new Set(ids));
+  }
+  return out;
+}
+
+/**
+ * `tickets` minus those outside `seat`'s project list. A seat with no list (or
+ * no seat, or absent `wm`) keeps everything; a restricted seat drops a ticket
+ * with no project too. Applies in every lane and at every status.
+ */
+export function withinSeatProjects<T extends { project_id?: string | null }>(
+  tickets: T[],
+  wm: WorkModes | undefined,
+  seat: string | undefined,
+): T[] {
+  const allowed = seat ? wm?.seatProjects?.get(seat) : undefined;
+  if (!allowed) return tickets;
+  return tickets.filter((t) => !!t.project_id && allowed.has(t.project_id));
 }
 
 /** Every project row's mode, keyed by row id. */
@@ -131,4 +179,28 @@ export function projectModeLabels(
     const name = r.name ?? r.id;
     return { id: r.id, name, mode: r.mode, label: `${name} (${r.mode})` };
   });
+}
+
+/**
+ * The log lines for seat restrictions not yet announced (CREW-4261): one per
+ * seat whose list is new or changed since `previous`, naming the seat and the
+ * projects it is limited to. `next` is what the caller persists afterwards;
+ * it drops a seat whose list was cleared, so restricting it again announces again.
+ */
+export function seatRestrictionAnnouncements(
+  previous: Record<string, string[]>,
+  restrictions: Map<string, Set<string>>,
+  seatName: (id: string) => string,
+  projectName: (id: string) => string,
+): { lines: string[]; next: Record<string, string[]> } {
+  const next: Record<string, string[]> = {};
+  const lines: string[] = [];
+  for (const [seat, set] of restrictions) {
+    const ids = [...set].sort();
+    next[seat] = ids;
+    const before = previous[seat];
+    if (before && before.length === ids.length && before.every((x, i) => x === ids[i])) continue;
+    lines.push(`seat ${seatName(seat)} is limited to project${ids.length === 1 ? '' : 's'} ${ids.map(projectName).join(', ')}; it takes no tickets from any other`);
+  }
+  return { lines, next };
 }

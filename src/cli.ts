@@ -18,7 +18,7 @@ import { periscopesForStatus, portListening, urlPort, writePeriscopeSidecar, rem
 import { openPreviewTunnel, stopRecordedTunnel, type PreviewRelay } from './periscope-relay.ts';
 import { SHELLS, shellFor, shellInitScript } from './shell-init.ts';
 import { dockerGate } from './passengers-cycle.ts';
-import { noProjectsFinding, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, type DoctorProblem } from './doctor-problems.ts';
+import { noProjectsFinding, unworkedProjectFindings, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, type DoctorProblem } from './doctor-problems.ts';
 import { sandboxHookGaps, imageHasBinary, imageStoreProblem } from './sandbox-hooks.ts';
 import {
   planSandbox, shipSandboxRef, SHIP_SANDBOX_KEY, readBridgeBundle, readWarmFiles, type WarmFiles, readSandboxState, sandboxImageFor, sandboxBuildTick, sandboxImageStatus, spawnBuildRunner, engineHasImage, engineRemoveImage,
@@ -131,7 +131,7 @@ import { sandboxImageForRun } from './sandbox-image.ts';
 import { makeSandboxHygiene, diskFullStop } from './sandbox-hygiene.ts';
 import { SandboxCache, type CacheRepo, cacheSettingsOf, makeCachePass, unmirroredRepos, sandboxCacheKey, parseRemote, type PassRepo, type RefreshOutcome } from './sandbox-cache.ts';
 import { buildWhoami, formatWhoami } from './whoami.ts';
-import { projectModeLabels, withoutManualVerified } from './work-mode.ts';
+import { projectModeLabels, seatProjectRestrictions, withoutManualVerified } from './work-mode.ts';
 import { operatorTodo } from './attention.ts';
 import { operatorAttribution } from './operator-attribution.ts';
 import { probeSeats, mergeSeatAttention, seatMissingProblems, type SeatProbe } from './seat-missing.ts';
@@ -274,6 +274,30 @@ const STALE_CYCLES = 3;
  * online-and-idle, online-and-engaged (naming what and since when), and
  * not-seen-recently, per the ticket's own three-way `crew status` split.
  */
+/**
+ * CREW-4261: the unworked-project notices for one route. Reads nothing when no
+ * agent seat lists projects (the usual case), so a workspace without the
+ * column costs two reads it already makes and prints nothing.
+ */
+async function unworkedProjectNotices(tracker: Tracker, route: string): Promise<DoctorProblem[]> {
+  try {
+    const crewRows = await tracker.crewRows();
+    const restricted = seatProjectRestrictions(crewRows, tracker.contract.crew.projects, () => false);
+    if (restricted.size === 0) return [];
+    const seats = crewRows.filter((c) => c.agent_id).map((c) => ({ projects: restricted.get(c.id) ?? new Set<string>() }));
+    const c = tracker.contract.statuses;
+    return unworkedProjectFindings({
+      route,
+      projects: (await tracker.projectRowsWithModes()).map((p) => ({ id: p.id, name: p.name, mode: p.mode })),
+      seats,
+      tickets: await tracker.openTickets(),
+      actionableStatuses: [c.approved, c.building, c.handoff, c.verifying],
+    });
+  } catch {
+    return [];
+  }
+}
+
 /** CREW-2871: issues with more than one live Periscopes row on this route, for doctor; empty when the table is absent or unreadable. */
 /**
  * CREW-3255: clears `branch_url` on a deployed ticket once its remote branch is
@@ -7340,6 +7364,19 @@ switch (command) {
       .catch(() => []);
 
     const projects = noTracker ? [] : projectModeLabels(await statusTracker.projectRowsWithModes().catch(() => []));
+    // CREW-4261: the projects each of this route's seats is restricted to, by role; empty when none is.
+    const seatRestrictions = new Map<string, string[]>();
+    if (!noTracker) {
+      const seatIdsAll = route.resolved?.seats ?? {};
+      if (Object.keys(seatIdsAll).length) {
+        const restricted = seatProjectRestrictions(await statusTracker.crewRows().catch(() => []), statusTracker.contract.crew.projects, () => false);
+        const nameOf = new Map(projects.map((p) => [p.id, p.name]));
+        for (const [role, id] of Object.entries(seatIdsAll)) {
+          const set = id ? restricted.get(id) : undefined;
+          if (set) seatRestrictions.set(role, [...set].map((pid) => nameOf.get(pid) ?? pid));
+        }
+      }
+    }
     const crewMinVersion = noTracker ? null : (await readCrewFloor(route, cfg.ship)) ?? null;
     // Every live run on this ship, read from the run sidecars (CREW-2822), so
     // it is right across daemon restarts and for one-shot `crew run` processes.
@@ -7407,6 +7444,8 @@ switch (command) {
           missing: seatProbeOf(r)?.state === 'missing',
           name: crewRow?.name ?? null,
           personaName,
+          // Additive (CREW-4261): the names of the projects this seat is restricted to; absent when it is not.
+          ...(seatRestrictions.has(r) ? { restrictedToProjects: seatRestrictions.get(r) } : {}),
           // Additive (CREW-2822): how many runs this seat has live right now.
           running: runs.filter((x) => x.role === r && x.route === routeSlug(route.route)).length,
           // Additive (CREW-3247): this seat's newest finished run on this ship, or null.
@@ -7575,6 +7614,7 @@ switch (command) {
       },
       watermark: String(state.watermark(routeSlug(route.route))),
       projects: projects.map((p) => p.label),
+      seatProjects: [...seatRestrictions].map(([role, names]) => `${role}: ${names.join(', ')}`),
       reloadRequestedSecondsAgo: reloadWaitingAt === null ? null : Math.max(0, Math.round((Date.now() - reloadWaitingAt) / 1000)),
       runs: runs.map((x) => ({ role: x.role, ticket: tagOf(x.route, x.ticket), repo: x.repo, pid: x.pid, spawnedAt: x.spawnedAt, deadline: x.deadline })),
       lastRuns: lastRunView,
@@ -7701,6 +7741,7 @@ switch (command) {
       if (!flag('offline')) {
         const np = noProjectsFinding(route.route, (await new Tracker(route, cfg.ship).projectRows().catch(() => [null])).length);
         if (np) problems.push(np); else passed++;
+        problems.push(...await unworkedProjectNotices(new Tracker(route, cfg.ship), route.route));
       }
       for (const message of roleCapWarnings(cfg.ship)) problems.push({ severity: 'note', kind: 'role_cap_above_ship_cap', message });
       // CREW-3117: a bundled persona image that failed to upload is a warning, not a failure.
@@ -8135,6 +8176,7 @@ switch (command) {
       const projectRows = await tracker.projectRows().catch(() => undefined);
       const np = projectRows ? noProjectsFinding(route.route, projectRows.length) : null;
       if (np) R.line(`projects:         WARN ${np.message} — ${np.remedy}\n`);
+      for (const n of await unworkedProjectNotices(tracker, route.route)) R.line(`projects:         NOTE ${n.message} — ${n.remedy}\n`);
     }
 
     const [ships, crewRows] = await Promise.all([tracker.shipRows(), tracker.crewRows()]);

@@ -17,7 +17,7 @@ import {
   type BlockerInfo, type SweepStep,
   unroutableChanges,
 } from './blocked.ts';
-import { agentAssigneeIds, withinWorkMode, type WorkMode, type WorkModes } from './work-mode.ts';
+import { agentAssigneeIds, seatProjectRestrictions, seatRestrictionAnnouncements, withinWorkMode, type WorkMode, type WorkModes } from './work-mode.ts';
 import {
   selectRole, sliceFor, triageSlice, actionableSummary, type Selection, type ActionableSummary, type SelectionInput,
 } from './select.ts';
@@ -220,7 +220,27 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   emit.enter('sweep');
   const roster = buildRoster(configuredMembers(route), crewRows);
   const holds = new Set(holdIds(roster));
-  const workModes: WorkModes = { modes: projectModes, agentAssignees: agentAssigneeIds(crewRows, (id) => holds.has(id)) };
+  const workModes: WorkModes = {
+    modes: projectModes,
+    agentAssignees: agentAssigneeIds(crewRows, (id) => holds.has(id)),
+    seatProjects: seatProjectRestrictions(crewRows, tracker.contract.crew.projects, (id) => holds.has(id)),
+  };
+  // CREW-4261: a seat's project list takes effect the moment a ship runs this
+  // version, so say so once in the log, naming the seat and its projects.
+  try {
+    const log = state.seatProjectsAnnounced(route.route);
+    const restrictions = workModes.seatProjects ?? new Map<string, Set<string>>();
+    const previous = log.previous();
+    if (restrictions.size || Object.keys(previous).length) {
+      const names = restrictions.size ? new Map((await optional('projects', tracker.projectRows(), [])).map((p) => [p.id, p.name ?? p.id])) : new Map<string, string>();
+      const seatNames = new Map(crewRows.map((c) => [c.id, c.name ?? c.id]));
+      const { lines, next } = seatRestrictionAnnouncements(previous, restrictions, (id) => seatNames.get(id) ?? id, (id) => names.get(id) ?? id);
+      for (const l of lines) emit.note(l);
+      if (lines.length || Object.keys(previous).length !== Object.keys(next).length) log.persist(next);
+    }
+  } catch (e) {
+    emit.warn(`could not record seat project restrictions: ${(e as Error).message}`);
+  }
   const diag = sweepDiagnostics(tickets, info);
   for (const d of diag.dangling) emit.warn(`dangling blocked_by reference, ignored: ${d}`);
   if (diag.selfBlocked.length) {

@@ -50,6 +50,8 @@ export interface StatusView {
   periscopes: { summary: string; relayUrl?: string; live: string[] };
   watermark: string;
   projects: string[];
+  /** `role: Project, Project` per seat restricted to some projects (CREW-4261); empty when none is. */
+  seatProjects?: string[];
   reloadRequestedSecondsAgo: number | null;
   runs: StatusRun[];
   lastRuns: StatusLastRun[];
@@ -169,6 +171,7 @@ export function renderStatus(v: StatusView, opts: { verbose: boolean; now?: numb
     for (const p of v.periscopes.live) out.push(`periscope:  ${p}`);
     out.push(`watermark:  ${v.watermark}`);
     if (v.projects.length) out.push(`projects:   ${v.projects.join(', ')}`);
+    for (const r of v.seatProjects ?? []) out.push(`restricted: ${r}`);
     for (const l of byRecent(v.lastRuns, (x) => x.finishedAt)) {
       out.push(`last run:   ${l.role} — ${l.ticket ?? '(no ticket)'} ${l.outcome}, ${since(l.finishedAt, now)} ago`);
     }

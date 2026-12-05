@@ -81,6 +81,7 @@ An app that implements this interface declares a mapping from each role below to
 | Role | Default column | Shape | Required | What goes wrong without it |
 | --- | --- | --- | --- | --- |
 | `crew.userId` | `user_id` | any column | no | Without it the platform cannot find the adding member’s seat (the field holds the workspace membership id of the person the seat is). |
+| `crew.projects` | `projects` | a link field | no | Without it a seat cannot be limited to some projects; every seat works every project it can reach. When an agent seat lists projects it takes tickets only from those; a person’s row is never restricted. |
 
 ## Projects fields
 
@@ -175,7 +176,7 @@ The roles crew only reads accept a computed field as well as a plain one: `issue
 
 ## Roles the platform reads (version 1.2)
 
-Optional. The platform’s scheduler, project setup checklist and repository pages read `issues.description`, `issues.needsPlanning`, the `repos.*` roles and `crew.userId`. An app that maps none of them, including every app at version 1.0 or 1.1, still conforms; the platform then reports the function that needs a missing role as not ready, naming the role.
+Optional. The platform’s scheduler, project setup checklist and repository pages read `issues.description`, `issues.needsPlanning`, the `repos.*` roles and `crew.userId`. Crew itself also reads the optional `crew.projects`. An app that maps none of them, including every app at version 1.0 or 1.1, still conforms; the platform then reports the function that needs a missing role as not ready, naming the role.
 
 ## The questions part (version 1.1)
 
