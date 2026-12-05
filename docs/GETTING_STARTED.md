@@ -709,6 +709,37 @@ The generated document does not replace `docs.designGuide`, which still names a
 repository's own design brief to the design seat. Do not edit the generated
 file; change the guide in the app.
 
+### A committed copy
+
+A repository can also keep a copy of its guide in its own tree, for people and
+for tools outside crew. Seats never read it. To opt in, set
+`docs.styleGuideCopy` in `.crew.yaml`, or `style_guide_copy_path` on its Repos
+row. With no path set none of this applies, and a file already committed is left
+alone.
+
+Each cycle (`crew run` and the daemon; `crew poll` only says what it would do),
+a ship with a checkout compares the file on the base branch with the guide's
+`content_changed_at`. When the file is missing or older, crew files one ticket
+on the repository's home project, in that repository, at the status new tickets
+start in. It files no second one while that ticket is unreleased. The ticket is
+recognized by the `<!-- crew:style-guide-copy -->` line in its description, so
+keep that line; the title is free to change. Several ships take turns through
+the repository's release lock.
+
+Nothing is filed for an archived project, a repository that is not enabled, a
+repository with no style guide, or a Repos row with no home project. Closing the
+ticket without releasing a current copy means the next cycle files another:
+clear the path to stop.
+
+Whoever works the ticket runs this in the ticket's worktree and commits what it
+changed, nothing else:
+
+```sh
+crew style-guide REPO --write
+```
+
+On a manual project the ticket waits for a person.
+
 ---
 
 ## Attaching a checkout to a route

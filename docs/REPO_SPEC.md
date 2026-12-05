@@ -234,7 +234,7 @@ release:
 | `sandbox.setup` | no | `[]` | Commands baked at **build** time, in order, one image layer each, as uid 1000 in `/sandbox`. Not `hooks.setup`, which runs per checkout. See [Sandbox images](#sandbox-images). |
 | `docs.triagePolicy` | no | — | The triage seat's contract for this project — what its statuses mean, when a ticket may be accepted. Where it and a brief disagree, it wins. |
 | `docs.designGuide` | no | — | This project's design brief, read by the design seat before it works a surface out. |
-| `docs.styleGuideCopy` | no | — | Where the repository keeps a committed copy of its style guide. Repo-relative; an absolute path or `..` is a config error. Absent means no copy. |
+| `docs.styleGuideCopy` | no | — | Where the repository keeps a committed copy of its style guide. Repo-relative; an absolute path or `..` is a config error. Absent means no copy. Crew files a ticket when the copy on the base branch is [behind the guide](GETTING_STARTED.md#a-committed-copy). |
 | `hooks.version` | no | reads `versionFiles[0]` | Prints the current version. |
 | `hooks.bump` | no | rewrites `versionFiles` | Applies `CREW_BUMP` (`major`/`minor`/`patch`) and prints the new version. Replaces `versionFiles`. |
 | `hooks.pr` | `external` + a `reviewing` status: after the branch is pushed | — | Opens the pull request. Receives `CREW_TICKET`, `CREW_BRANCH` (the pushed name), `CREW_BASE`, `CREW_TITLE`; what it prints (one line, a URL or number) is stored on the ticket's `pr_ref`, and as a full URL on `pr_url`. A pull request a person opens instead is discovered from the forge and recorded in `pr_url` (see `docs/CONTRACT.md`). Optional — without it the crew pushes and leaves the PR to a person. |

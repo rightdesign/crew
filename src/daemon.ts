@@ -78,6 +78,7 @@ import { State } from './state.ts';
 import { Emitter } from './events.ts';
 import { isUpgradeRequired, raiseFromUpgradeRequired } from './crew-floor.ts';
 import { discoverForRoute } from './pr-links.ts';
+import { fileCopyTicketsForRoute } from './style-guide-copy.ts';
 import { briefMapFor } from './map-brief.ts';
 import { decideCycle, rosterFor, writeDigest, type CycleDecision } from './poll.ts';
 import { claimStatuses, parkReplyAt, rankedCandidates, withHoldCheck } from './select.ts';
@@ -785,6 +786,8 @@ async function applyRouteDecision(o: RunOnePassOptions, ctx: RoleAgentContext, d
   }
   // CREW-3255: a pull request a person opened is linked on the ticket.
   await discoverForRoute(o.route, o.ship, decision.tickets, emit);
+  // CREW-4266: a committed style guide copy that is behind gets one ticket.
+  await fileCopyTicketsForRoute(o.route, o.ship, emit);
   // CREW-1401: stalled work is flagged every pass, and this ship's own
   // `stalled:*` attention items clear here once the ticket moves again.
   {

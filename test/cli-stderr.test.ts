@@ -35,6 +35,7 @@ const ALLOWED: Array<{ match: string; count: number; reason: string }> = [
   { match: 'nextSteps({', count: 1, reason: 'connect\'s closing next-steps are its result' },
   { match: 'Also set operator in', count: 1, reason: 'part of connect\'s closing next-steps' },
   { match: 'Paste the block above under routes:', count: 2, reason: 'part of connect\'s closing next-steps' },
+  { match: 'document: ${documentPath}', count: 1, reason: 'stdout is the printed style guide itself; where it lives goes beside it' },
   { match: 'JSON.stringify({ ...data, event, message })', count: 1, reason: 'periscope\'s --json event stream is written to stderr' },
 ];
 

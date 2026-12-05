@@ -59,9 +59,9 @@ import { DEFAULT_NOOP_REPEATS, settleParkRun } from './noop-runs.ts';
 import { applyHoldReleases, noteReaccepted, holdWarnings, noteTakeover, originBranchSha } from './ship-affinity.ts';
 import { namesOf, resolveTopCandidate } from './claim.ts';
 import { markCrewAssistedAtLaunch } from './crew-assisted.ts';
-import { refreshUnknownRepos, persistRepoRows, repoSettingsOf, repoStyleGuidesOf } from './repo-refresh.ts';
+import { refreshUnknownRepos, persistRepoRows, repoSettingsOf, repoStyleGuidesOf, refreshRepoRows } from './repo-refresh.ts';
 import { formatRowDifference, formatRowProblem } from './repo-row-settings.ts';
-import { styleGuideFailures, styleGuideForRun, styleGuideRoot } from './style-guide.ts';
+import { ensureStyleGuide, styleGuideFailures, styleGuideForRun, styleGuidePath, styleGuideRoot } from './style-guide.ts';
 import { applySweep, blockerInfoMap, computeBlockedIds, missingBlockerIds } from './blocked.ts';
 import { applyEpicSync, describeEpicStep } from './epics.ts';
 import { planConflictBounce, applyConflictBounce } from './conflict.ts';
@@ -120,6 +120,7 @@ import { startLaunchdDaemon } from './launchd-start.ts';
 import { probeDaemonUnit, readDaemonStamp, daemonLineText, daemonKnownDead, reloadRequestText, daemonProblem, type DaemonLiveness } from './daemon-liveness.ts';
 import { Tracker, type Ticket, displayKey } from './tracker.ts';
 import { discoverForRoute, linkDoctorLines } from './pr-links.ts';
+import { copyRepoConfig, copyRepoId, fileCopyTicketsForRoute, writeStyleGuideCopy } from './style-guide-copy.ts';
 import { reportStartFailure, clearStartFailure, fallbackStateDir } from './daemon-start-failure.ts';
 import { buildRoutesAvailable, formatRoutesAvailable } from './routes-available.ts';
 import { buildProjectsReport, formatProjectsReport, createProject, offerFirstProject, ProjectsError } from './projects-cmd.ts';
@@ -187,6 +188,7 @@ import {
   resolve as gitResolve, worktrees, git, gitOk, probeGit, syncState, fastForward, fetchRemote, branchForIssue, worktreeForNumber,
   remoteConfigured, remoteBranchExists, deleteRemoteBranch, findKeyInRange, firstReleaseTagContaining,
   ensureRepoCheckout, acquireCheckoutLock, originUrlOf, setCloneRecorder, setForgeTokenHosts, status as gitWorkingTreeStatus, pushBranchUpstream, headSha, GitError, refreshBaseBranch, baseBranchUnsafe, describeUnsafeBase, type SyncState,
+  currentBranch,
 } from './git.ts';
 import { planWorktreeSweep, applyWorktreeSweep, planRemoteBranchCleanup, applyRemoteBranchCleanup, planLocalBranchCleanup, applyLocalBranchCleanup, sweepCandidatesExist, worktreeTicketNumbers, draftWorktrees, orphanedWorktreeDirs, warnOrphanedWorktreeDirs, remoteBranchTicketNumbers, localBranchTicketNumbers } from './worktree-sweep.ts';
 import { planStateSweep, applyStreamSweep } from './stream-sweep.ts';
@@ -523,6 +525,8 @@ function usage(problem?: string, requested = false): never {
                                  --offline skips push probes; --json prints push-auth and tool checks only
   crew selftest [route] [--toolchain NAME] [--json]   launch each toolchain as a run would and prove it reaches the tracker
   crew sample-ticket [route] [--remove] [--dry-run] [--json]   file one ticket on a throwaway repo that walks the dev, QA and release loop
+  crew style-guide REPO [--route R] [--write [--dir PATH]]   print the repository's style guide document; --write puts the committed copy
+                                 (docs.styleGuideCopy) and its image folder into the worktree you are in, or at --dir
   crew ports [route]             which checkout owns which ports, and what is up
   crew sandbox policy --route R --role ROLE [--repo NAME] [--json]   print the sandbox policy a run of that role would get
   crew reap [route]              kill orphaned servers, drop worktrees for closed tickets
@@ -647,7 +651,7 @@ if (!command) usage(argv.length ? `unknown option "${argv[0]}"` : undefined);
 const KNOWN_COMMANDS = new Set([
   'passenger-sync-daemon', 'periscope-proxy', 'intel', 'agents', 'connect', 'credential', 'provision', 'pool-member', 'deprovision', 'forge', 'daemon', 'deploy', 'disconnect', 'doctor', 'drop', 'inbox',
   'install', 'log', 'logbook', 'merge', 'passengers', 'pause', 'periscope', 'poll', 'ports', 'projects', 'reap', 'release', 'routes',
-  'reload', 'repos', 'resume', 'rotate-passenger-url', 'run', 'sample-ticket', 'sandbox', 'selftest', 'shell-init', 'ship', 'skills', 'status',
+  'reload', 'repos', 'resume', 'rotate-passenger-url', 'run', 'sample-ticket', 'sandbox', 'selftest', 'shell-init', 'ship', 'skills', 'status', 'style-guide',
   'sync', 'unassign', 'footprint', 'ask', 'uninstall', 'watch', 'whoami', 'worktree',
 ]);
 if (!KNOWN_COMMANDS.has(command)) usage(`unknown command "${command}"`);
@@ -1014,6 +1018,8 @@ const named = worktreeArgs
 // own stateDir, so the word `release` or a role name sits at positional[1] and
 // must never be read as a route name (QA, on a one-route ship).
 const fleetWide = command === 'inbox' || command === 'connect' || command === 'disconnect' || command === 'deprovision' || command === 'agents' || command === 'skills' || command === 'logbook' || command === 'repos' || command === 'ship' || command === 'projects' || command === 'routes' || command === 'periscope' || command === 'whoami' || command === 'sandbox' || releaseFleetWide ||
+  // CREW-4266: `style-guide REPO` names a repository, not a route.
+  command === 'style-guide' ||
   // CREW-3875: the scheduler units are per ship and name no route, so a route given is ignored.
   command === 'install' || command === 'uninstall' ||
   command === 'pause' || command === 'resume' || command === 'reload' ||
@@ -3239,6 +3245,11 @@ switch (command) {
         if (dryRun || e.error || !e.decision) continue;
         await discoverForRoute(e.route, cfg.ship, e.decision.tickets, emit.forRoute(e.route.route));
       }
+      // CREW-4266: a committed style guide copy that is behind gets one ticket. `poll` only says so.
+      for (const e of fleet.entries) {
+        if (e.error || !e.decision) continue;
+        await fileCopyTicketsForRoute(e.route, cfg.ship, emit.forRoute(e.route.route), dryRun || command === 'poll');
+      }
 
       for (const e of fleet.entries) {
         if (e.error || !e.decision || !e.decision.sweep.length) continue;
@@ -3533,6 +3544,8 @@ switch (command) {
       await applyHoldReleases(tracker, decision.holdReleases, tracker.contract, emit);
     }
     if (!dryRun) await discoverForRoute(route, cfg.ship, decision.tickets, emit);
+    // CREW-4266: as above.
+    await fileCopyTicketsForRoute(route, cfg.ship, emit, dryRun || command === 'poll');
 
     const role = (value('role') as RoleName | undefined) ?? decision.selection.selected;
     if (command === 'poll') break;
@@ -7059,6 +7072,62 @@ switch (command) {
       process.stdout.write(`${text.slice(-(Number(value('tail')) || 40)).join('\n')}\n`);
     } catch {
       process.stdout.write(`no log yet at ${cfg.ship.logFile}\n`);
+    }
+    break;
+  }
+
+  case 'style-guide': {
+    // CREW-4266: the document seats read, for a person or into a repository's committed copy.
+    const usageS = '`crew style-guide REPO [--route R] [--write [--dir PATH]]`';
+    const fail = (msg: string): never => die('crew style-guide', msg, usageS, 2);
+    const repoName = positional[1];
+    if (!repoName) fail('name a repository');
+    const routeName = value('route');
+    const serving = (routeName ? [findRoute(cfg, routeName)] : cfg.routes.filter((r) => r.enabled))
+      .filter((r) => reposOf(r).some((t) => t.name === repoName));
+    if (serving.length === 0) fail(`no ${routeName ? `repository "${repoName}" on route ${routeName}` : `enabled route serves a repository named "${repoName}"`}`);
+    if (serving.length > 1) fail(`"${repoName}" is served by more than one route (${serving.map((r) => r.route).join(', ')}); name one with --route`);
+    const routeS = serving[0]!;
+    if (!routeS.resolved) fail(`route ${routeS.route} is not connected; run \`crew connect\` first`);
+    const target = reposOf(routeS).find((t) => t.name === repoName)!;
+    const trackerS = new Tracker(routeS, cfg.ship);
+    await refreshRepoRows({ route: routeS, stateDir: cfg.ship.stateDir, columns: trackerS.contract.repos, fetchRows: () => trackerS.repoRowsForMap() });
+    const repoId = copyRepoId(routeS, repoName!);
+    const guideId = repoId ? routeS.resolved!.repoStyleGuides?.[repoId] : undefined;
+    if (!guideId) fail(`repository "${repoName}" has no style guide`);
+    const source = trackerS.styleGuideSource();
+    if (!source) fail('this workspace is missing one of the four style guide tables');
+    const rootS = styleGuideRoot(cfg.ship.stateDir, routeS.route);
+    const built = await ensureStyleGuide({ root: rootS, guideId: guideId!, contract: trackerS.contract, source: source! });
+    if (built.error) fail(built.error);
+    const documentPath = styleGuidePath(rootS, guideId!);
+    if (!existsSync(documentPath)) fail(`the style guide "${repoName}" names no longer exists`);
+
+    if (!flag('write')) {
+      process.stdout.write(readFileSync(documentPath, 'utf8'));
+      process.stderr.write(`document: ${documentPath}\n`);
+      break;
+    }
+    const at = resolvePath(value('dir') ?? process.cwd());
+    const checkout = gitOk(at, ['rev-parse', '--show-toplevel']);
+    const commonDir = (dir: string): string | null => {
+      const found = gitOk(dir, ['rev-parse', '--git-common-dir']);
+      return found === null ? null : realpathSync(resolvePath(dir, found));
+    };
+    if (!checkout || !existsSync(target.dir) || commonDir(checkout) !== commonDir(target.dir)) {
+      fail(`${at} is not a checkout of "${repoName}"; run this in the ticket's worktree or pass --dir`);
+    }
+    const repoCfg = copyRepoConfig(routeS, target, checkout!);
+    const copyPath = repoCfg.docs.styleGuideCopy;
+    if (!copyPath) fail(`repository "${repoName}" sets no style guide copy path (docs.styleGuideCopy)`);
+    if (currentBranch(checkout!) === repoCfg.branch.base) {
+      fail(`${checkout} is on ${repoCfg.branch.base}; the copy is written on a ticket branch`);
+    }
+    try {
+      const result = writeStyleGuideCopy({ builtDir: dirOf(documentPath), root: checkout!, copyPath: copyPath! });
+      process.stdout.write(`${[`wrote ${result.file}`, ...result.images.map((i) => `wrote ${i}`), ...result.removed.map((i) => `removed ${i}`)].join('\n')}\n`);
+    } catch (e) {
+      fail((e as Error).message);
     }
     break;
   }

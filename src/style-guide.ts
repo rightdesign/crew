@@ -209,17 +209,23 @@ export function renderStyleGuide(data: StyleGuideData, columns: StyleGuideColumn
 
 // ---- building -------------------------------------------------------------
 
+/** The `content_changed_at` a document's header records, or null when it records none. */
+export function stampIn(document: string): string | null {
+  const head = document.split('\n', 8).join('\n');
+  return /^Content changed at: ?(.*)$/m.exec(head)?.[1]?.trim() ?? null;
+}
+
 /** The `content_changed_at` recorded in a built document, or null when there is no readable one. */
 function recordedStamp(path: string): string | null {
   try {
-    const head = readFileSync(path, 'utf8').split('\n', 8).join('\n');
-    return /^Content changed at: ?(.*)$/m.exec(head)?.[1]?.trim() ?? null;
+    return stampIn(readFileSync(path, 'utf8'));
   } catch {
     return null;
   }
 }
 
-function stale(recorded: string | null, current: string): boolean {
+/** Whether a document recording `recorded` is behind a guide last changed at `current`. */
+export function isStale(recorded: string | null, current: string): boolean {
   if (recorded === null) return true;
   if (current === '') return false;
   const [was, now] = [Date.parse(recorded), Date.parse(current)];
@@ -310,7 +316,7 @@ export async function ensureStyleGuide(o: {
       return { built: false };
     }
     name = oneLine(guide[contract.styleGuides.name]) || guideId;
-    if (!stale(recordedStamp(path), oneLine(guide[contract.styleGuides.contentChangedAt]))) {
+    if (!isStale(recordedStamp(path), oneLine(guide[contract.styleGuides.contentChangedAt]))) {
       rmSync(errorPath(root, guideId), { force: true });
       return { built: false };
     }
@@ -390,6 +396,10 @@ export async function styleGuideForRun(o: {
   }
   return existsSync(styleGuidePath(root, guideId)) ? { guideId, dir: join(root, guideId) } : undefined;
 }
+
+/** The guide's `content_changed_at` as a document header records it. */
+export const guideStamp = (guide: StyleGuideRow, contract: StyleGuideColumns): string =>
+  oneLine(guide[contract.styleGuides.contentChangedAt]);
 
 /** The one line a run's prompt carries about its repository's style guide. */
 export const styleGuideLine = (path: string): string =>

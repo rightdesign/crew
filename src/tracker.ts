@@ -894,6 +894,17 @@ export class Tracker {
     );
   }
 
+  /** The tickets filed against one `Repos` row whose status is none of `closed` (CREW-4266). */
+  async unclosedTicketsForRepo(repoId: string, closed: string[]): Promise<Ticket[]> {
+    return this.listAll<Ticket>(
+      this.models.issues, 'unclosed tickets of a repo',
+      encodeFilters([
+        { columnName: this.contract.columns.repo, operator: 'EQ', value: repoId },
+        { columnName: this.contract.columns.status, operator: 'NOT_IN', value: closed },
+      ]),
+    );
+  }
+
   /**
    * The Ships rows of this workspace, if it has a Ships table.
    *
