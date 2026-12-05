@@ -41,7 +41,7 @@ import {
   DEFAULT_BASE_URL, DEFAULT_REPOS_BASE_PATH, resolvedPathFor, apiKeyPathFor, dirForRepo, repoTargetFor, mergeRouteRelease, passengerRepoTargets,
   type Unplaceable, type UnplaceableReason,
   splitRoute, ConfigError, ROLE_NAMES, ROLE_LABEL, type RoleName, type RepoTarget, type Route, type Ship, releaseSeat, shipPair, readStoredSeats,
-  siblingRouteKey,
+  siblingRouteKey, rowSettingsFor, mirrorBaseOf,
 } from './config.ts';
 import { buildRoster, crewLabel, holdIds, memberByIdentity } from './roster.ts';
 import { State } from './state.ts';
@@ -59,7 +59,8 @@ import { DEFAULT_NOOP_REPEATS, settleParkRun } from './noop-runs.ts';
 import { applyHoldReleases, noteReaccepted, holdWarnings, noteTakeover, originBranchSha } from './ship-affinity.ts';
 import { namesOf, resolveTopCandidate } from './claim.ts';
 import { markCrewAssistedAtLaunch } from './crew-assisted.ts';
-import { refreshUnknownRepos, persistRepoRows } from './repo-refresh.ts';
+import { refreshUnknownRepos, persistRepoRows, repoSettingsOf } from './repo-refresh.ts';
+import { formatRowProblem } from './repo-row-settings.ts';
 import { applySweep, blockerInfoMap, computeBlockedIds, missingBlockerIds } from './blocked.ts';
 import { applyEpicSync, describeEpicStep } from './epics.ts';
 import { planConflictBounce, applyConflictBounce } from './conflict.ts';
@@ -2106,7 +2107,7 @@ async function loadContractOf(c: typeof route, t: RepoTarget): Promise<RepoConfi
   const settings = cacheSettingsOf(cfg.ship.sandbox);
   const mirror = mirrorRepoOfTarget(t);
   if (!settings || !mirror) return null;
-  return readMirrorContract(new SandboxCache(settings), mirror, c.branch?.base ?? 'main');
+  return readMirrorContract(new SandboxCache(settings), mirror, mirrorBaseOf(c, t.name));
 }
 
 /** CREW-3032: the contract of the repository a run is planned for, resolved where a sandbox ship has no checkout. Undefined when no repository is named. */
@@ -2149,7 +2150,7 @@ async function resolveOneRepo(c: typeof route, t: ReturnType<typeof reposOf>[num
           const area = explicit === undefined && !opts.noTracker ? await areaWorktreePrefix(c, id) : undefined;
           return { prefix: explicit ?? area, ...(area !== undefined ? { prefixFromArea: true } : {}), nameOverride: o?.worktreeName };
         })(),
-      }, t.dir),
+      }, t.dir, rowSettingsFor(c, t.name)),
     };
   }
 }
@@ -2343,7 +2344,7 @@ async function releaseFromSandbox(
     release: mergeRouteRelease(c.release, o?.release),
     branch: { ...c.branch, ...o?.branch },
     worktrees: { prefix: shipWorktreePrefixFor(c), nameOverride: o?.worktreeName },
-  }, target.dir);
+  }, target.dir, rowSettingsFor(c, target.name));
   const forgeHost = mirror.host;
   let token: string | null = null;
   try { token = readForgeToken(cfg.ship.forges, forgeHost, cfg.ship.stateDir); } catch { /* the push then fails with git's own message */ }
@@ -2398,8 +2399,8 @@ async function releasePhase(
     const mirror = mirrorRepoOfTarget(target);
     if (settings && mirror) {
       try {
-        contract = await readMirrorContract(new SandboxCache(settings), mirror, c.branch?.base ?? 'main');
-        mode = contract?.release.mode ?? null;
+        contract = await readMirrorContract(new SandboxCache(settings), mirror, mirrorBaseOf(c, target.name));
+        mode = contract ? resolveRepoConfig(contract, { release: mergeRouteRelease(c.release, c.repoOverrides[target.name]?.release) }, target.dir, rowSettingsFor(c, target.name)).release.mode : null;
       }
       catch (e) { if (firstReport(`${scope0(c, target)}:contract`)) remit.warn(`${target.name}: could not read the contract from the mirror: ${(e as Error).message}`, { step: 'release' }); }
     }
@@ -2442,7 +2443,7 @@ async function releasePhase(
       release: mergeRouteRelease(c.release, o?.release),
       branch: { ...c.branch, ...o?.branch },
       worktrees: { prefix: shipWorktreePrefixFor(c), nameOverride: o?.worktreeName },
-    }, target.dir);
+    }, target.dir, rowSettingsFor(c, target.name));
     const problems = validateEffective(repo);
     for (const p of problems) remit.warn(`${scope}: ${p}`);
 
@@ -2689,7 +2690,7 @@ async function releasePhase(
         release: mergeRouteRelease(c.release, o?.release),
         branch: { ...c.branch, ...o?.branch },
         worktrees: { prefix: shipWorktreePrefixFor(c), nameOverride: o?.worktreeName },
-      }, dir),
+      }, dir, rowSettingsFor(c, target.name)),
       contract: tracker.contract, tickets, blockerInfo, emit: remit, scope, verifiedShas,
       ...(contractRefusal ? { contractRefusal: (contractRefusal as Error).message } : {}),
       state: state.release(scope),
@@ -5285,6 +5286,7 @@ switch (command) {
         recordLinkViewId: found.recordLinkViewId,
         reposModelId: found.reposModelId, repoNames: found.repoNames, repoRemotes: found.repoRemotes, repoForgeHosts: found.repoForgeHosts,
         repoHomeProjects: found.repoHomeProjects, repoAdditionalProjects: found.repoAdditionalProjects,
+        repoSettings: repoSettingsOf(found.repoRows ?? [], { ...DEFAULT_CONTRACT.repos, ...(declared?.contract?.repos ?? existingRoute?.contract?.repos) }),
         models: found.models, seats: found.seats, holds: found.holds.map((h) => ({ id: h.id, role: h.name })),
         ...(found.releaseSeat ? { releaseSeat: found.releaseSeat } : {}),
         connectedAt: new Date().toISOString(),
@@ -7488,6 +7490,8 @@ switch (command) {
             // Additive (CREW-2537): gaps that only matter once a ticket reaches
             // release (no deploy hook, no CI provider...). They never stop a poll.
             releaseReadiness: validateEffective(r.config),
+            // Additive (CREW-4260): where each setting came from (`repo`, `ship`, `tracker`, `default`).
+            provenance: r.config.provenance,
             // Additive (CREW-2051): worktrees the sweep refuses to remove.
             heldWorktrees: openShipAttention(state)
               .filter((i) => i.kind === 'worktree_held' && i.held?.repo === r.name)
@@ -7655,7 +7659,7 @@ switch (command) {
         }
         for (const r of repos) {
           const f = repoFindings({
-            route: c.route, repo: r.name, dir: r.dir, notes: validateEffective(r.config),
+            route: c.route, repo: r.name, dir: r.dir, notes: validateEffective(r.config), rowProblems: r.config.rowProblems,
             base: doctorBaseReport(r, r.config.branch.base, baseHealth), hooks: r.config.hooks,
             onPath: (cmd) => !!findOnPath(cmd, doctorSchedulerPath),
             // CREW-3007: on a sandbox ship the hooks run in the image, so the host PATH is not asked.
@@ -7952,6 +7956,10 @@ switch (command) {
       for (const p2 of validateEffective(config)) {
         R.line(`                   - release readiness: ${p2}\n`);
       }
+      // CREW-4260: what the Repos row supplies, and what in it crew refused.
+      const fromTracker = Object.keys(config.provenance).filter((k) => config.provenance[k] === 'tracker');
+      if (fromTracker.length) R.line(`                   from the tracker's Repos row: ${fromTracker.join(', ')}\n`);
+      for (const p3 of config.rowProblems ?? []) R.line(`                   WARNING ${formatRowProblem(r.name, p3)}\n`);
       R.line(`                   release self-repair: ${selfRepairLine(config.release.isolateFailures?.maxCandidates)}\n`);
       const dh = doctorBaseReport(r, config.branch.base, baseHealth);
       R.line(dh.text);

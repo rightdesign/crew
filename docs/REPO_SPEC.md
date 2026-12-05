@@ -234,6 +234,7 @@ release:
 | `sandbox.setup` | no | `[]` | Commands baked at **build** time, in order, one image layer each, as uid 1000 in `/sandbox`. Not `hooks.setup`, which runs per checkout. See [Sandbox images](#sandbox-images). |
 | `docs.triagePolicy` | no | — | The triage seat's contract for this project — what its statuses mean, when a ticket may be accepted. Where it and a brief disagree, it wins. |
 | `docs.designGuide` | no | — | This project's design brief, read by the design seat before it works a surface out. |
+| `docs.styleGuideCopy` | no | — | Where the repository keeps a committed copy of its style guide. Repo-relative; an absolute path or `..` is a config error. Absent means no copy. |
 | `hooks.version` | no | reads `versionFiles[0]` | Prints the current version. |
 | `hooks.bump` | no | rewrites `versionFiles` | Applies `CREW_BUMP` (`major`/`minor`/`patch`) and prints the new version. Replaces `versionFiles`. |
 | `hooks.pr` | `external` + a `reviewing` status: after the branch is pushed | — | Opens the pull request. Receives `CREW_TICKET`, `CREW_BRANCH` (the pushed name), `CREW_BASE`, `CREW_TITLE`; what it prints (one line, a URL or number) is stored on the ticket's `pr_ref`, and as a full URL on `pr_url`. A pull request a person opens instead is discovered from the forge and recorded in `pr_url` (see `docs/CONTRACT.md`). Optional — without it the crew pushes and leaves the PR to a person. |
@@ -683,6 +684,72 @@ re-provisioning it. For another project it means something else entirely. What
 generalises is that the session must say, in its progress comment, how to get
 in — so the hook prints that, and the crew carries it.
 
+## Settings from the Issues app
+
+A repository's `Repos` row in the tracker can hold some of its settings.
+Crew reads them as one more source. **Precedence, lowest first:**
+
+1. crew's defaults (including a worktree prefix taken from the home project);
+2. the `Repos` row;
+3. the ship's `crew.yaml`, for the settings a ship can already set;
+4. this repository's `.crew.yaml`.
+
+So a value the file states always wins, even when it states the default. An
+empty or null cell means "not set", and a table without a column behaves as
+though every cell in it were empty. A setting that came from a row has the
+provenance `tracker`: `crew doctor` lists those settings per repository, and
+`crew status --json` carries `provenance` for each repository.
+
+### What the app can hold
+
+| setting | default column | accepted |
+| --- | --- | --- |
+| `platform` | `platform` | `any` / `unix` / `macos` / `linux` / `windows` |
+| `release.mode` | `release_mode` | a `release.mode` value |
+| `release.ci.provider` | `ci_provider` | `github` / `buildkite` / `other` / `none` |
+| `release.versioning` | `versioning` | `auto` / `none` |
+| `release.versionFiles` | `version_files` | one repository path per line |
+| `release.changelog` | `changelog_path` | a repository path |
+| `release.verify.match` | `verify_match` | `commit` / `version` |
+| `release.verify.timeoutSeconds` | `verify_timeout_seconds` | a positive number |
+| `release.verify.intervalSeconds` | `verify_interval_seconds` | a positive number, no longer than the timeout |
+| `branch.base` | `branch_base` | a branch name |
+| `branch.name` | `branch_name` | a template naming a per-ticket placeholder |
+| `branch.push` | `branch_push` | a template naming a per-ticket placeholder |
+| `branch.remote` | `branch_remote` | a remote name |
+| `branch.lowercase` | `branch_lowercase` | yes / no |
+| `worktrees.prefix` | `worktree_prefix` | letters, digits, `.`, `_`, `-` |
+| `worktrees.copy` | `worktree_copy` | one repository path per line |
+| `docs.triagePolicy` | `triage_policy_path` | a repository path |
+| `docs.designGuide` | `design_guide_path` | a repository path |
+| `docs.styleGuideCopy` | `style_guide_copy_path` | a repository path |
+
+Blank lines in a multi-line cell are ignored. A value crew cannot accept (an
+unknown choice, a path leaving the repository, a number that is not positive)
+is ignored, the setting falls through, and `crew doctor` names the repository,
+the setting and the value. Column names can be remapped through the
+[work tracker interface](/WORK_TRACKER).
+
+### What the app cannot hold
+
+Hooks (`hooks`, `labels`), `shell`, and everything under `sandbox`, network
+allowances included, are never read from a row, whatever columns it has. They
+run commands on every ship that works the repository, so a change to them goes
+through a branch, review and a release. Settings not in the table above
+(`release.tag`, `release.ship`, `release.pipeline`, `worktrees.name` and the
+rest) are also set only in the repository or on the ship.
+
+### When a change takes effect
+
+Each poll cycle reads the rows and keeps their settings in the route's
+resolved data; nothing is fetched per ticket. A change made in the app takes
+effect no later than the next poll. A failed read keeps the last values.
+
+`crew repos add` writes `platform`, `release_mode` and `ci_provider` when it
+creates a row, and does not change an existing row. Those values are now read
+like any other: a repository whose file and ship say nothing about one of
+them takes the row's.
+
 ## Rules
 
 - **Unknown keys are an error, not a warning.** A typo in a hook name would
@@ -694,7 +761,8 @@ in — so the hook prints that, and the crew carries it.
 - **An absent `.crew.yaml` is not an error.** The crew falls back to whatever
   the ship's own `crew.yaml` declares for that repo, which is how a repo that
   has not adopted this file yet still gets worked.
-- **Precedence is repo > ship > default, per field.** A repo can therefore
+- **Precedence is repo > ship > `Repos` row > default, per field** (see
+  [Settings from the Issues app](#settings-from-the-issues-app)). A repo can therefore
   adopt this spec one field at a time: declare `hooks.test` here and leave the
   rest to the ship, and only `test` moves. Where the ship declares something
   the repo also declares, the repo wins and the shadowed setting is
@@ -708,12 +776,12 @@ in — so the hook prints that, and the crew carries it.
   enables the route; releases stop at the first missing hook. `crew status
   --json` lists them per repository as `releaseReadiness`.
 - **The repo is the source of truth for everything in this file, `platform`
-  included.** It used to also live on the route in `crew.yaml`, as a
+  included.** The `Repos` row supplies it only when the file says nothing. It used to also live on the route in `crew.yaml`, as a
   fallback the ship could set before a repo had adopted this file — that
   fallback is gone: what a host must be is a fact about the repo alone, and a
   route spanning several repos with different needs could never
-  represent it as one value anyway. A repo with no `.crew.yaml` at all is
-  simply `any`.
+  represent it as one value anyway. A repo with no `.crew.yaml` at all and
+  no value on its row is simply `any`.
 - `platform` and `shell` are separate on purpose: `linux` does not imply bash.
   But `shell` is a local execution detail and is deliberately **not** on the
   Ship record.

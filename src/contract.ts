@@ -17,6 +17,7 @@
  *      load-bearing, since a ticket blocked by unmerged work is still blocked.
  */
 
+import type { RepoRowKey } from './repo-row-settings.ts';
 import { defaultGroup, defaultQuestionStatuses, defaultStatusValues } from './tracker-interface.ts';
 
 export interface ContractColumns {
@@ -301,11 +302,10 @@ export interface ContractMaps {
  * mapping names it (see `questionsPartMapped`).
  */
 /** The `Repos` table columns the platform reads (interface 1.2, CREW-3633). */
-export interface ContractRepos {
+export interface ContractRepos extends Record<RepoRowKey, string> {
   name: string;
   remote: string;
   enabled: string;
-  ciProvider: string;
   appUrl: string;
   project: string;
   /** The additional projects whose tickets may be worked in the repository (CREW-4142). */

@@ -2,7 +2,7 @@
 
 <!-- Generated from src/tracker-interface.ts by `node --experimental-strip-types scripts/gen-tracker-reference.ts`. Do not edit by hand. -->
 
-Interface `work-tracker`, owner `crew`, version 1.5. This crew reads versions 1.0 or a later 1.x.
+Interface `work-tracker`, owner `crew`, version 1.6. This crew reads versions 1.0 or a later 1.x.
 
 An app that implements this interface declares a mapping from each role below to its own table, field or status value, and crew reads the app through that mapping. A table or column keeps working under any name as long as the mapping says so. An app that declares nothing is read from the defaults in the last column, found by table display name, and crew raises a non-blocking attention item asking the operator to update the app’s template.
 
@@ -96,6 +96,24 @@ An app that implements this interface declares a mapping from each role below to
 | `repos.remote` | `remote` | a text field | no | Without it the platform cannot tell which `owner/name` a repository is. |
 | `repos.enabled` | `enabled` | a boolean field | no | Without it the platform cannot tell a repository crew works from one it has switched off. |
 | `repos.ciProvider` | `ci_provider` | any column | no | Without it the platform cannot tell which CI system a repository uses (a text or choice field). |
+| `repos.platform` | `platform` | any column | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.releaseMode` | `release_mode` | any column | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.versioning` | `versioning` | any column | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.versionFiles` | `version_files` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.changelogPath` | `changelog_path` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.verifyMatch` | `verify_match` | any column | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.verifyTimeoutSeconds` | `verify_timeout_seconds` | a number field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.verifyIntervalSeconds` | `verify_interval_seconds` | a number field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.branchBase` | `branch_base` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.branchName` | `branch_name` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.branchPush` | `branch_push` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.branchRemote` | `branch_remote` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.branchLowercase` | `branch_lowercase` | a boolean field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.worktreePrefix` | `worktree_prefix` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.worktreeCopy` | `worktree_copy` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.triagePolicyPath` | `triage_policy_path` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.designGuidePath` | `design_guide_path` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
+| `repos.styleGuideCopyPath` | `style_guide_copy_path` | a text field | no | Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it. |
 | `repos.appUrl` | `app_url` | a text field | no | Without it the setup checklist has no link to where the app is served. |
 | `repos.project` | `project_id` | a link field | no | Without it setup tickets cannot tell which project a repository belongs to. This is the repository’s home project. |
 | `repos.projects` | `projects` | a link field | no | Without it only the repository’s home project can work tickets in it. The other projects whose tickets may be worked there; the home project is not repeated. |
@@ -138,6 +156,10 @@ An app that implements this interface declares a mapping from each role below to
 | `answers.label` | `label` | a text field | no | Without it an answer has no short label to show on a button. |
 | `answers.detail` | `detail` | a text field | no | Without it an answer has no full instruction to act on when chosen. |
 | `answers.order` | `position` | a number field | no | Without it the answers show in the order they were created, not the order the seat intended. |
+
+## Changes in version 1.6
+
+Adds optional `repos.*` roles for the repository settings crew reads from a repository’s row (`platform`, `release_mode`, `versioning` and the rest of the Repos fields above); `repos.ciProvider` is now read as a setting too. An empty cell, or a table without the column, means not set. The repository’s own `.crew.yaml` and the ship’s settings win over the row. Hooks, shell and sandbox settings are never read from a row. An app that adds none of the columns, including every app at an earlier 1.x, behaves as before.
 
 ## Changes in version 1.5
 

@@ -16,7 +16,7 @@
  */
 
 import type { Emitter } from './events.ts';
-import { repoTargetFor, reposOf, type Route, type Ship } from './config.ts';
+import { rowSettingsFor, repoTargetFor, reposOf, type Route, type Ship } from './config.ts';
 import { notify } from './notify.ts';
 import { INTERVAL_SECONDS, findOnPath, pathFor, dockerPathProblem } from './install.ts';
 import { existsSync, statfsSync } from 'node:fs';
@@ -435,7 +435,7 @@ export function recheckBaseStops(state: State, route: Route): string[] {
   for (const item of open) {
     const target = reposOf(route).find((t) => baseUnsafeKey(t.name) === item.key);
     if (!target) continue;
-    const cfg = resolveRepoConfig(loadRepoConfigTolerant(target.dir), undefined, target.dir);
+    const cfg = resolveRepoConfig(loadRepoConfigTolerant(target.dir), undefined, target.dir, rowSettingsFor(route, target.name));
     const outcome = refreshBaseBranch(target.dir, cfg.branch.remote, cfg.branch.base, true);
     if (outcome.action === 'level' || outcome.action === 'would-fast-forward') {
       clearShipAttention(state, item.key);

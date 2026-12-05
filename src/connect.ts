@@ -185,6 +185,8 @@ export interface Discovered {
   /** The `Repos` table, and repo id -> name, for ticket-repo routing. */
   reposModelId?: string;
   repoNames?: Record<string, string>;
+  /** Every `Repos` row as read, for the settings it holds (CREW-4260). Not stored as is. */
+  repoRows?: Array<{ id: string }>;
   /** The `Repos` table's own `remote` column, id -> `owner/repo`, for auto-clone. */
   repoRemotes?: Record<string, string>;
   /** The `Repos` table's `forge_host` column, id -> host; only rows that set one (CREW-2798). */
@@ -763,6 +765,8 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
       o, `/data-models/${out.reposModelId}/records?limit=200`,
     );
     out.repoNames = Object.fromEntries(repos.map((r) => [r.id, r.name ?? '']));
+    // CREW-4260: kept raw; the setting columns are named by the contract, which is settled after this.
+    out.repoRows = repos;
     const remotes = Object.fromEntries(
       repos.filter((r) => r.remote).map((r) => [r.id, r.remote as string]),
     );

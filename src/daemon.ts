@@ -73,7 +73,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { RoleName, Route, Ship } from './config.ts';
-import { resolveApiKey, dirForRepo, hydrateApiKeys, repoIdForName, repoTargetFor, reposOf, routeSlug } from './config.ts';
+import { resolveApiKey, dirForRepo, hydrateApiKeys, repoIdForName, repoTargetFor, reposOf, routeSlug, rowSettingsFor } from './config.ts';
 import { State } from './state.ts';
 import { Emitter } from './events.ts';
 import { isUpgradeRequired, raiseFromUpgradeRequired } from './crew-floor.ts';
@@ -1250,7 +1250,7 @@ export function branchProgress(route: Route, t: Ticket): string {
     let local = '';
     if (wt) {
       const o = route.repoOverrides[target.name];
-      const base = resolveRepoConfig(loadRepoConfigTolerant(target.dir), { hooks: {}, labels: {}, branch: { ...route.branch, ...o?.branch }, worktrees: {} }, target.dir).branch.base;
+      const base = resolveRepoConfig(loadRepoConfigTolerant(target.dir), { hooks: {}, labels: {}, branch: { ...route.branch, ...o?.branch }, worktrees: {} }, target.dir, rowSettingsFor(route, target.name)).branch.base;
       if (countCommits(wt.path, `origin/${base}..HEAD`) > 0) local = (gitResolve(wt.path, 'HEAD') ?? '').slice(0, 7);
     }
     return `${origin}|${local}`;
@@ -1540,7 +1540,7 @@ async function buildEnvironment(route: Route, ship: Ship, ticket?: string | null
         labels: { ...route.labels, ...o?.labels },
         branch: { ...route.branch, ...o?.branch },
         worktrees: { nameOverride: o?.worktreeName },
-      }, t.dir),
+      }, t.dir, rowSettingsFor(route, t.name)),
     };
   });
   // The authorship probe is best-effort guidance for the brief: a failed read

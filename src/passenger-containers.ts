@@ -23,7 +23,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import type { CrewConfig } from './config.ts';
-import { crewVersion, passengerCheckoutTargets, passengerMirrorArea, reposOf } from './config.ts';
+import { crewVersion, passengerCheckoutTargets, passengerMirrorArea, reposOf, rowSettingsFor } from './config.ts';
 import { cacheSettingsOf, type CacheSettings } from './sandbox-cache.ts';
 import { loadRepoConfigTolerant, resolveRepoConfig, type RepoConfigError } from './repo-config.ts';
 import { syncPassengerCheckout, originUrlOf, type CloneScheme, type PassengerCheckoutOutcome } from './git.ts';
@@ -456,6 +456,7 @@ export function passengerCheckoutSyncSpecs(
         declared,
         { branch: { ...route.branch, ...override?.branch } },
         ordinary?.dir ?? target.dir,
+        rowSettingsFor(route, target.name),
       );
       specs.push({
         name: target.name,

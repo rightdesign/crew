@@ -168,6 +168,7 @@ Top-level keys: `version`, `minCrewVersion` (leave it unset), `platform`, `shell
 | `branch.base` | Integration branch. Default `main`. |
 | `worktrees.copy` | List of gitignored, repository-relative paths copied from the main checkout into a new worktree before `setup`. Exact paths; absolute paths and `..` are refused. |
 | `docs.triagePolicy`, `docs.designGuide` | Paths to a triage policy or design guide, if the repository has one. |
+| `docs.styleGuideCopy` | Where the repository keeps a committed copy of its style guide. Leave it out unless the repository wants one. |
 | `labels.<hook>` | Readable name for a hook, used in logs. |
 
 Hooks (keys under `hooks`; no others are accepted):

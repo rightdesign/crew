@@ -5,7 +5,7 @@
  */
 
 import type { Route } from './config.ts';
-import { reposOf } from './config.ts';
+import { reposOf, rowSettingsFor } from './config.ts';
 import { gitOk } from './git.ts';
 import { loadRepoConfigTolerant, resolveRepoConfig } from './repo-config.ts';
 import type { Ticket, Tracker } from './tracker.ts';
@@ -30,7 +30,7 @@ export function ignoreByRepo(route: Route): Map<string, ReadonlySet<string>> {
   for (const target of reposOf(route)) {
     let ignored: Set<string>;
     try {
-      const cfg = resolveRepoConfig(loadRepoConfigTolerant(target.dir), undefined, target.dir);
+      const cfg = resolveRepoConfig(loadRepoConfigTolerant(target.dir), undefined, target.dir, rowSettingsFor(route, target.name));
       ignored = new Set([...cfg.release.versionFiles, ...(cfg.release.changelog ? [cfg.release.changelog] : [])].map(normalizePath));
     } catch {
       continue; // an unreadable config only means the lockfile rule alone applies this cycle

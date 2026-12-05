@@ -17,7 +17,7 @@ import { REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfigTolerant, type Re
 import { mirrorRepoOf } from './passenger-mirror.ts';
 import { parseRemote, SandboxCache, cacheSettingsOf, type CacheRepo } from './sandbox-cache.ts';
 import { globToRegExp, WARM_MAX_BYTES, type WarmFiles } from './sandbox-image.ts';
-import type { RepoTarget, Route, Ship } from './config.ts';
+import { mirrorBaseOf, type RepoTarget, type Route, type Ship } from './config.ts';
 
 /** Whether this repository has to be served from its mirror: a sandbox-runner ship whose checkout directory is absent. */
 export function lacksCheckout(ship: { runner?: string }, dir: string): boolean {
@@ -74,7 +74,7 @@ export async function repoContractFor(ship: Pick<Ship, 'runner' | 'sandbox'>, ro
     const settings = cacheSettingsOf(ship.sandbox);
     const mirror = mirrorRepoOfTarget(t);
     if (settings && mirror) {
-      try { return await readMirrorContract(new SandboxCache(settings), mirror, route.branch?.base ?? 'main'); } catch { return null; }
+      try { return await readMirrorContract(new SandboxCache(settings), mirror, mirrorBaseOf(route as Route, t.name)); } catch { return null; }
     }
   }
   try { return loadRepoConfigTolerant(t.dir); } catch { return null; }

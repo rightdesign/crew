@@ -40,7 +40,7 @@ import { dirname, join } from 'node:path';
 import { git, gitOk, headSha, lsRemoteHeads, isAncestor, pushBranchUpstream, remoteConfigured, worktrees } from './git.ts';
 import { existingBranchForTicket, branchCandidatesForTicket, worktreeForTicket, type BranchLookupTicket } from './ticket-branch.ts';
 import type { EffectiveRepoConfig } from './repo-config.ts';
-import { repoTargetFor, routeSlug, type Route, type Ship, type RoleName } from './config.ts';
+import { rowSettingsFor, repoTargetFor, routeSlug, type Route, type Ship, type RoleName } from './config.ts';
 import { replayPendingHandoffs } from './pending-handoff.ts';
 import { ticketHolderShipId } from './ship-affinity.ts';
 import { loadRepoConfig, resolveRepoConfig } from './repo-config.ts';
@@ -891,7 +891,7 @@ export function repoConfigFor(route: Route, t: Ticket) {
     labels: { ...route.labels, ...o?.labels },
     branch: { ...route.branch, ...o?.branch },
     worktrees: { nameOverride: o?.worktreeName },
-  }, target.dir);
+  }, target.dir, rowSettingsFor(route, target.name));
   return { target, cfg };
 }
 

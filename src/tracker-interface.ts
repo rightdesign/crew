@@ -184,6 +184,29 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
   f('repos', 'remote', 'repos.remote', 'remote', 'text', 'Repository remote', 'Without it the platform cannot tell which `owner/name` a repository is.', opt),
   f('repos', 'enabled', 'repos.enabled', 'enabled', 'boolean', 'Repository enabled', 'Without it the platform cannot tell a repository crew works from one it has switched off.', opt),
   f('repos', 'ciProvider', 'repos.ciProvider', 'ci_provider', 'any', 'CI provider', 'Without it the platform cannot tell which CI system a repository uses (a text or choice field).', opt),
+  // Repository settings (interface 1.6, CREW-4260): `repo-row-settings.ts` says what crew accepts.
+  // `ci_provider` above is one of them.
+  ...([
+    ['platform', 'platform', 'any', 'Platform requirement'],
+    ['releaseMode', 'release_mode', 'any', 'Release mode'],
+    ['versioning', 'versioning', 'any', 'Versioning'],
+    ['versionFiles', 'version_files', 'text', 'Version files'],
+    ['changelogPath', 'changelog_path', 'text', 'Changelog path'],
+    ['verifyMatch', 'verify_match', 'any', 'Release verification match'],
+    ['verifyTimeoutSeconds', 'verify_timeout_seconds', 'number', 'Release verification timeout'],
+    ['verifyIntervalSeconds', 'verify_interval_seconds', 'number', 'Release verification interval'],
+    ['branchBase', 'branch_base', 'text', 'Base branch'],
+    ['branchName', 'branch_name', 'text', 'Branch name'],
+    ['branchPush', 'branch_push', 'text', 'Pushed branch name'],
+    ['branchRemote', 'branch_remote', 'text', 'Git remote'],
+    ['branchLowercase', 'branch_lowercase', 'boolean', 'Lowercase branch names'],
+    ['worktreePrefix', 'worktree_prefix', 'text', 'Worktree prefix'],
+    ['worktreeCopy', 'worktree_copy', 'text', 'Files copied into a worktree'],
+    ['triagePolicyPath', 'triage_policy_path', 'text', 'Triage policy path'],
+    ['designGuidePath', 'design_guide_path', 'text', 'Design guide path'],
+    ['styleGuideCopyPath', 'style_guide_copy_path', 'text', 'Style guide copy path'],
+  ] as const).map(([name, column, kind, label]) => f('repos', name, `repos.${name}`, column, kind, label,
+    'Without it the setting cannot be set in the app; the repository’s own file, the ship or the default decides it.', opt)),
   f('repos', 'appUrl', 'repos.appUrl', 'app_url', 'text', 'App URL', 'Without it the setup checklist has no link to where the app is served.', opt),
   f('repos', 'project', 'repos.project', 'project_id', 'link', 'Repository home project', 'Without it setup tickets cannot tell which project a repository belongs to. This is the repository\u2019s home project.', { ...opt, linkTo: 'projects' }),
   f('repos', 'projects', 'repos.projects', 'projects', 'link', 'Additional projects', 'Without it only the repository\u2019s home project can work tickets in it. The other projects whose tickets may be worked there; the home project is not repeated.', { ...opt, multiple: true, linkTo: 'projects' }),
@@ -265,7 +288,7 @@ export const QUESTION_STATUS_MEANINGS: readonly { id: string; label: string; def
 ];
 
 /** The version this crew publishes; `ACCEPTED_INTERFACE_VERSIONS` is what it reads. */
-export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 5 };
+export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 6 };
 
 /** The definition as the platform stores it. */
 export function trackerInterfaceDefinition(): InterfaceDefinition {
@@ -464,6 +487,10 @@ export function renderReferencePage(): string {
     }
     lines.push('');
   }
+  lines.push('## Changes in version 1.6');
+  lines.push('');
+  lines.push('Adds optional `repos.*` roles for the repository settings crew reads from a repository\u2019s row (`platform`, `release_mode`, `versioning` and the rest of the Repos fields above); `repos.ciProvider` is now read as a setting too. An empty cell, or a table without the column, means not set. The repository\u2019s own `.crew.yaml` and the ship\u2019s settings win over the row. Hooks, shell and sandbox settings are never read from a row. An app that adds none of the columns, including every app at an earlier 1.x, behaves as before.');
+  lines.push('');
   lines.push('## Changes in version 1.5');
   lines.push('');
   lines.push('Adds the optional role `issues.operator` (default column `operator_id`, a link to the Crew table): the person responsible for a filed ticket. Crew sets it, on create only, to the Crew row of the machine\u2019s operator when that row is a person with a User; it never overwrites one already set. An app that leaves the column out, including every app at an earlier 1.x, behaves as before.');

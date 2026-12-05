@@ -21,6 +21,7 @@
  * behaviour, on its face.
  */
 
+import { parseRowCells, type RepoRowCells } from './repo-row-settings.ts';
 import type { RunnerKind, SandboxConfig } from './runner.ts';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, isAbsolute, join, basename } from 'node:path';
@@ -127,6 +128,11 @@ export interface ResolvedIds {
    * `repoRemotes`. Absent for a row with none, which reads as `github.com`.
    */
   repoForgeHosts?: Record<string, string>;
+  /**
+   * The settings each `Repos` row holds (CREW-4260), keyed like `repoNames`:
+   * non-empty cells only, refreshed every poll cycle. Absent when no row holds one.
+   */
+  repoSettings?: Record<string, RepoRowCells>;
   /**
    * The `Ships` table, when this workspace has one. The ship is matched by
    * NAME (`ship.name`) rather than by a stored id: a machine's name is what
@@ -1097,6 +1103,7 @@ function parseResolved(raw: any, m: Missing, where: string): ResolvedIds | undef
     repoNames: raw.repoNames,
     repoRemotes: raw.repoRemotes,
     repoForgeHosts: raw.repoForgeHosts,
+    ...(raw.repoSettings && typeof raw.repoSettings === 'object' ? { repoSettings: raw.repoSettings } : {}),
     models: {
       issues: m.req(raw.models?.issues, `${where}.resolved.models.issues`),
       comments: m.req(raw.models?.comments, `${where}.resolved.models.comments`),
@@ -1720,6 +1727,25 @@ export function repoIdForName(r: Route, name: string): string | undefined {
   if (!names) return undefined;
   for (const [id, n] of Object.entries(names)) if (n === name) return id;
   return undefined;
+}
+
+/**
+ * The `Repos` row settings of one of this route's checkouts, from the resolved
+ * snapshot. A one-repository route names its checkout after the directory, which
+ * need not match the row, so a lone row is that checkout's.
+ */
+export function rowSettingsFor(r: Route, name: string): RepoRowCells | undefined {
+  const rows = Object.keys(r.resolved?.repoNames ?? {});
+  const id = repoIdForName(r, name) ?? (rows.length === 1 && reposOf(r).length === 1 ? rows[0] : undefined);
+  return id ? r.resolved?.repoSettings?.[id] : undefined;
+}
+
+/**
+ * The branch a sandbox ship reads a repository's contract from in its mirror: it
+ * has to be known before the file is, so it comes from the ship, else the row.
+ */
+export function mirrorBaseOf(r: Route, name: string): string {
+  return r.branch?.base ?? parseRowCells(rowSettingsFor(r, name)).values.branchBase ?? 'main';
 }
 
 /**

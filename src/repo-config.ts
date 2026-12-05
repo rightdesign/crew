@@ -19,6 +19,7 @@ import { parse } from 'yaml';
 import { parseSandboxNetwork } from './sandbox-policy.ts';
 import { compareVersions, parseVersion } from './version-compare.ts';
 import { isPlatformRequirement, type PlatformRequirement } from './platform.ts';
+import { REPO_ROW_SETTINGS, parseRowCells, repoPathProblem, type RepoRowCells, type RepoRowProblem, type RepoRowValues } from './repo-row-settings.ts';
 
 export const SPEC_VERSION = 1;
 export const REPO_CONFIG_FILENAMES = ['.crew.yaml', '.crew.yml', '.crew.json'] as const;
@@ -375,6 +376,8 @@ export interface RepoDocs {
    * conventions. The design seat reads it before working any surface out.
    */
   designGuide?: string;
+  /** Where the repository keeps a committed copy of its style guide. Absent means no copy. */
+  styleGuideCopy?: string;
 }
 
 /**
@@ -495,6 +498,12 @@ export interface RepoConfig {
   };
   /** Where this was read from, for error messages and `doctor`. */
   file: string;
+  /**
+   * Which of the settings a `Repos` row can also hold the file states itself
+   * (CREW-4260). The parser fills defaults in, so only this distinguishes
+   * "the file says main" from "the file says nothing".
+   */
+  declared?: string[];
 }
 
 export class RepoConfigError extends Error {}
@@ -778,7 +787,7 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
   rejectUnknown(raw.branch, BRANCH_KEYS, 'branch', file, newer);
   rejectUnknown(raw.worktrees, new Set(['copy', 'prefix', 'name']), 'worktrees', file, newer);
   rejectUnknown(raw.periscope, new Set(['inspector']), 'periscope', file, newer);
-  rejectUnknown(raw.docs, new Set(['triagePolicy', 'designGuide']), 'docs', file, newer);
+  rejectUnknown(raw.docs, new Set(['triagePolicy', 'designGuide', 'styleGuideCopy']), 'docs', file, newer);
   rejectUnknown(raw.sandbox, SANDBOX_KEYS, 'sandbox', file, newer);
 
   const sandboxNetwork = parseSandboxNetwork(raw.sandbox, file, (m) => new RepoConfigError(m));
@@ -840,6 +849,13 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
   const docs: RepoDocs = {};
   if (raw.docs?.triagePolicy) docs.triagePolicy = String(raw.docs.triagePolicy);
   if (raw.docs?.designGuide) docs.designGuide = String(raw.docs.designGuide);
+  if (raw.docs?.styleGuideCopy) {
+    // Crew writes this file, so unlike the two read-only documents it is checked.
+    docs.styleGuideCopy = String(raw.docs.styleGuideCopy);
+    if (repoPathProblem(docs.styleGuideCopy)) {
+      throw new RepoConfigError(`${file}: docs.styleGuideCopy ("${docs.styleGuideCopy}") must be a path inside the repository`);
+    }
+  }
   for (const c of worktrees.copy) {
     // An absolute path or a climb out of the tree would copy something that is
     // not this repo's to copy, into a worktree, on every ticket.
@@ -1108,7 +1124,20 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
           : String(raw.release?.changelog ?? 'CHANGELOG.md'),
     },
     file,
+    declared: declaredRowSettings(raw),
   };
+}
+
+/** The row-capable settings `raw` states. `changelog: null` is a statement ("keeps none"); elsewhere null is not. */
+function declaredRowSettings(raw: unknown): string[] {
+  return REPO_ROW_SETTINGS.map((r) => r.setting).filter((setting) => {
+    let at: unknown = raw;
+    for (const part of setting.split('.')) {
+      if (!at || typeof at !== 'object') return false;
+      at = (at as Record<string, unknown>)[part];
+    }
+    return at !== undefined && (at !== null || setting === 'release.changelog');
+  });
 }
 
 /**
@@ -1263,7 +1292,8 @@ export function defaultWorktreePrefix(dir: string): string {
   return name ? `${name}-issue-` : 'issue-';
 }
 
-export type Source = 'repo' | 'ship' | 'default';
+/** `tracker` is the repository's `Repos` row (CREW-4260), ranked above defaults and below the ship. */
+export type Source = 'repo' | 'ship' | 'tracker' | 'default';
 
 export interface EffectiveRepoConfig extends RepoConfig {
   /** Where each setting actually came from. `doctor` renders this. */
@@ -1274,6 +1304,8 @@ export interface EffectiveRepoConfig extends RepoConfig {
    * a shadowed hook is otherwise invisible and reads as if it were in use.
    */
   shadowed: string[];
+  /** Row values refused, for `doctor`. Absent when there are none. */
+  rowProblems?: RepoRowProblem[];
 }
 
 const DEFAULTS = {
@@ -1289,9 +1321,10 @@ const DEFAULTS = {
 };
 
 /**
- * Merge a repo's own contract with the ship's fallback settings for it.
+ * Merge a repo's own contract with the ship's fallback settings for it and the
+ * cells of its tracker `Repos` row.
  *
- * Precedence is repo > ship > default, per field. A repo with no `.crew.yaml`
+ * Precedence is repo > ship > row > default, per field. A repo with no `.crew.yaml`
  * is driven entirely by the ship's settings, which is how a repo that has not
  * adopted the spec still gets worked.
  */
@@ -1299,6 +1332,7 @@ export function resolveRepoConfig(
   repo: RepoConfig | null,
   ship: ShipRepoSettings | undefined,
   dir: string,
+  row?: RepoRowCells,
 ): EffectiveRepoConfig {
   const provenance: Record<string, Source> = {};
   const shadowed: string[] = [];
@@ -1343,7 +1377,7 @@ export function resolveRepoConfig(
     DEFAULTS.provider,
   );
 
-  return {
+  const effective: EffectiveRepoConfig = {
     version: SPEC_VERSION,
     ...(repo?.newerContract ? { newerContract: repo.newerContract } : {}),
     // Repo-only, like platform: what a repo needs installed is a fact about it.
@@ -1430,6 +1464,100 @@ export function resolveRepoConfig(
     provenance,
     shadowed,
   };
+  if (row) applyRow(effective, repo, ship, row);
+  return effective;
+}
+
+/** One row-capable setting: how to set it, and what the ship says about it (where a ship can). */
+interface RowTarget {
+  set: (c: EffectiveRepoConfig, v: unknown) => void;
+  get: (c: EffectiveRepoConfig) => unknown;
+  ship?: (s: ShipRepoSettings) => unknown;
+}
+
+const ROW_TARGETS: Record<keyof RepoRowValues, RowTarget> = {
+  platform: { get: (c) => c.platform, set: (c, v) => { c.platform = v as PlatformRequirement; } },
+  releaseMode: { get: (c) => c.release.mode, set: (c, v) => { c.release.mode = v as ReleaseMode; }, ship: (s) => s.release?.mode },
+  ciProvider: { get: (c) => c.release.ci.provider, set: (c, v) => { c.release.ci.provider = v as CiProvider; }, ship: (s) => s.release?.ci?.provider },
+  versioning: { get: (c) => c.release.versioning, set: (c, v) => { c.release.versioning = v as Versioning; }, ship: (s) => s.release?.versioning },
+  versionFiles: { get: (c) => c.release.versionFiles, set: (c, v) => { c.release.versionFiles = v as string[]; }, ship: (s) => s.release?.versionFiles },
+  changelogPath: { get: (c) => c.release.changelog, set: (c, v) => { c.release.changelog = v as string | null; }, ship: (s) => s.release?.changelog },
+  verifyMatch: { get: (c) => c.release.verify.match, set: (c, v) => { c.release.verify.match = v as VerifyMatch; }, ship: (s) => s.release?.verify?.match },
+  verifyTimeoutSeconds: { get: (c) => c.release.verify.timeoutSeconds, set: (c, v) => { c.release.verify.timeoutSeconds = v as number; }, ship: (s) => s.release?.verify?.timeoutSeconds },
+  verifyIntervalSeconds: { get: (c) => c.release.verify.intervalSeconds, set: (c, v) => { c.release.verify.intervalSeconds = v as number; }, ship: (s) => s.release?.verify?.intervalSeconds },
+  branchBase: { get: (c) => c.branch.base, set: (c, v) => { c.branch.base = v as string; }, ship: (s) => s.branch?.base },
+  branchName: { get: (c) => c.branch.name, set: (c, v) => { c.branch.name = v as string; }, ship: (s) => s.branch?.name },
+  branchPush: { get: (c) => c.branch.push, set: (c, v) => { c.branch.push = v as string; }, ship: (s) => s.branch?.push },
+  branchRemote: { get: (c) => c.branch.remote, set: (c, v) => { c.branch.remote = v as string; }, ship: (s) => s.branch?.remote },
+  branchLowercase: {
+    get: (c) => c.branch.lowercase,
+    set: (c, v) => { if (v) c.branch.lowercase = true; else delete c.branch.lowercase; },
+    ship: (s) => s.branch?.lowercase,
+  },
+  worktreePrefix: {
+    get: (c) => c.worktrees.prefix,
+    set: (c, v) => { c.worktrees.prefix = v as string; delete c.worktrees.prefixFromArea; },
+    // A prefix that is only the home project's issue prefix is crew's own derivation, not a ship setting.
+    ship: (s) => (s.worktrees?.prefixFromArea ? undefined : s.worktrees?.prefix),
+  },
+  worktreeCopy: { get: (c) => c.worktrees.copy, set: (c, v) => { c.worktrees.copy = v as string[]; } },
+  triagePolicyPath: { get: (c) => c.docs.triagePolicy, set: (c, v) => { c.docs.triagePolicy = v as string; } },
+  designGuidePath: { get: (c) => c.docs.designGuide, set: (c, v) => { c.docs.designGuide = v as string; } },
+  styleGuideCopyPath: { get: (c) => c.docs.styleGuideCopy, set: (c, v) => { c.docs.styleGuideCopy = v as string; } },
+};
+
+/**
+ * Lay the row over a config resolved without it. A setting the row does not
+ * hold is not touched at all, so an empty row changes nothing.
+ */
+function applyRow(
+  c: EffectiveRepoConfig, repo: RepoConfig | null, ship: ShipRepoSettings | undefined, row: RepoRowCells,
+): void {
+  const { values, problems } = parseRowCells(row);
+  c.docs = { ...c.docs };
+  const pushFollowsName = c.provenance['branch.push'] === 'default';
+  const before = new Map<keyof RepoRowValues, { value: unknown; source: Source | undefined }>();
+  for (const { key, setting } of REPO_ROW_SETTINGS) {
+    const value = values[key];
+    if (value === undefined) continue;
+    const target = ROW_TARGETS[key];
+    if (repo?.declared?.includes(setting)) {
+      // The file states it, possibly as the default value, which reads as unstated above.
+      if ((c.provenance[setting] ?? 'default') === 'default') c.provenance[setting] = 'repo';
+      continue;
+    }
+    before.set(key, { value: target.get(c), source: c.provenance[setting] });
+    const fromShip = ship && target.ship?.(ship);
+    if (fromShip !== undefined && fromShip !== null) {
+      target.set(c, fromShip);
+      c.provenance[setting] = 'ship';
+    } else {
+      target.set(c, value);
+      c.provenance[setting] = 'tracker';
+    }
+  }
+
+  // A branch name that came from the row also names the pushed branch unless something names that.
+  if (pushFollowsName && c.provenance['branch.name'] === 'tracker' && c.provenance['branch.push'] !== 'tracker') {
+    c.branch.push = c.branch.name;
+  }
+  // A repo that does not version has nothing to tag with (the same rule the file parser applies).
+  if (c.provenance['release.versioning'] === 'tracker' && c.release.versioning === 'none' && c.provenance['release.tag'] === 'default') {
+    c.release.tag = null;
+  }
+
+  const { verify } = c.release;
+  if (verify.intervalSeconds > verify.timeoutSeconds) {
+    for (const key of ['verifyIntervalSeconds', 'verifyTimeoutSeconds'] as const) {
+      const setting = `release.verify.${key === 'verifyIntervalSeconds' ? 'intervalSeconds' : 'timeoutSeconds'}`;
+      const was = before.get(key);
+      if (!was || c.provenance[setting] !== 'tracker') continue;
+      problems.push({ setting, value: String(row[key]), reason: 'would leave the verify interval longer than the timeout' });
+      ROW_TARGETS[key].set(c, was.value);
+      c.provenance[setting] = was.source ?? 'default';
+    }
+  }
+  if (problems.length > 0) c.rowProblems = problems;
 }
 
 /**

@@ -689,7 +689,9 @@ reads its `origin`, and matches that against the route's Repos table (the ids
 name. With no match, it creates the Repos row for you: `name` is the `--name` / `name` argument, else the
 remote's repo name, else the folder name, `remote` the normalised `owner/repo`, and
 `platform` / `release_mode` / `ci_provider` come from the checkout's own
-`.crew.yaml` when it has one (else `unix` / `local` / `none`). The row's project
+`.crew.yaml` when it has one (else `unix` / `local` / `none`; crew reads them back
+for a setting the file and the ship leave unsaid, see
+[Settings from the Issues app](/REPO_SPEC#settings-from-the-issues-app)). The row's project
 is `--project <name>` if given, else the route's area, else the tracker's only
 project; with several projects and none chosen the command stops and asks for
 `--project`, leaving `crew.yaml` untouched. Pass `--no-create` to keep the old

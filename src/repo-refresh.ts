@@ -16,6 +16,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { resolvedPathFor, type Route, type ResolvedIds } from './config.ts';
+import type { ContractRepos } from './contract.ts';
+import { repoRowCells, type RepoRowCells } from './repo-row-settings.ts';
 import { clearShipAttention, raiseShipAttention, type RaiseOptions, type ShipAttentionItem } from './ship-attention.ts';
 
 /** One `Repos` row, as far as the resolved file mirrors it. */
@@ -72,6 +74,43 @@ export function persistRepoRows(stateDir: string, routeName: string, rows: RepoR
   applyRepoRows(raw, rows);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`);
+}
+
+/** Every row's setting cells, keyed by row id in a stable order. Undefined when no row holds one. */
+export function repoSettingsOf(rows: Array<{ id: string }>, columns: ContractRepos): Record<string, RepoRowCells> | undefined {
+  const entries = [...rows].sort((a, b) => a.id.localeCompare(b.id)).flatMap((r) => {
+    const cells = repoRowCells(r, columns);
+    return cells ? [[r.id, cells] as const] : [];
+  });
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
+}
+
+/**
+ * Bring the rows' settings in the resolved ids and file up to date (CREW-4260),
+ * once per poll cycle. A failed read keeps what was known, and nothing is
+ * rewritten when nothing changed (a rewrite makes the daemon reload).
+ */
+export async function refreshRepoRows(o: {
+  route: Route;
+  stateDir: string;
+  columns: ContractRepos;
+  fetchRows: () => Promise<Array<{ id: string }>>;
+}): Promise<void> {
+  const resolved = o.route.resolved;
+  if (!resolved?.reposModelId) return;
+  let next: Record<string, RepoRowCells> | undefined;
+  try { next = repoSettingsOf(await o.fetchRows(), o.columns); } catch { return; }
+  if (JSON.stringify(next) === JSON.stringify(resolved.repoSettings)) return;
+  if (next) resolved.repoSettings = next; else delete resolved.repoSettings;
+  const path = resolvedPathFor(o.stateDir, o.route.route);
+  if (!existsSync(path)) return;
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+    if (next) raw['repoSettings'] = next; else delete raw['repoSettings'];
+    writeFileSync(path, `${JSON.stringify(raw, null, 2)}\n`);
+  } catch {
+    // The in-memory route is already right for this process; the next cycle writes again.
+  }
 }
 
 export interface RefreshOptions {

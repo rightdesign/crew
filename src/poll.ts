@@ -7,7 +7,7 @@
  */
 
 import type { Route, RoleName, Ship } from './config.ts';
-import { configuredMembers, routeSlug } from './config.ts';
+import { configuredMembers, routeSlug, rowSettingsFor } from './config.ts';
 import { Tracker, displayKey, type TicketScope, ticketBranchContext, type Ticket, type Comment, type ShipRow, type StatusChange } from './tracker.ts';
 import { noopBackedOff } from './noop-runs.ts';
 import { buildRoster, buildingSeatIds, holdIds, peopleOf, rosterMarkdown, type Roster } from './roster.ts';
@@ -33,6 +33,7 @@ import { footprintDigestSection, footprintOf, type FootprintPlan } from './footp
 import { checkCrewFloor } from './crew-floor.ts';
 import { checkTrackerInterface, readForRoute, type InterfaceState } from './tracker-interface-read.ts';
 import { refreshForRoute } from './interface-refresh.ts';
+import { refreshRepoRows } from './repo-refresh.ts';
 import { diskFullStop } from './sandbox-hygiene.ts';
 import { openShipAttention, clearShipAttention, raiseShipAttention, listTruncatedItem, listTruncatedKey, recheckBaseStops, recheckEnvironmentStops, checkRepoDisks, repoStopFor } from './ship-attention.ts';
 import { branchRenderer, existingBranchForTicket, locateBranchForTicket, worktreeForTicket } from './ticket-branch.ts';
@@ -141,6 +142,8 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
     tracker.crewRows(),
     optional('project work modes', tracker.projectWorkModes(), new Map()),
   ]);
+  // CREW-4260: settings changed on a Repos row take effect from this cycle on.
+  await refreshRepoRows({ route, stateDir: ship.stateDir, columns: tracker.contract.repos, fetchRows: () => tracker.repoRowsForMap() });
   // CREW-3689: a seat left idle by an earlier version still names its last ticket.
   await clearStaleIdleSeats(tracker, route, crewRows, liveRuns(state.dir), emit);
   const scopeHolds = new Set(holdIds(buildRoster(configuredMembers(route), crewRows)));
@@ -459,7 +462,8 @@ export function writeDigest(
       if (hit) return hit;
       const target = reposOf(o.route).find((r) => r.dir === dir);
       const nameOverride = target ? o.route.repoOverrides[target.name]?.worktreeName : undefined;
-      const cfg = resolveRepoConfig(loadRepoConfigTolerant(dir), nameOverride ? { worktrees: { nameOverride } } : undefined, dir);
+      const cfg = resolveRepoConfig(loadRepoConfigTolerant(dir), nameOverride ? { worktrees: { nameOverride } } : undefined, dir,
+        target ? rowSettingsFor(o.route, target.name) : undefined);
       repoCache.set(dir, cfg);
       return cfg;
     };
