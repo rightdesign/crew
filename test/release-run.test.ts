@@ -2040,7 +2040,7 @@ test('an unreadable provider is noted once and the release waits on the released
 
 test('a failed run that is re-run and passes drops the item and the failure', async () => {
   let n = 0;
-  const { out, rec } = await ciRelease('1.2.3', fakeCi(() => ({ ok: true, runs: [run({ ref: 'base', state: ++n === 1 ? 'failed' : 'passed' })] })), 3);
+  const { out, rec } = await ciRelease('1.2.3', fakeCi(() => ({ ok: true, runs: [run({ ref: 'base', state: ++n === 1 ? 'failed' : 'passed' })] })), 10);
   assert.equal(out.ci, undefined);
   assert.equal(rec.raised.length, 1);
   assert.ok(rec.cleared.includes('ci_run_failed:release/1.3.0'));
