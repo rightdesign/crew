@@ -17,6 +17,13 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.180.0] — 2026-12-05
+
+- CREW-4266 A repository that sets `docs.styleGuideCopy` (or `style_guide_copy_path` on its Repos row) now gets one ticket whenever the committed copy is missing or older than its style guide, and the new `crew style-guide REPO [--write]` command prints the guide or writes the copy and its images into a ticket worktree.
+- CREW-4272 A ship's release.tag without a tagPattern now derives the tag search pattern from that tag instead of leaving it at v*.
+- CREW-4276 A passenger-sync-daemon test no longer fails intermittently under a loaded full run; its servers bind to 127.0.0.1 only (test-only change).
+- Fixed a latent source of flaky failures in the passenger and periscope MCP tests, where another program on the same port could answer a test's request (CREW-4285)
+
 ## [0.179.1] — 2026-12-05
 
 - CREW-4271 The work tracker reference now records that the optional roles crew.projects and projects.archived were added under interface 1.6 and are first listed with version 1.7.
