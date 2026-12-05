@@ -170,6 +170,7 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
   f('issues', 'description', 'columns.description', 'description', 'text', 'Description', 'Without it the platform cannot tell its own setup tickets from a first ticket, and cannot write one.', opt),
   f('issues', 'needsPlanning', 'columns.needsPlanning', 'needs_planning', 'boolean', 'Needs planning', 'Without it the platform counts every ticket in a demand status as plannable, including ones a person still owes scoping.', opt),
   f('projects', 'workMode', 'columns.workMode', 'work_mode', 'choice', 'Work mode', 'Without it every project is worked automatically.', opt),
+  f('projects', 'archived', 'columns.archived', 'archived', 'boolean', 'Archived', 'Without it a project cannot be retired: its tickets keep being worked.', opt),
   f('comments', 'parent', 'comments.parent', 'ticket_id', 'link', 'Comment ticket', 'Without it a comment cannot be tied to its ticket.'),
   f('comments', 'body', 'comments.body', 'body', 'text', 'Comment body', 'Without it a comment has no text.'),
   f('comments', 'author', 'comments.author', 'team_member_id', 'link', 'Comment author', 'Without it crew cannot tell its own comments from a person’s.'),

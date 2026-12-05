@@ -2928,14 +2928,17 @@ async function releasePhase(
 
     // File an alert under the failing repo's project so that project's lanes can
     // take it (CREW-1632). A failed lookup files it unplaced, as before.
-    const alertPlacement = async (): Promise<{ repo_id?: string; project_id?: string }> => {
-      const placement: { repo_id?: string; project_id?: string } = {};
+    const alertPlacement = async (): Promise<{ repo_id?: string; project_id?: string; archived?: boolean }> => {
+      const placement: { repo_id?: string; project_id?: string; archived?: boolean } = {};
       try {
         const repoId = repoIdForName(c, target.name);
         if (repoId) {
           placement.repo_id = repoId;
           const projectId = (await tracker.repoRow(repoId))?.project_id;
-          if (projectId) placement.project_id = projectId;
+          if (projectId) {
+            placement.project_id = projectId;
+            if (await tracker.projectIsArchived(projectId)) placement.archived = true; // CREW-4262
+          }
         }
       } catch { /* unplaced beats no alert */ }
       return placement;
@@ -7115,6 +7118,7 @@ switch (command) {
       ?? resolveRepoProject(await tracker.projectRows(), value('project'));
     const fresh = !existsSync(join(dir, '.git'));
     if (existsSync(dir) && fresh && readdirSync(dir).length > 0) fail(`${dir} exists and is not a git checkout — move it aside`);
+    if (projectId && await tracker.projectIsArchived(projectId)) fail('that project is archived, so crew files nothing against it; unarchive it or pick another project');
     if (dryRun) {
       say('dry-run', { dir, newCheckout: fresh, repoRow: row?.id ?? null }, `would ${fresh ? 'create' : 'reuse'} ${dir}${row ? '' : ', create the Repos row'}, and file one ${tracker.contract.statuses.approved} ticket`);
       break;
@@ -7509,7 +7513,7 @@ switch (command) {
           crewVersion: sentVersion(cfg.ship),
           ...(noTracker ? {} : { crewMinVersion }),
           // Additive (CREW-1496): each project and its work mode. `version` stays 1.
-          ...(noTracker ? {} : { projects: projects.map((p) => ({ id: p.id, name: p.name, workMode: p.mode })) }),
+          ...(noTracker ? {} : { projects: projects.map((p) => ({ id: p.id, name: p.name, workMode: p.mode, ...(p.archived ? { archived: true } : {}) })) }),
           dir: route.dir,
           // Additive (CREW-2548): open tickets with no repository, as of the last cycle.
           unroutable: state.unroutable(route.route).previous().length,

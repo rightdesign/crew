@@ -11,6 +11,11 @@
  *   Matching is by the row's Agent, not by seat id, so a ticket assigned to
  *   another ship's Developer row is eligible on this ship too.
  *
+ * An archived project (CREW-4262, the Projects row's optional `archived` flag)
+ * is read as `manual` whatever its stored mode: no lane selects its tickets,
+ * the sweeps skip them. A run already in flight is not interrupted; nothing
+ * further starts. Clearing the flag restores the stored mode next cycle.
+ *
  * A ticket with no `project_id` has no mode to read and is treated as manual.
  * A missing column or a null value is `automatic`, so an install that has not
  * added the column behaves exactly as it did before.
@@ -76,7 +81,13 @@ export function withinSeatProjects<T extends { project_id?: string | null }>(
   return tickets.filter((t) => !!t.project_id && allowed.has(t.project_id));
 }
 
-/** Every project row's mode, keyed by row id. */
+/** Whether a Projects row is archived. A missing column or a null value is not archived. */
+export function isArchivedProject(row: Record<string, unknown>, contract: Contract): boolean {
+  const v = row[contract.columns.archived];
+  return v === true || v === 'true';
+}
+
+/** Every project row's mode, keyed by row id. An archived project reads as manual. */
 export function projectWorkModes(
   rows: Array<Record<string, unknown> & { id: string }>,
   contract: Contract,
@@ -84,6 +95,7 @@ export function projectWorkModes(
   const out = new Map<string, WorkMode>();
   for (const r of rows) {
     const v = r[contract.columns.workMode];
+    if (isArchivedProject(r, contract)) { out.set(r.id, 'manual'); continue; }
     out.set(r.id, v === contract.manualWorkMode ? 'manual' : v === contract.hybridWorkMode ? 'hybrid' : 'automatic');
   }
   return out;
@@ -171,13 +183,13 @@ export function withoutManualVerified<T extends { status: string; project_id?: s
   return tickets.filter((t) => t.status !== verifiedStatus || modeOf(t, wm) !== 'manual');
 }
 
-/** `Name (mode)` per project, for `crew status`. */
+/** `Name (mode)` per project, for `crew status`; an archived project reads `Name (archived)`. */
 export function projectModeLabels(
-  rows: Array<{ id: string; name?: string; mode: WorkMode }>,
-): Array<{ id: string; name: string; mode: WorkMode; label: string }> {
+  rows: Array<{ id: string; name?: string; mode: WorkMode; archived?: true }>,
+): Array<{ id: string; name: string; mode: WorkMode; archived?: true; label: string }> {
   return rows.map((r) => {
     const name = r.name ?? r.id;
-    return { id: r.id, name, mode: r.mode, label: `${name} (${r.mode})` };
+    return { id: r.id, name, mode: r.mode, ...(r.archived ? { archived: true as const } : {}), label: `${name} (${r.archived ? 'archived' : r.mode})` };
   });
 }
 

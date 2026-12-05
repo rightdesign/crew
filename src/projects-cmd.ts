@@ -6,6 +6,8 @@ export interface ProjectEntry {
   name: string;
   issuePrefix: string | null;
   workMode: WorkMode;
+  /** Present (true) only for an archived project (CREW-4262); its `workMode` reads `manual`. */
+  archived?: true;
   /** True for the row this route's `area` points at. */
   current: boolean;
 }
@@ -16,7 +18,7 @@ export type RouteProjects =
 
 /** What a route's tracker connection can tell us; `Tracker` satisfies it. */
 export interface ProjectSource {
-  projectRowsWithModes(): Promise<Array<{ id: string; name?: string; issue_prefix?: string | null; mode: WorkMode }>>;
+  projectRowsWithModes(): Promise<Array<{ id: string; name?: string; issue_prefix?: string | null; mode: WorkMode; archived?: true }>>;
 }
 
 /**
@@ -42,6 +44,7 @@ export async function buildProjectsReport(
           name: p.name ?? p.id,
           issuePrefix: p.issue_prefix ?? null,
           workMode: p.mode,
+          ...(p.archived ? { archived: true as const } : {}),
           current: p.id === areaId,
         })),
       };
@@ -59,7 +62,7 @@ export function formatProjectsReport(report: RouteProjects[]): string {
     if ('error' in r) { lines.push(`  error: ${r.error}`); continue; }
     if (r.projects.length === 0) lines.push('  (no projects readable)');
     for (const p of r.projects) {
-      lines.push(`  ${p.current ? '*' : ' '} ${p.name}\t${p.issuePrefix ?? '-'}\t${p.workMode}\t${p.id}`);
+      lines.push(`  ${p.current ? '*' : ' '} ${p.name}\t${p.issuePrefix ?? '-'}\t${p.workMode}${p.archived ? ' (archived)' : ''}\t${p.id}`);
     }
   }
   return `${lines.join('\n')}\n`;

@@ -176,3 +176,14 @@ test('CREW-3173 replay: a tests-failed alert is closed by the next CI-mode relea
   assert.match(updates[0]!.patch.resolution_note as string, /^Resolved automatically/);
   assert.match(notes[0]!.body, /Passed: proj released 0\.142\.0/);
 });
+
+test('placement: an archived project gets no alert ticket and no comment (CREW-4262)', async () => {
+  const { w, filed, notes } = writer();
+  const out = await applyFailureAlert(w, n, 'r', [], 'seat', silent, false, { repo_id: 'repo', project_id: 'proj', archived: true });
+  assert.equal(out.kind, 'skipped');
+  assert.equal(filed.length, 0);
+  assert.equal(notes.length, 0);
+  const again = await applyFailureAlert(w, n, 'r', [ticket()], 'seat', silent, false, { archived: true });
+  assert.equal(again.kind, 'skipped');
+  assert.equal(notes.length, 0);
+});

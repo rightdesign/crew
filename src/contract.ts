@@ -63,6 +63,13 @@ export interface ContractColumns {
    * missing column or a null value reads as automatic.
    */
   workMode: string;
+  /**
+   * On the Projects (area) row: a yes/no flag retiring the project (CREW-4262).
+   * An archived project is treated like a manual one: no lane selects its
+   * tickets, sweeps skip them and crew files nothing against it. A missing
+   * column or a null value reads as not archived.
+   */
+  archived: string;
   /** Carries the ISSUE-354 coordinating marker — a ticket's report/issue type. */
   reportType: string;
   /**

@@ -88,6 +88,7 @@ An app that implements this interface declares a mapping from each role below to
 | Role | Default column | Shape | Required | What goes wrong without it |
 | --- | --- | --- | --- | --- |
 | `projects.workMode` | `work_mode` | a choice field | no | Without it every project is worked automatically. |
+| `projects.archived` | `archived` | a boolean field | no | Without it a project cannot be retired: its tickets keep being worked. |
 
 ## Repos fields
 

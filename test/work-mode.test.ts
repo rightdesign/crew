@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { agentAssigneeIds, isAutomatic, projectWorkModes, withinWorkMode, type WorkModes } from '../src/work-mode.ts';
+import { agentAssigneeIds, isArchivedProject, isAutomatic, projectWorkModes, withinWorkMode, type WorkModes } from '../src/work-mode.ts';
 import { DEFAULT_CONTRACT } from '../src/contract.ts';
 
 test('work_mode maps to manual/hybrid/automatic; missing or null is automatic', () => {
@@ -120,4 +120,39 @@ test('projectModeLabels renders Name (mode)', () => {
     projectModeLabels([{ id: '1', name: 'Crew', mode: 'automatic' }, { id: '2', mode: 'hybrid' }]).map((p) => p.label),
     ['Crew (automatic)', '2 (hybrid)'],
   );
+});
+
+test('an archived project reads as manual whatever its stored mode (CREW-4262)', () => {
+  const rows = [
+    { id: 'a', work_mode: 'automatic', archived: true },
+    { id: 'h', work_mode: 'hybrid', archived: true },
+    { id: 'n', work_mode: 'automatic', archived: false },
+    { id: 'u', work_mode: 'automatic', archived: null },
+    { id: 'm', work_mode: 'hybrid' },
+  ];
+  const modes = projectWorkModes(rows, DEFAULT_CONTRACT);
+  assert.deepEqual([...modes], [['a', 'manual'], ['h', 'manual'], ['n', 'automatic'], ['u', 'automatic'], ['m', 'hybrid']]);
+  assert.equal(isArchivedProject(rows[0]!, DEFAULT_CONTRACT), true);
+  assert.equal(isArchivedProject(rows[4]!, DEFAULT_CONTRACT), false);
+});
+
+test('tickets of an archived automatic or hybrid project are never selected, and return when unarchived', () => {
+  const tickets = [
+    { id: 'auto', project_id: 'a', assignee_id: null },
+    { id: 'hyb', project_id: 'h', assignee_id: 'qa' },
+  ];
+  const build = (archived: boolean): WorkModes => ({
+    modes: projectWorkModes(
+      [{ id: 'a', work_mode: 'automatic', archived }, { id: 'h', work_mode: 'hybrid', archived }], DEFAULT_CONTRACT,
+    ),
+    agentAssignees: new Set(['qa']),
+  });
+  assert.deepEqual(withinWorkMode(tickets, build(true)).map((t) => t.id), []);
+  assert.equal(isAutomatic(tickets[0]!, build(true)), false);
+  assert.deepEqual(withinWorkMode(tickets, build(false)).map((t) => t.id), ['auto', 'hyb']);
+});
+
+test('a Projects table without the archived column changes nothing (CREW-4262)', () => {
+  const modes = projectWorkModes([{ id: 'a', work_mode: 'automatic' }, { id: 'h', work_mode: 'hybrid' }], DEFAULT_CONTRACT);
+  assert.deepEqual([...modes], [['a', 'automatic'], ['h', 'hybrid']]);
 });

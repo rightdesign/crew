@@ -41,6 +41,7 @@ export interface FailureAlertLog {
 export type FailureAlertOutcome =
   | { kind: 'filed'; issueId?: string }
   | { kind: 'commented'; issueId?: string }
+  | { kind: 'skipped'; why: string }
   | { kind: 'failed'; why: string };
 
 /** An already-open ticket this same path filed for this exact failure. */
@@ -104,10 +105,15 @@ export async function applyFailureAlert(
    * filed where a project's lanes can see it (CREW-1632). Without them it has
    * no project prefix and no lane takes it. Omitted when either lookup failed.
    */
-  placement: { repo_id?: string; project_id?: string } = {},
+  placement: { repo_id?: string; project_id?: string; archived?: boolean } = {},
   /** The failing hook's output and the contract, to find a ticket already fixing it (CREW-3774). */
   failure?: { tail: string; contract: Contract },
 ): Promise<FailureAlertOutcome> {
+  // CREW-4262: crew files nothing against an archived project; the notify hook (if any) already ran.
+  if (placement.archived) {
+    log.emit(`not filing an alert: the failing repository's project is archived — ${n.headline}`, { step: 'release' });
+    return { kind: 'skipped', why: 'project archived' };
+  }
   const existing = findOpenFailureAlert(openTickets, n.headline);
 
   if (existing) {

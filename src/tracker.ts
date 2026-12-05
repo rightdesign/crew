@@ -18,7 +18,7 @@ import type { MapRow } from './map-brief.ts';
 import type { ClaimAffinity } from './claim.ts';
 import { openShipAttention, type ShipAttentionItem } from './ship-attention.ts';
 import { State } from './state.ts';
-import { projectWorkModes, type WorkMode } from './work-mode.ts';
+import { isArchivedProject, projectWorkModes, type WorkMode } from './work-mode.ts';
 import { acquireOrCreateBoardLock, lockRowState, type CreatingLockResult, type BoardLockLog, type LockRowState } from './board-lock.ts';
 
 export interface Ticket {
@@ -776,11 +776,24 @@ export class Tracker {
     return cols.size === 0 || cols.has(this.contract.columns.workMode);
   }
 
-  /** Every Projects row with its raw `work_mode`, for `crew status`. */
-  async projectRowsWithModes(): Promise<Array<{ id: string; name?: string; issue_prefix?: string | null; mode: WorkMode }>> {
+  /**
+   * Every Projects row with its work mode, for `crew status` and `crew projects`.
+   * An archived project (CREW-4262) reads as `manual` and is marked `archived`.
+   */
+  async projectRowsWithModes(): Promise<Array<{ id: string; name?: string; issue_prefix?: string | null; mode: WorkMode; archived?: true }>> {
     const rows = await this.projectRows();
     const modes = await this.projectWorkModes();
-    return rows.map((r) => ({ ...r, mode: modes.get(r.id) ?? 'automatic' }));
+    return rows.map((r) => ({
+      ...r,
+      mode: modes.get(r.id) ?? 'automatic',
+      ...(isArchivedProject(r as Record<string, unknown>, this.contract) ? { archived: true as const } : {}),
+    }));
+  }
+
+  /** Whether a Projects row is archived (CREW-4262). False when the project or the table cannot be read. */
+  async projectIsArchived(projectId: string): Promise<boolean> {
+    const rows = await this.projectRowsWithModes().catch(() => []);
+    return rows.some((r) => r.id === projectId && r.archived === true);
   }
 
   /** Create a `Repos` row. Throws when the workspace has no Repos table. */
