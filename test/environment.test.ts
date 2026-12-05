@@ -128,7 +128,7 @@ test('names the Media Library table and the attachment download recipe when the 
   const out = renderEnvironment({ ...base, attachments: { mediaLibraryModelId: 'ml-77' } });
   assert.match(out, /- Media Library: `ml-77`/);
   assert.match(out, /## Opening a ticket's attachments/);
-  assert.match(out, /\/api\/workspaces\/ws-123\/data-models\/ml-77\/records\/<attachment id>/);
+  assert.match(out, /\/api\/data-models\/ml-77\/records\/<attachment id>/);
   assert.match(out, /\/api\/workspaces\/ws-123\/files\/<storage_key>/);
   assert.match(out, /files_controller_download/);
 
