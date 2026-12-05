@@ -255,3 +255,44 @@ test('a repository read from a mirror looks on the row\'s base branch when the s
   assert.equal(mirrorBaseOf({ ...route, branch: { base: 'trunk' } } as Route, 'alpha'), 'trunk');
   assert.equal(mirrorBaseOf({} as Route, 'alpha'), 'main');
 });
+
+test('a file that disagrees with the row on a choice, a list and a number gives one notice each, with both values', () => {
+  const cfg = effective(
+    'release:\n  mode: local\n  versionFiles: [package.json]\n  verify:\n    timeoutSeconds: 600\n',
+    { releaseMode: 'external', versionFiles: 'a.json\nb.json', verifyTimeoutSeconds: 900 },
+  );
+  assert.deepEqual(cfg.rowDifferences, [
+    { setting: 'release.mode', appValue: 'external', fileValue: 'local' },
+    { setting: 'release.versionFiles', appValue: 'a.json, b.json', fileValue: 'package.json' },
+    { setting: 'release.verify.timeoutSeconds', appValue: '900', fileValue: '600' },
+  ]);
+  assert.equal(cfg.release.mode, 'local');
+});
+
+test('equivalent spellings, agreement and an empty app value report nothing', () => {
+  const same = effective(
+    'release:\n  mode: local\n  versionFiles: [b.json, a.json]\n  verify:\n    timeoutSeconds: 600\n',
+    { releaseMode: ' LOCAL ', versionFiles: 'a.json\n\n b.json ', verifyTimeoutSeconds: '600' },
+  );
+  assert.equal(same.rowDifferences, undefined);
+  assert.equal(effective('release:\n  mode: local\n', {}).rowDifferences, undefined);
+  assert.equal(effective('release:\n  mode: local\n', undefined).rowDifferences, undefined);
+  // A file that says nothing is not a difference: the row simply supplies the value.
+  assert.equal(effective('', { releaseMode: 'external' }).rowDifferences, undefined);
+});
+
+test('a refused cell is a problem, not a difference', () => {
+  assert.equal(effective('release:\n  mode: local\n', { releaseMode: 'yolo' }).rowDifferences, undefined);
+});
+
+test('doctor carries a difference as a notice with the setting and both values, and it never blocks', () => {
+  const d = effective('release:\n  mode: local\n', { releaseMode: 'external' }).rowDifferences![0]!;
+  const found = repoFindings({
+    route: 'ws/proj', repo: 'thing', dir: DIR, notes: [], base: { message: '', failed: false, skipRest: false },
+    hooks: {}, onPath: () => true, rowDifferences: [d],
+  });
+  assert.deepEqual(found.problems.map((p) => [p.severity, p.kind, p.repo, p.setting, p.appValue, p.fileValue]), [
+    ['note', 'repo_row_overridden', 'thing', 'release.mode', 'external', 'local'],
+  ]);
+  assert.match(found.problems[0]!.message, /thing: release\.mode is external in the Issues app but local in its \.crew\.yaml; the file's value is in effect/);
+});

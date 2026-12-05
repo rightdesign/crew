@@ -730,6 +730,23 @@ is ignored, the setting falls through, and `crew doctor` names the repository,
 the setting and the value. Column names can be remapped through the
 [work tracker interface](/WORK_TRACKER).
 
+
+### Where the file differs from the app
+
+A repository's `.crew.yaml` may state any of these settings, and when it does
+its value is in effect. When the file and the row both state a setting and the
+values differ, `crew doctor` prints a notice for that repository naming the
+setting, the app's value and the file's value, and saying the file's is in
+effect. Nothing is reported when the file says nothing, when the cell is empty,
+or when the two agree. Values are compared after normalization: letter case of a
+choice, surrounding space, and the order of `release.versionFiles` and
+`worktrees.copy` do not count as a difference.
+
+The notice never changes `doctor`'s exit status and is never raised as a ship
+attention item. `crew doctor --json` carries each one as a problem of severity
+`note` and kind `repo_row_overridden`, with `repo`, `setting`, `appValue` and
+`fileValue`.
+
 ### What the app cannot hold
 
 Hooks (`hooks`, `labels`), `shell`, and everything under `sandbox`, network

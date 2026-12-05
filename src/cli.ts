@@ -60,7 +60,7 @@ import { applyHoldReleases, noteReaccepted, holdWarnings, noteTakeover, originBr
 import { namesOf, resolveTopCandidate } from './claim.ts';
 import { markCrewAssistedAtLaunch } from './crew-assisted.ts';
 import { refreshUnknownRepos, persistRepoRows, repoSettingsOf } from './repo-refresh.ts';
-import { formatRowProblem } from './repo-row-settings.ts';
+import { formatRowDifference, formatRowProblem } from './repo-row-settings.ts';
 import { applySweep, blockerInfoMap, computeBlockedIds, missingBlockerIds } from './blocked.ts';
 import { applyEpicSync, describeEpicStep } from './epics.ts';
 import { planConflictBounce, applyConflictBounce } from './conflict.ts';
@@ -7699,7 +7699,7 @@ switch (command) {
         }
         for (const r of repos) {
           const f = repoFindings({
-            route: c.route, repo: r.name, dir: r.dir, notes: validateEffective(r.config), rowProblems: r.config.rowProblems,
+            route: c.route, repo: r.name, dir: r.dir, notes: validateEffective(r.config), rowProblems: r.config.rowProblems, rowDifferences: r.config.rowDifferences,
             base: doctorBaseReport(r, r.config.branch.base, baseHealth), hooks: r.config.hooks,
             onPath: (cmd) => !!findOnPath(cmd, doctorSchedulerPath),
             // CREW-3007: on a sandbox ship the hooks run in the image, so the host PATH is not asked.
@@ -8001,6 +8001,7 @@ switch (command) {
       const fromTracker = Object.keys(config.provenance).filter((k) => config.provenance[k] === 'tracker');
       if (fromTracker.length) R.line(`                   from the tracker's Repos row: ${fromTracker.join(', ')}\n`);
       for (const p3 of config.rowProblems ?? []) R.line(`                   WARNING ${formatRowProblem(r.name, p3)}\n`);
+      for (const d of config.rowDifferences ?? []) R.line(`                   notice: ${formatRowDifference(r.name, d)}\n`);
       R.line(`                   release self-repair: ${selfRepairLine(config.release.isolateFailures?.maxCandidates)}\n`);
       const dh = doctorBaseReport(r, config.branch.base, baseHealth);
       R.line(dh.text);

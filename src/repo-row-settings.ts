@@ -49,6 +49,16 @@ export interface RepoRowProblem {
   reason: string;
 }
 
+/** A setting both the row and the repository's file state, with different values; the file's is in effect. */
+export interface RepoRowDifference {
+  /** The setting as `.crew.yaml` and provenance name it, e.g. `release.mode`. */
+  setting: string;
+  /** What the app holds, as shown to a person. */
+  appValue: string;
+  /** What the file states, as shown to a person. */
+  fileValue: string;
+}
+
 type Parsed<T> = { value: T } | { reason: string };
 
 const text = (raw: unknown): string => String(raw).trim();
@@ -145,6 +155,43 @@ export const REPO_ROW_SETTINGS: readonly RowSetting[] = [
 /** The sentence `doctor` prints for a refused cell, in text and `--json` alike. */
 export function formatRowProblem(repo: string, p: RepoRowProblem): string {
   return `Repos row for ${repo}: ${p.setting} "${p.value.replace(/\s*\n\s*/g, ', ')}" ${p.reason}; ignored`;
+}
+
+/** The sentence `doctor` prints for a difference, in text and `--json` alike. */
+export function formatRowDifference(repo: string, d: RepoRowDifference): string {
+  return `${repo}: ${d.setting} is ${d.appValue} in the Issues app but ${d.fileValue} in its .crew.yaml; the file's value is in effect`;
+}
+
+/** Settings whose value is one of a fixed set, so letter case is not a difference. */
+const CHOICES = new Set<RepoRowKey>(['platform', 'releaseMode', 'ciProvider', 'versioning', 'verifyMatch']);
+/** Settings that are a set of paths, so their order is not a difference. */
+const SETS = new Set<RepoRowKey>(['versionFiles', 'worktreeCopy']);
+
+const show = (v: unknown): string => {
+  if (v === undefined || v === null || (Array.isArray(v) && v.length === 0)) return 'none';
+  return Array.isArray(v) ? v.join(', ') : String(v);
+};
+
+/**
+ * Whether the row's value and the file's name the same thing: choices ignore
+ * letter case, lists of paths ignore order, text ignores surrounding space,
+ * and a missing yes/no is "no".
+ */
+function sameSetting(key: RepoRowKey, a: unknown, b: unknown): boolean {
+  const norm = (v: unknown): string => {
+    if (key === 'branchLowercase') return String(v === true);
+    if (SETS.has(key)) return JSON.stringify((Array.isArray(v) ? v : []).map((i) => String(i).trim()).sort());
+    if (v === undefined || v === null) return '';
+    const t = String(v).trim();
+    return CHOICES.has(key) ? t.toLowerCase() : t;
+  };
+  return norm(a) === norm(b);
+}
+
+/** The difference between a row's accepted value and the file's, or undefined when they agree. */
+export function rowDifference(key: RepoRowKey, setting: string, appValue: unknown, fileValue: unknown): RepoRowDifference | undefined {
+  if (sameSetting(key, appValue, fileValue)) return undefined;
+  return { setting, appValue: show(appValue), fileValue: show(fileValue) };
 }
 
 /** An empty or null cell means "not set". */

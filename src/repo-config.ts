@@ -19,7 +19,7 @@ import { parse } from 'yaml';
 import { parseSandboxNetwork } from './sandbox-policy.ts';
 import { compareVersions, parseVersion } from './version-compare.ts';
 import { isPlatformRequirement, type PlatformRequirement } from './platform.ts';
-import { REPO_ROW_SETTINGS, parseRowCells, repoPathProblem, type RepoRowCells, type RepoRowProblem, type RepoRowValues } from './repo-row-settings.ts';
+import { REPO_ROW_SETTINGS, parseRowCells, repoPathProblem, rowDifference, type RepoRowCells, type RepoRowDifference, type RepoRowProblem, type RepoRowValues } from './repo-row-settings.ts';
 
 export const SPEC_VERSION = 1;
 export const REPO_CONFIG_FILENAMES = ['.crew.yaml', '.crew.yml', '.crew.json'] as const;
@@ -1306,6 +1306,8 @@ export interface EffectiveRepoConfig extends RepoConfig {
   shadowed: string[];
   /** Row values refused, for `doctor`. Absent when there are none. */
   rowProblems?: RepoRowProblem[];
+  /** Settings the row and the file both state, differently (CREW-4264). Absent when there are none. */
+  rowDifferences?: RepoRowDifference[];
 }
 
 const DEFAULTS = {
@@ -1516,6 +1518,7 @@ function applyRow(
   const { values, problems } = parseRowCells(row);
   c.docs = { ...c.docs };
   const pushFollowsName = c.provenance['branch.push'] === 'default';
+  const differences: RepoRowDifference[] = [];
   const before = new Map<keyof RepoRowValues, { value: unknown; source: Source | undefined }>();
   for (const { key, setting } of REPO_ROW_SETTINGS) {
     const value = values[key];
@@ -1524,6 +1527,8 @@ function applyRow(
     if (repo?.declared?.includes(setting)) {
       // The file states it, possibly as the default value, which reads as unstated above.
       if ((c.provenance[setting] ?? 'default') === 'default') c.provenance[setting] = 'repo';
+      const differs = rowDifference(key, setting, value, target.get(c));
+      if (differs) differences.push(differs);
       continue;
     }
     before.set(key, { value: target.get(c), source: c.provenance[setting] });
@@ -1558,6 +1563,7 @@ function applyRow(
     }
   }
   if (problems.length > 0) c.rowProblems = problems;
+  if (differences.length > 0) c.rowDifferences = differences;
 }
 
 /**

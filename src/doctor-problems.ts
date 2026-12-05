@@ -1,6 +1,6 @@
 import type { ShipAttentionItem } from './ship-attention.ts';
 import { hookCommand, DOCKER_DAEMON_KEY, DOCKER_REMEDY } from './ship-attention.ts';
-import { formatRowProblem, type RepoRowProblem } from './repo-row-settings.ts';
+import { formatRowDifference, formatRowProblem, type RepoRowDifference, type RepoRowProblem } from './repo-row-settings.ts';
 
 /**
  * The structured form of what `crew doctor` finds (CREW-2542), for
@@ -24,6 +24,10 @@ export interface DoctorProblem {
   /** `hook_missing` only: which hook, and the binary it runs. */
   hook?: 'setup' | 'test' | 'build' | 'deploy' | 'intel' | 'map';
   command?: string;
+  /** `repo_row_overridden` only: the setting, and what the app and the file each hold. */
+  setting?: string;
+  appValue?: string;
+  fileValue?: string;
 }
 
 export interface DoctorFindings {
@@ -42,6 +46,8 @@ export function repoFindings(o: {
   notes: string[];
   /** Cells of the repository's `Repos` row crew refused (CREW-4260). */
   rowProblems?: RepoRowProblem[];
+  /** Settings where the repository's file overrides a different value on its `Repos` row (CREW-4264). A notice only. */
+  rowDifferences?: RepoRowDifference[];
   base: { message: string; failed: boolean; skipRest: boolean };
   hooks: Partial<Record<(typeof HOOK_NAMES)[number], string | undefined>>;
   onPath: (command: string) => boolean;
@@ -62,6 +68,9 @@ export function repoFindings(o: {
   for (const n of o.notes) problems.push({ severity: 'note', kind: 'release_note', ...at, message: n });
   if (o.notes.length === 0) passed++;
   for (const p of o.rowProblems ?? []) problems.push({ severity: 'note', kind: 'repo_row_setting', ...at, message: formatRowProblem(o.repo, p) });
+  for (const d of o.rowDifferences ?? []) {
+    problems.push({ severity: 'note', kind: 'repo_row_overridden', ...at, message: formatRowDifference(o.repo, d), setting: d.setting, appValue: d.appValue, fileValue: d.fileValue });
+  }
   if (o.base.skipRest) {
     problems.push({
       severity: 'blocker', kind: 'repo_missing_checkout', ...at, message: `${o.repo}: ${o.base.message}`,
