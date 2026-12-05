@@ -79,7 +79,7 @@ async function post(baseUrl: string, path: string, headers: Record<string, strin
 
 test('createSyncDaemonServer() rejects a request with no/wrong bearer secret before touching git', async (t) => {
   const server = createSyncDaemonServer([], 'right-secret');
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); server.closeAllConnections(); });
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -93,7 +93,7 @@ test('createSyncDaemonServer() rejects a request with no/wrong bearer secret bef
 
 test('createSyncDaemonServer() 404s anything but POST /sync or GET/POST /activity, even unauthenticated', async (t) => {
   const server = createSyncDaemonServer([], 'secret');
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); server.closeAllConnections(); });
   const port = (server.address() as AddressInfo).port;
 
@@ -106,7 +106,7 @@ test('createSyncDaemonServer() 404s anything but POST /sync or GET/POST /activit
 
 test('GET /activity reports null until a POST /activity lands, then the timestamp of the most recent one', async (t) => {
   const server = createSyncDaemonServer([], 'right-secret');
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); server.closeAllConnections(); });
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -128,13 +128,17 @@ test('GET /activity reports null until a POST /activity lands, then the timestam
 
 test('/activity requires the same bearer secret as /sync', async (t) => {
   const server = createSyncDaemonServer([], 'right-secret');
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); server.closeAllConnections(); });
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;
 
+  // Bound to 127.0.0.1 above (not listen(0)'s dual-stack wildcard) so no other
+  // listener on the same port number can answer for this server; CREW-4276
+  // saw a 404 here once under a loaded full run. The port is in the message
+  // so a repeat identifies the responder.
   const noAuth = await send(baseUrl, '/activity', { method: 'POST' });
-  assert.equal(noAuth.status, 401, noAuth.text);
+  assert.equal(noAuth.status, 401, `port ${port}: ${noAuth.text}`);
 
   const wrongAuth = await send(baseUrl, '/activity', { headers: { Authorization: 'Bearer wrong-secret' } });
   assert.equal(wrongAuth.status, 401, wrongAuth.text);
@@ -154,7 +158,7 @@ test('createSyncDaemonServer() fast-forwards every target checkout and reports o
     { name: 'crew', workspaceId: 'ws-1', dir: checkoutDir, remote: bare, gitRemoteName: 'origin', base: 'main' },
   ];
   const server = createSyncDaemonServer(targets, 'right-secret');
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.close(); server.closeAllConnections(); });
   const port = (server.address() as AddressInfo).port;
 
