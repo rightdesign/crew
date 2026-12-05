@@ -117,7 +117,7 @@ async function harness(t: { after(fn: () => void): void }, o: { isolated?: boole
     if (!m) { res.writeHead(404).end(); return; }
     void handlePeriscopeMcp(deps, req, res, m[1]!);
   });
-  await new Promise<void>((r) => server.listen(0, r));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   t.after(() => server.close());
   return { base: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, stateDir, dir, secret, touched, hooks, server };
 }

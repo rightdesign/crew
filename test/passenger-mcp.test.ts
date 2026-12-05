@@ -95,7 +95,7 @@ async function listTools(baseUrl: string): Promise<string[]> {
 test('never exposes a write-shaped tool over the wire, whatever the reference server offers', async (t) => withMockedAuthEndpoint(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -109,7 +109,7 @@ test('never exposes a write-shaped tool over the wire, whatever the reference se
 test('exposes exactly the read-only surface the ticket calls for', async (t) => withMockedAuthEndpoint(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -148,7 +148,7 @@ test('a real HTTP round trip: read_file, list_directory, search_files, git_log, 
   commit(dir, 'README.md', '# hi\n', 'add readme');
 
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -185,7 +185,7 @@ test('ISSUE-661: a real tools/call pings the sync-daemon /activity route; tools/
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
 
   const daemon = createSyncDaemonServer([], 'daemon-secret');
-  await new Promise<void>((resolve) => daemon.listen(0, resolve));
+  await new Promise<void>((resolve) => daemon.listen(0, '127.0.0.1', resolve));
   t.after(() => daemon.close());
   const daemonPort = (daemon.address() as AddressInfo).port;
   const daemonAuth = { Authorization: 'Bearer daemon-secret' };
@@ -196,7 +196,7 @@ test('ISSUE-661: a real tools/call pings the sync-daemon /activity route; tools/
 
   const syncOnInitialize = { url: `http://127.0.0.1:${daemonPort}/sync`, secret: 'daemon-secret' };
   const server = createPassengerHttpServer({ allowedDirectories: [dir], syncOnInitialize }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -218,7 +218,7 @@ test('read_file rejects a path outside the allowed directories over the wire', a
   writeFileSync(join(outside, 'secret.txt'), 'nope');
 
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -232,7 +232,7 @@ test('git_log on a plain (non-git) directory reports a clear error, not a crash'
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   writeFileSync(join(dir, 'plain.txt'), 'hello');
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -246,7 +246,7 @@ test('git_blame refuses a directory (only single files have blame)', async (t) =
   const dir = gitRepo();
   commit(dir, 'a.txt', 'a\n', 'add a');
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -260,7 +260,7 @@ test('git_log rejects a `ref` shaped like a git option, instead of letting it tu
   const dir = gitRepo();
   commit(dir, 'a.txt', 'a\n', 'add a');
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -276,7 +276,7 @@ test('git_blame rejects a `ref` shaped like a git option, the same way git_log d
   const dir = gitRepo();
   commit(dir, 'a.txt', 'a\n', 'add a');
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -289,7 +289,7 @@ test('git_blame rejects a `ref` shaped like a git option, the same way git_log d
 test('rejects a request with no Authorization header at all, before touching Tablation', async (t) => withMockedAuthEndpoint(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -306,7 +306,7 @@ test('rejects a request with no Authorization header at all, before touching Tab
 test('rejects an invalid or revoked API key', async (t) => withMockedAuthEndpoint(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -335,7 +335,7 @@ test('calls /api/auth/me, not bare /auth/me (ISSUE-694 security fix — regressi
 
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -362,7 +362,7 @@ test('SECURITY (ISSUE-694): a 200 response that is not real JSON (e.g. a misrout
 
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -380,7 +380,7 @@ test('SECURITY (ISSUE-694): a 200 response that is not real JSON (e.g. a misrout
 test('rejects a valid key that belongs to a different workspace than this container serves', async (t) => withMockedAuthEndpoint(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -407,7 +407,7 @@ test('accepts the container\'s own mcpSecret as a Bearer token, with no Tablatio
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const authWithSecret: PassengerAuthConfig = { ...AUTH, mcpSecret: 'container-identity-secret' };
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, authWithSecret);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -424,7 +424,7 @@ test('a wrong Bearer token still falls through to the real Tablation check when 
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const authWithSecret: PassengerAuthConfig = { ...AUTH, mcpSecret: 'container-identity-secret' };
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, authWithSecret);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -442,7 +442,7 @@ test('a real API key still works normally when mcpSecret is configured but not w
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const authWithSecret: PassengerAuthConfig = { ...AUTH, mcpSecret: 'container-identity-secret' };
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, authWithSecret);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
@@ -465,7 +465,7 @@ test('a Tablation lookup failure answers 502, not an uncaught rejection', async 
 
   const dir = mkdtempSync(join(tmpdir(), 'passenger-mcp-'));
   const server = createPassengerHttpServer({ allowedDirectories: [dir] }, AUTH);
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const port = (server.address() as AddressInfo).port;
 
