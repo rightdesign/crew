@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.177.2] — 2026-12-05
+
+- A setting stated in a repository's .crew.yaml now wins over the ship's even when it states the default (including `changelog: false` and `tag: false`), and a setting the file leaves out, such as `release.mode` or `release.versionFiles`, now falls to the ship; run `crew doctor` after upgrading if a ship sets release or branch values (CREW-4268)
+
 ## [0.177.1] — 2026-12-05
 
 - `crew doctor` now notes, per repository, each setting where its `.crew.yaml` overrides a different value on its Issues app Repos row, naming both values and which is in effect (CREW-4264)
