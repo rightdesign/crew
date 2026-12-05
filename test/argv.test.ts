@@ -13,7 +13,7 @@ test('value-taking flags still consume their value', () => {
   assert.deepEqual(positionalArgs(['agents', 'prompt', 'dev', '--harness', 'codex', 'a/b']), ['agents', 'prompt', 'dev', 'a/b']);
 });
 
-import { pickWorktreeRoute, splitWorktreeArgs } from '../src/argv.ts';
+import { pickTicketRoute, pickWorktreeRoute, splitWorktreeArgs, ticketCommandRoute } from '../src/argv.ts';
 
 test('crew worktree NNN names no route; crew worktree <route> NNN does (CREW-1551)', () => {
   assert.deepEqual(splitWorktreeArgs(['worktree', '1534'], ['issues/issues']), { ticket: '1534' });
@@ -86,4 +86,30 @@ test('every value(\'name\') read in cli.ts is a VALUE_FLAGS member (CREW-2521)',
 test('--toolchain and --machine-id values are not positionals (CREW-2521)', () => {
   assert.deepEqual(positionalArgs(['selftest', '--toolchain', 'claude', '--json']), ['selftest']);
   assert.deepEqual(positionalArgs(['connect', '--machine-id', 'abc', '--dry-run', '--json']), ['connect']);
+});
+
+test('ticketCommandRoute never reads a ticket number as a route (CREW-4270)', () => {
+  const routes = ['a/b', 'c/d'];
+  assert.equal(ticketCommandRoute(['footprint', '4270', 'src/a.ts'], routes), undefined);
+  assert.equal(ticketCommandRoute(['ask', 'CREW-4270'], routes), undefined);
+  assert.equal(ticketCommandRoute(['footprint', 'a/b', '4270'], routes), 'a/b');
+  assert.equal(ticketCommandRoute(['footprint', 'typo/route', '4270'], routes), 'typo/route');
+  assert.equal(ticketCommandRoute(['ask'], routes), undefined);
+});
+
+test('pickTicketRoute takes the one route that has the ticket and refuses to guess between two (CREW-4270)', () => {
+  const a = { route: 'a/issues', hit: { repoId: 'r1' }, servedRepoIds: ['r1'] };
+  const b = { route: 'b/issues', hit: { repoId: 'r2' }, servedRepoIds: ['r2'] };
+  const miss = { route: 'c/issues', hit: undefined, servedRepoIds: [] };
+  assert.deepEqual(pickTicketRoute(7, [miss, a]), { route: 'a/issues' });
+  // a ticket with no repo is still found: neither command needs a checkout
+  assert.deepEqual(pickTicketRoute(7, [miss, { ...a, hit: { repoId: null } }]), { route: 'a/issues' });
+  // two hits: the one that serves the ticket's repo wins
+  assert.deepEqual(pickTicketRoute(7, [{ ...a, servedRepoIds: [] }, b]), { route: 'b/issues' });
+  const both = pickTicketRoute(7, [a, b]);
+  assert.ok('error' in both);
+  assert.match(both.error, /more than one route \(a\/issues, b\/issues\)/);
+  const none = pickTicketRoute(7, [miss]);
+  assert.ok('error' in none);
+  assert.match(none.error, /no open ticket ISSUE-7.*c\/issues/);
 });

@@ -34,7 +34,7 @@ import { fileURLToPath } from 'node:url';
 import { hostname, homedir, userInfo } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { parse as parseYaml } from 'yaml';
-import { pickWorktreeRoute, positionalArgs, helpRequest, versionRequest, splitConnectArg, splitWorktreeArgs, commandHelpRequest } from './argv.ts';
+import { pickWorktreeRoute, positionalArgs, helpRequest, versionRequest, splitConnectArg, splitWorktreeArgs, commandHelpRequest, pickTicketRoute, ticketCommandRoute } from './argv.ts';
 import {
   loadConfig, findConfigFile, findRoute, routeForDir, locateDir, resolveApiKey, hydrateApiKeys, reposOf, repoIdForName, shipWorktreePrefixFor,
   ticketsByRepo, configuredMembers, crewVersion, routeSlug,
@@ -546,7 +546,7 @@ function usage(problem?: string, requested = false): never {
                                  write a parked ticket's question as a record with 2-4 proposed answers (none for a free-form question); a no-op when the app maps no questions part
   crew footprint [route] NNN [path...]   record the files a ticket will change (once), then print PROCEED or YIELD against active work
   crew sandbox cache [--refresh|--prune|--reset] [--json]   list the sandbox cache volume's mirrors; --refresh runs the daemon's cache pass once (creates missing mirrors), --prune drops unserved repositories, --reset recreates the volume
-  crew sync [route]              fast-forward the checkout and its worktrees from the remote
+  crew sync [route]              fast-forward the checkout and its worktrees from the remote (no route: every enabled one)
   crew pause|resume [route] [R|release]  pause everything, one role, or releases only (merge/deploy/release; passengers keeps running).
                                  resume with no argument clears only the whole-crew pause; a role or release pause needs its own resume
   crew log [route]               tail the log
@@ -1010,9 +1010,13 @@ const releaseFleetWide = ['merge', 'deploy', 'release'].includes(command) && fla
 const DAEMON_SUBCOMMANDS = new Set(['start', 'stop', 'status', 'restart']);
 // `crew worktree NNN` (CREW-1551) names no route: the ticket's own repo picks it.
 const worktreeArgs = command === 'worktree' ? splitWorktreeArgs(positional, cfg.routes.map((r) => r.route)) : undefined;
+// CREW-4270: `crew footprint NNN` and `crew ask NNN` run as the briefs print them.
+const ticketCommand = command === 'footprint' || command === 'ask';
 const named = worktreeArgs
   ? worktreeArgs.route
-  : command === 'daemon' && DAEMON_SUBCOMMANDS.has(positional[1] ?? '')
+  : ticketCommand
+    ? ticketCommandRoute(positional, cfg.routes.map((r) => r.route))
+    : command === 'daemon' && DAEMON_SUBCOMMANDS.has(positional[1] ?? '')
     ? positional[2]
     : positional[1];
 // `pause`/`resume` (CREW-1372) need no route: their markers live in the ship's
@@ -1025,7 +1029,9 @@ const fleetWide = command === 'inbox' || command === 'connect' || command === 'd
   command === 'install' || command === 'uninstall' ||
   command === 'pause' || command === 'resume' || command === 'reload' ||
   (FLEET_CAPABLE.has(command) && !named && cfg.routes.length > 1) ||
-  (worktreeArgs !== undefined && !named && cfg.routes.length > 1);
+  (worktreeArgs !== undefined && !named && cfg.routes.length > 1) ||
+  // CREW-4270: the case looks the ticket up (footprint, ask), or `sync` takes every route.
+  ((ticketCommand || command === 'sync') && !named && cfg.routes.length > 1);
 let route: ReturnType<typeof findRoute>;
 try {
   route = fleetWide ? (cfg.routes[0] as ReturnType<typeof findRoute>) : findRoute(cfg, named);
@@ -2042,6 +2048,24 @@ function buildSandboxCachePass(c: typeof route, ship: Ship, state: State, emit: 
  */
 async function resolvedRepos(c: typeof route, opts: { noTracker?: boolean } = {}) {
   return (await resolveRoute(c, opts)).settled;
+}
+
+/** CREW-4270: the route of a ticket command that named none: the one enabled route whose board has the ticket. */
+async function routeForTicket(command: string, n: string): Promise<typeof route> {
+  const enabled = cfg.routes.filter((r) => r.enabled);
+  const looked: Parameters<typeof pickTicketRoute>[1][number][] = [];
+  for (const cand of enabled) {
+    const tr = new Tracker(cand, cfg.ship);
+    const hit = (await tr.openTickets()).find((t) => t[tr.contract.columns.key] === `ISSUE-${n}`);
+    looked.push({
+      route: cand.route,
+      hit: hit ? { repoId: (hit.repo_id as string | null | undefined) ?? null } : undefined,
+      servedRepoIds: hit ? (await resolvedRepos(cand)).flatMap((r) => (r.id ? [r.id] : [])) : [],
+    });
+  }
+  const picked = pickTicketRoute(Number(n), looked);
+  if ('error' in picked) { die(command, picked.error, `\`${command} ROUTE ${n}\``); }
+  return enabled.find((r) => r.route === (picked as { route: string }).route) as typeof route;
 }
 
 /** `resolvedRepos` plus the repositories whose contract could not be read, each with why. */
@@ -6701,6 +6725,7 @@ switch (command) {
     if (!nA) { die('crew ask', 'need a ticket number (326, ISSUE-326, or TABL-326)', usageA); }
     const questionA = value('question');
     if (!questionA) { die('crew ask', 'need --question TEXT', usageA); }
+    if (!named && cfg.routes.length > 1) route = await routeForTicket('crew ask', nA);
     const answersA: ProposedAnswer[] = [];
     argv.forEach((a, i) => {
       if (a !== '--answer') return;
@@ -6747,6 +6772,7 @@ switch (command) {
     const at = args.findIndex((a) => parseTicketNumber(a) !== null);
     const n = at >= 0 ? parseTicketNumber(args[at]!) : null;
     if (!n) { die('crew footprint', 'need a ticket number (326, ISSUE-326, or TABL-326)', '`crew footprint 326 src/a.ts src/b.ts`'); }
+    if (!named && cfg.routes.length > 1) route = await routeForTicket('crew footprint', n);
     const trF = new Tracker(route, cfg.ship);
     const cF = trF.contract;
     const openF = await trF.openTickets();
@@ -6788,14 +6814,24 @@ switch (command) {
     const prunable: string[] = [];
     // Every repository of the route: a reviewer's commits on the second
     // repo's branch are no less stale for being next door (ISSUE-350), and
-    // neither is a second repo's own base branch.
-    for (const r of await resolvedRepos(route)) {
+    // neither is a second repo's own base branch. With no route named on a
+    // multi-route ship the briefs' bare `crew sync` covers every enabled
+    // route, each checkout once (CREW-4270).
+    const everyRoute = !named && cfg.routes.length > 1;
+    const enabledS = cfg.routes.filter((x) => x.enabled);
+    const syncRepos: { route: typeof route; r: Awaited<ReturnType<typeof resolvedRepos>>[number] }[] = [];
+    for (const c of everyRoute ? (enabledS.length ? enabledS : cfg.routes) : [route]) {
+      for (const r of await resolvedRepos(c)) {
+        if (!syncRepos.some((x) => resolvePath(x.r.dir) === resolvePath(r.dir))) syncRepos.push({ route: c, r });
+      }
+    }
+    for (const { route: routeS, r } of syncRepos) {
       const base = refreshBaseBranch(r.dir, r.config.branch.remote, r.config.branch.base, dryRun);
       // CREW-1388: the stop is also written on the ship (not just this exit
       // code and the ticket comment), and clears itself the next time the
       // base checks level — a dry run decides nothing, so it neither raises nor clears.
       const att = dryRun ? null : baseAttention(r.name, base, r.config.branch.remote, r.config.branch.base);
-      if (att && 'raise' in att) await raiseShipAttention({ state, emit, route, ship: cfg.ship }, att.raise);
+      if (att && 'raise' in att) await raiseShipAttention({ state, emit, route: routeS, ship: cfg.ship }, att.raise);
       else if (att) clearShipAttention(state, att.clear);
       if (base.action !== 'not-applicable') {
         baseChecked++;
