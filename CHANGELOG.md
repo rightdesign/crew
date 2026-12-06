@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.6] — 2026-12-06
+
+- Epic statuses keep updating in a workspace with hundreds of epics; the epic sync no longer sends one oversized request (CREW-4304)
+
 ## [0.181.5] — 2026-12-06
 
 - The style guide document now shows measure and icon rule values kept in the token's Value column (CREW-4298)
