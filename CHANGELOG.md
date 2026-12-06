@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.5] — 2026-12-06
+
+- The style guide document now shows measure and icon rule values kept in the token's Value column (CREW-4298)
+
 ## [0.181.4] — 2026-12-06
 
 - The Stranded Verified notes now name the ticket as a wiki-link too (CREW-4296)
