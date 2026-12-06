@@ -2,7 +2,7 @@
 
 <!-- Generated from src/tracker-interface.ts by `node --experimental-strip-types scripts/gen-tracker-reference.ts`. Do not edit by hand. -->
 
-Interface `work-tracker`, owner `crew`, version 1.8. This crew reads versions 1.0 or a later 1.x.
+Interface `work-tracker`, owner `crew`, version 1.9. This crew reads versions 1.0 or a later 1.x.
 
 An app that implements this interface declares a mapping from each role below to its own table, field or status value, and crew reads the app through that mapping. A table or column keeps working under any name as long as the mapping says so. An app that declares nothing is read from the defaults in the last column, found by table display name, and crew raises a non-blocking attention item asking the operator to update the app’s template.
 
@@ -190,6 +190,7 @@ An app that implements this interface declares a mapping from each role below to
 | `styleGuideTokens.tokenName` | `token_name` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideTokens.lightValue` | `light_value` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideTokens.darkValue` | `dark_value` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
+| `styleGuideTokens.value` | `value` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideTokens.recipe` | `recipe` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideTokens.sampleText` | `sample_text` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideTokens.usage` | `usage` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
@@ -218,6 +219,10 @@ An app that implements this interface declares a mapping from each role below to
 | `styleGuideExamples.snippet` | `snippet` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideExamples.caption` | `caption` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideExamples.position` | `position` | a number field | no | Without it that part is missing from the style guide document crew gives a seat. |
+
+## Changes in version 1.9
+
+Adds the optional role `styleGuideTokens.value` (default column `value`, a text field): the value of a measure or an icon rule, since `light_value` and `dark_value` may be color fields that hold only a color. The style guide document shows it, and shows `light_value` when it is empty, so an app without the column, including every app at an earlier 1.x, behaves as before. Colors still use the light and dark values.
 
 ## Changes in version 1.8
 

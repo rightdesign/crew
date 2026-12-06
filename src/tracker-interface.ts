@@ -239,6 +239,7 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
     ['styleGuideTokens', 'tokenName', 'token_name', 'text', 'Token name in code'],
     ['styleGuideTokens', 'lightValue', 'light_value', 'text', 'Light value'],
     ['styleGuideTokens', 'darkValue', 'dark_value', 'text', 'Dark value'],
+    ['styleGuideTokens', 'value', 'value', 'text', 'Value'], // interface 1.9 (CREW-4298)
     ['styleGuideTokens', 'recipe', 'recipe', 'text', 'Recipe'],
     ['styleGuideTokens', 'sampleText', 'sample_text', 'text', 'Sample text'],
     ['styleGuideTokens', 'usage', 'usage', 'text', 'Token usage'],
@@ -344,7 +345,7 @@ export const QUESTION_STATUS_MEANINGS: readonly { id: string; label: string; def
 ];
 
 /** The version this crew publishes; `ACCEPTED_INTERFACE_VERSIONS` is what it reads. */
-export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 8 };
+export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 9 };
 
 /** The definition as the platform stores it. */
 export function trackerInterfaceDefinition(): InterfaceDefinition {
@@ -545,6 +546,10 @@ export function renderReferencePage(): string {
     }
     lines.push('');
   }
+  lines.push('## Changes in version 1.9');
+  lines.push('');
+  lines.push('Adds the optional role `styleGuideTokens.value` (default column `value`, a text field): the value of a measure or an icon rule, since `light_value` and `dark_value` may be color fields that hold only a color. The style guide document shows it, and shows `light_value` when it is empty, so an app without the column, including every app at an earlier 1.x, behaves as before. Colors still use the light and dark values.');
+  lines.push('');
   lines.push('## Changes in version 1.8');
   lines.push('');
   lines.push('Adds the optional role `repos.settingsOverridden` (default column `settings_overridden`, long text). Crew writes it: the column names of the settings the repository’s own file on its base branch states differently from the row, one per line, sorted, empty when there are none. An app without the column, including every app at an earlier 1.x, behaves as before.');

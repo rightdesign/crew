@@ -137,6 +137,41 @@ test('a measure and an icon rule show label, token, value and usage', async () =
   for (const part of ['### Rules', '**Size**', '`size-4`', '`16px`', 'Inline icons.']) assert.ok(section(doc, 'Icons').includes(part), part);
 });
 
+test('a measure and an icon rule take their value from `value`, with no light value (CREW-4298)', async () => {
+  const root = newRoot();
+  const f = fixture();
+  f.tokens = [
+    { id: 't4', style_guide_id: GUIDE, kind: 'measure', label: 'Radius', token_name: '--radius', value: '0.5rem', usage: 'Corners.' },
+    { id: 't5', style_guide_id: GUIDE, kind: 'icon', label: 'Stroke', value: '1.5px' },
+  ];
+  await build(root, f);
+  const doc = read(root);
+  assert.ok(section(doc, 'Measures').includes('- **Radius** (`--radius`) — `0.5rem`. Corners.'));
+  assert.ok(section(doc, 'Icons').includes('- **Stroke** — `1.5px`'));
+});
+
+test('`value` wins over a light value; an empty one falls back to it', async () => {
+  const root = newRoot();
+  const f = fixture();
+  f.tokens = [
+    { id: 't4', style_guide_id: GUIDE, kind: 'measure', label: 'Gap', value: '1rem', light_value: '12px' },
+    { id: 't5', style_guide_id: GUIDE, kind: 'measure', label: 'Pad', value: '', light_value: '8px' },
+    { id: 't6', style_guide_id: GUIDE, kind: 'measure', label: 'Old', light_value: '4px' },
+  ];
+  await build(root, f);
+  const measures = section(read(root), 'Measures');
+  for (const part of ['**Gap** — `1rem`', '**Pad** — `8px`', '**Old** — `4px`']) assert.ok(measures.includes(part), part);
+  assert.ok(!measures.includes('12px'));
+});
+
+test('a color token shows its light and dark values only, whatever `value` holds', async () => {
+  const root = newRoot();
+  const f = fixture();
+  f.tokens = [{ id: 't1', style_guide_id: GUIDE, kind: 'color', label: 'Ink', light_value: '#111111', dark_value: '#eeeeee', value: 'stray' }];
+  await build(root, f);
+  assert.equal(section(read(root), 'Colors').trim(), '- **Ink** — light `#111111`, dark `#eeeeee`');
+});
+
 test('a component shows origin, summary, rules, variants and its examples in order, snippets verbatim', async () => {
   const root = newRoot();
   await build(root, fixture());

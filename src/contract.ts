@@ -330,7 +330,7 @@ export interface ContractStyleGuides {
 }
 export interface ContractStyleGuideTokens {
   guide: string; kind: string; group: string; label: string; tokenName: string; lightValue: string;
-  darkValue: string; recipe: string; sampleText: string; usage: string; position: string;
+  darkValue: string; value: string; recipe: string; sampleText: string; usage: string; position: string;
 }
 export interface ContractStyleGuideEntries {
   guide: string; kind: string; name: string; origin: string; summary: string; rules: string;

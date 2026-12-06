@@ -130,7 +130,8 @@ function tokenLine(kind: string, row: StyleGuideRow, c: Contract['styleGuideToke
   }
   const values = kind === 'color'
     ? [text(row[c.lightValue]) && `light ${code(row[c.lightValue])}`, text(row[c.darkValue]) && `dark ${code(row[c.darkValue])}`]
-    : [text(row[c.lightValue]) && code(row[c.lightValue])];
+    // A measure or icon rule; `light_value` is where one was kept before the app had `value` (CREW-4298).
+    : [[row[c.value], row[c.lightValue]].filter((v) => text(v) !== '').map(code)[0]];
   const shown = values.filter(Boolean).join(', ');
   return `${name}${token}${shown ? ` — ${shown}` : ''}${usage ? `. ${usage}` : ''}`;
 }

@@ -690,6 +690,9 @@ seat to read it before changing or reviewing anything a person sees. Every lane
 seat gets the line; nothing else from the guide goes into the prompt. Pair
 sessions are not started by crew, so they get no line.
 
+- **Token values.** A color shows its `light_value` and `dark_value`. A
+  measure or an icon rule shows its `value`, or its `light_value` when `value`
+  is empty or the table has no such column.
 - **Where it is.** `style-guides/<route>/<guide id>/guide.md` in crew's state
   directory, with its images in `images/` beside it. It is outside every
   checkout and worktree, and repositories that share a guide share the file. A
