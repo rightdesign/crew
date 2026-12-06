@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.4] — 2026-12-06
+
+- The Stranded Verified notes now name the ticket as a wiki-link too (CREW-4296)
+- Ticket numbers in the crew's activity messages are now links to the ticket (CREW-4296).
+
 ## [0.181.3] — 2026-12-05
 
 - `crew doctor` now reports release readiness when a repository ends up with release.mode integrate or external and a deploy hook from different places, since that hook never runs (CREW-4273)
