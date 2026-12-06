@@ -380,6 +380,9 @@ export interface PeriscopeRow {
   expires_at?: string | null;
 }
 
+/** Epic ids per `epicTickets` request (CREW-4304): 100 ids is about 4.5 KB of URL. */
+export const EPIC_BATCH = 100;
+
 export class Tracker {
   // NB: explicit fields, not TypeScript parameter properties — node's
   // --experimental-strip-types cannot transform those, and the test runner
@@ -1174,18 +1177,24 @@ export class Tracker {
     const c = this.contract;
     const statuses = closedStatuses(c);
     if (!statuses.length) return [];
-    const filters = encodeFilters([
-      { columnName: c.columns.epic, operator: 'IN', value: epicIds },
-      { columnName: c.columns.status, operator: o.closed ? 'IN' : 'NOT_IN', value: statuses },
-    ]);
     const pageSize = 500;
     const out: Ticket[] = [];
-    for (let page = 0; page < 20; page++) {
-      const rows = await this.client.records.list<Ticket>(this.models.issues, {
-        filters, limit: pageSize, offset: page * pageSize,
-      });
-      out.push(...rows);
-      if (rows.length < pageSize) break;
+    // CREW-4304: the ids ride on the request URL (about 45 characters each),
+    // and the web server in front of the API refuses one past ~8 KB, which a
+    // workspace of 173 epics reached. A fixed batch keeps every request
+    // bounded however many epics there are.
+    for (let i = 0; i < epicIds.length; i += EPIC_BATCH) {
+      const filters = encodeFilters([
+        { columnName: c.columns.epic, operator: 'IN', value: epicIds.slice(i, i + EPIC_BATCH) },
+        { columnName: c.columns.status, operator: o.closed ? 'IN' : 'NOT_IN', value: statuses },
+      ]);
+      for (let page = 0; page < 20; page++) {
+        const rows = await this.client.records.list<Ticket>(this.models.issues, {
+          filters, limit: pageSize, offset: page * pageSize,
+        });
+        out.push(...rows);
+        if (rows.length < pageSize) break;
+      }
     }
     return out;
   }

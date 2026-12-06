@@ -3,13 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Tracker, scopedTicketQueries, resetOpenSetCache, type TicketScope } from '../src/tracker.ts';
+import { Tracker, EPIC_BATCH, scopedTicketQueries, resetOpenSetCache, type TicketScope } from '../src/tracker.ts';
 import type { Route } from '../src/config.ts';
 import type { WorkMode } from '../src/work-mode.ts';
 import { State } from '../src/state.ts';
 import { Emitter, eventFileFor } from '../src/events.ts';
 import { openShipAttention } from '../src/ship-attention.ts';
 import { reportTruncated } from '../src/poll.ts';
+import { planEpicSync, epicsNeedingClosedCheck, trackedEpics, type EpicRow } from '../src/epics.ts';
+import { DEFAULT_CONTRACT } from '../src/contract.ts';
 import { FakeTracker, MODELS, SEATS, crewRows, ticket, type Row } from './helpers/fake-tracker.ts';
 
 /** CREW-3453: a board past the page size must still show every ticket a lane can act on. */
@@ -201,4 +203,49 @@ test('a poll rereads only changed tickets inside the reconcile window', async ()
     await t.openTickets(scope);
     assert.ok(!String(f.listCalls[0]?.filters).includes('updated_at'), 'a full read once the window is up');
   } finally { Tracker.openSetReconcileMs = 60_000; await f.stop(); }
+});
+
+/** CREW-4304: the epic sync's requests stay bounded however many epics the workspace has. */
+test('the epic sync with 500 epics sends bounded requests and plans what the unbatched sync would', async () => {
+  const C = DEFAULT_CONTRACT;
+  const statuses = ['done', 'planned', 'in_progress'];
+  const epics: EpicRow[] = Array.from({ length: 500 }, (_, i) =>
+    ({ id: `e${i}`, status: statuses[i % 3], epic_id: `EPIC-${i}`, updated_at: '2026-09-30T00:00:00.000Z' }));
+  // Epics 0-499: every third has an open ticket; all have a closed one. Epic e5 has
+  // 600 closed tickets so its closed list spans pages, and every third epic has an open ticket, spread
+  // over the whole set so they land in different batches.
+  const rows: Row[] = [];
+  epics.forEach((e, i) => {
+    rows.push(ticket({ id: `c${i}`, issue_id: `ISSUE-c${i}`, status: 'closed_deployed', epic_id: e.id }));
+    if (i % 3 === 1) rows.push(ticket({ id: `o${i}`, issue_id: `ISSUE-o${i}`, status: 'accepted', epic_id: e.id }));
+  });
+  rows.push(...many(600, () => ({ status: 'closed_deployed', epic_id: 'e5' }), 'big'));
+  const f = await board(rows);
+  try {
+    const tracker = trackerFor(f);
+    const sync = async (t: Pick<Tracker, 'epicTickets'>) => {
+      const candidates = trackedEpics(epics, C);
+      const outstanding = await t.epicTickets(candidates.map((e) => e.id), { closed: false });
+      const closed = await t.epicTickets(epicsNeedingClosedCheck(candidates, outstanding, C), { closed: true });
+      return planEpicSync(candidates, outstanding, closed, C).map((s) => `${s.epic.id}:${s.action}:${s.to}`);
+    };
+    const batched = await sync(tracker);
+    const idsPer = f.listCalls.map((c) => {
+      const node = JSON.parse(decodeURIComponent(c.filters ?? '[]')) as unknown;
+      return (JSON.stringify(node).match(/"e\d+"/g) ?? []).length;
+    });
+    assert.ok(Math.max(...idsPer) <= EPIC_BATCH, `largest request named ${Math.max(...idsPer)} ids`);
+    assert.ok(f.listCalls.length > 5, 'several requests');
+    const unbatched = await sync({
+      epicTickets: async (ids, o) => {
+        const closedSet = new Set(['closed_deployed']);
+        const want = new Set(ids);
+        return rows.filter((r) => want.has(String(r.epic_id)) && closedSet.has(String(r.status)) === o.closed) as never;
+      },
+    });
+    assert.deepEqual(batched, unbatched);
+    assert.ok(batched.length > 100, 'the plan is not empty');
+    // e5's 601 closed tickets came over two pages, so it was still completed (no open ticket).
+    assert.ok(f.listCalls.some((c) => (c.offset ?? 0) >= 500), 'a second page was read');
+  } finally { await f.stop(); }
 });
