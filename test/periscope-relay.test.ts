@@ -252,7 +252,7 @@ test('down stops the tunnel before the proxy and server, in every ending', async
       stopServer: async () => { calls.push('server'); return 1; },
       removeWorktree: () => {}, setRowState: async () => {}, say: () => {},
     };
-    await runPeriscopeDown(deps, { number: '900', mode, allowEmpty: false, json: false });
+    await runPeriscopeDown(deps, { ticket: '900', mode, allowEmpty: false, json: false });
     assert.deepEqual(calls, ['tunnel rec1', 'server'], mode);
   }
 });
@@ -266,7 +266,7 @@ test('down still ends the periscope when the tunnel will not stop', async () => 
     stopTunnel: () => { throw new Error('EPERM'); },
     stopServer: async () => 0, removeWorktree: () => {}, setRowState: async (_i, s) => { calls.push(s); }, say: () => {},
   };
-  await runPeriscopeDown(deps, { number: '900', mode: 'discard', allowEmpty: false, json: false });
+  await runPeriscopeDown(deps, { ticket: '900', mode: 'discard', allowEmpty: false, json: false });
   assert.deepEqual(calls, ['discarded']);
 });
 
@@ -279,7 +279,7 @@ function resumeHarness(outcome: 'ok' | 'refused', slug: string | null = SLUG) {
   const said: string[] = [];
   const hookEnv: Array<Record<string, string>> = [];
   const deps: ResumeDeps = {
-    find: async () => ({ tag: 'CREW-9', row: { id: 'r1', issue_id: 'rec', worktree: '/w/crew-9', branch: 'crew-9', host: 'localhost', isolated: false } }),
+    find: async () => ({ tag: 'CREW-9', number: '9', row: { id: 'r1', issue_id: 'rec', worktree: '/w/crew-9', branch: 'crew-9', host: 'localhost', isolated: false } }),
     worktreeExists: () => true,
     startProxy: async () => 'http://localhost:42009',
     relay: { ...rl.r, slugFor: () => slug ?? undefined, record: (_id, p) => { records.push(p); } },

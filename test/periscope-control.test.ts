@@ -60,11 +60,11 @@ test('up: a member opens a periscope; the command carries the preview host, topi
   assert.deepEqual(up, ['periscope', 'up', 'ws/issues', 'app', '--topic', 'Compact rows', '--host', 'ship.lan', '--requested-by', 'mem-1', '--isolate', '--no-open', '--json']);
 });
 
-test('up: an issue replaces the topic, is normalized to digits, and the CLI refusal for a held ticket is 409', async () => {
+test('up: an issue replaces the topic, is passed on as typed, and the CLI refusal for a held ticket is 409', async () => {
   const f = fake();
   const r = await handlePeriscopes(f.h, req({ body: { route: 'ws/issues', repo: 'app', issue: 'CREW-0123' } }));
   assert.equal(r.status, 200);
-  assert.deepEqual(f.runs.find((a) => a[1] === 'up'), ['periscope', 'up', 'ws/issues', 'app', '--issue', '123', '--host', 'ship.lan', '--no-open', '--json']);
+  assert.deepEqual(f.runs.find((a) => a[1] === 'up'), ['periscope', 'up', 'ws/issues', 'app', '--issue', 'CREW-0123', '--host', 'ship.lan', '--no-open', '--json']);
   const bad = async (issue: unknown, extra: Record<string, unknown> = {}) => handlePeriscopes(f.h, req({ body: { route: 'ws/issues', repo: 'app', issue, ...extra } }));
   const abc = await bad('abc');
   assert.equal(abc.status, 400);

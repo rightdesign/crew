@@ -12,8 +12,8 @@ import type { PreviewRelay } from './periscope-relay.ts';
 import type { PeriscopeSidecar } from './periscope-state.ts';
 
 export interface ResumeDeps {
-  /** The live row for this ticket number on this ship, with its ticket tag; undefined when there is none. */
-  find(number: string): Promise<{ row: PeriscopeRow; tag: string } | undefined>;
+  /** The live row for the named ticket on this ship, with its tag and `issue_id` number; undefined when there is none. */
+  find(ticket: string): Promise<{ row: PeriscopeRow; tag: string; number: string } | undefined>;
   worktreeExists(path: string): boolean;
   /** Creates the drop file in a worktree opened before CREW-2874 (CREW-2874). */
   prepareDropFile?(worktree: string): void;
@@ -40,10 +40,10 @@ export interface ResumeResult { ticket: string; worktree: string; url: string; p
 
 const tail = (s: string, n = 20) => s.trimEnd().split('\n').slice(-n).join('\n');
 
-export async function runPeriscopeResume(d: ResumeDeps, number: string): Promise<ResumeResult> {
-  const found = await d.find(number);
-  if (!found) throw new PeriscopeError(`no live periscope for ISSUE-${number} on this ship — open one with \`crew periscope up\``);
-  const { row, tag } = found;
+export async function runPeriscopeResume(d: ResumeDeps, ticket: string): Promise<ResumeResult> {
+  const found = await d.find(ticket);
+  if (!found) throw new PeriscopeError(`no live periscope for ${ticket} on this ship — open one with \`crew periscope up\``);
+  const { row, tag, number } = found;
   if (!d.worktreeExists(row.worktree)) {
     throw new PeriscopeError(`the worktree of ${tag} is gone (${row.worktree}); there is nothing to resume`);
   }

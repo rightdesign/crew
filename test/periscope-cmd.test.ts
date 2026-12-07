@@ -225,7 +225,7 @@ test('parsePeriscopeDownArgs: needs exactly one of --keep and --discard and a ti
   assert.throws(() => parsePeriscopeDownArgs(['periscope', 'down', 'a', 'b', 'c'], { ...dflags, keep: true }), PeriscopeError);
   assert.throws(() => parsePeriscopeDownArgs(['periscope', 'down', 'abc'], { ...dflags, keep: true }), /not a ticket number/);
   assert.deepEqual(parsePeriscopeDownArgs(['periscope', 'end', 'TABL-900'], { ...dflags, discard: true }),
-    { number: '900', mode: 'discard', allowEmpty: false, json: false });
+    { ticket: 'TABL-900', mode: 'discard', allowEmpty: false, json: false });
   assert.equal(parsePeriscopeDownArgs(['periscope', 'down', 'issues/issues', '900'], { ...dflags, keep: true }).route, 'issues/issues');
 });
 
@@ -252,7 +252,7 @@ function downHarness(over: Partial<PeriscopeDownDeps> = {}, rows: PeriscopeRowIn
 
 test('runPeriscopeDown --keep: commits, pushes, updates the ticket, then tears down and marks the row kept', async () => {
   const h = downHarness();
-  const res = await runPeriscopeDown(h.deps, { number: '900', mode: 'keep', allowEmpty: false, json: false });
+  const res = await runPeriscopeDown(h.deps, { ticket: '900', mode: 'keep', allowEmpty: false, json: false });
   assert.deepEqual(h.calls, ['commit:TABL-900 Periscope prototype', 'push', 'ticket:new', 'pushed:abc123:origin/tabl-900', 'stop', 'remove:false', 'row:kept']);
   assert.deepEqual(res, { ticket: 'TABL-900', mode: 'keep', outcome: 'done', state: 'kept', sha: 'abc123' });
   const p = h.patches[0] as { description: string; fillProjectAndRepo: boolean };
@@ -264,49 +264,49 @@ test('runPeriscopeDown --keep: commits, pushes, updates the ticket, then tears d
 
 test('runPeriscopeDown --keep: nothing to commit refuses and changes nothing; --allow-empty proceeds without a commit', async () => {
   const h = downHarness({ hasChanges: () => false });
-  await assert.rejects(runPeriscopeDown(h.deps, { number: '900', mode: 'keep', allowEmpty: false, json: false }), /nothing to commit/);
+  await assert.rejects(runPeriscopeDown(h.deps, { ticket: '900', mode: 'keep', allowEmpty: false, json: false }), /nothing to commit/);
   assert.equal(h.calls.length, 0);
-  await runPeriscopeDown(h.deps, { number: '900', mode: 'keep', allowEmpty: true, json: false });
+  await runPeriscopeDown(h.deps, { ticket: '900', mode: 'keep', allowEmpty: true, json: false });
   assert.ok(!h.calls.some((c) => c.startsWith('commit')));
   assert.ok(h.calls.includes('push'));
 });
 
 test('runPeriscopeDown --keep: a rejected push leaves the ticket, server, worktree and row alone', async () => {
   const h = downHarness({ push: () => { throw new Error('rejected'); } });
-  await assert.rejects(runPeriscopeDown(h.deps, { number: '900', mode: 'keep', allowEmpty: false, json: false }), /rejected/);
+  await assert.rejects(runPeriscopeDown(h.deps, { ticket: '900', mode: 'keep', allowEmpty: false, json: false }), /rejected/);
   assert.ok(!h.calls.some((c) => /^(ticket|stop|remove|row)/.test(c)));
 });
 
 test('runPeriscopeDown --keep does not append a second Prototype section', async () => {
   const h = downHarness({ readTicket: async () => ({ description: 'x\n\n## Prototype\nold', hasProject: true, hasRepo: true }) });
-  await runPeriscopeDown(h.deps, { number: '900', mode: 'keep', allowEmpty: false, json: false });
+  await runPeriscopeDown(h.deps, { ticket: '900', mode: 'keep', allowEmpty: false, json: false });
   assert.equal((h.patches[0] as { description: string }).description, 'x\n\n## Prototype\nold');
 });
 
 test('runPeriscopeDown --discard: stops, removes worktree and branch, closes the ticket, pushes nothing', async () => {
   const h = downHarness();
-  const res = await runPeriscopeDown(h.deps, { number: '900', mode: 'discard', allowEmpty: false, json: false });
+  const res = await runPeriscopeDown(h.deps, { ticket: '900', mode: 'discard', allowEmpty: false, json: false });
   assert.deepEqual(h.calls, ['stop', 'remove:true', 'ticket:discarded', 'row:discarded']);
   assert.equal(res.state, 'discarded');
 });
 
 test('runPeriscopeDown: an already kept or discarded row is reported and nothing changes', async () => {
   const h = downHarness({}, [{ ...ROW, state: 'kept' }]);
-  const res = await runPeriscopeDown(h.deps, { number: '900', mode: 'discard', allowEmpty: false, json: false });
+  const res = await runPeriscopeDown(h.deps, { ticket: '900', mode: 'discard', allowEmpty: false, json: false });
   assert.equal(res.outcome, 'unchanged');
   assert.deepEqual(h.calls, []);
-  await assert.rejects(runPeriscopeDown(downHarness({}, []).deps, { number: '900', mode: 'keep', allowEmpty: false, json: false }), /no periscope for ticket 900/);
+  await assert.rejects(runPeriscopeDown(downHarness({}, []).deps, { ticket: '900', mode: 'keep', allowEmpty: false, json: false }), /no periscope for ticket 900/);
 });
 
 test('runPeriscopeDown removes the local record on keep and on discard, and a failure there does not undo the end', async () => {
   for (const mode of ['keep', 'discard'] as const) {
     const gone: string[] = [];
     const h = downHarness({ forgetLocal: (id) => { gone.push(id); } });
-    await runPeriscopeDown(h.deps, { number: '900', mode, allowEmpty: false, json: false });
+    await runPeriscopeDown(h.deps, { ticket: '900', mode, allowEmpty: false, json: false });
     assert.deepEqual(gone, ['rec1']);
   }
   const h = downHarness({ forgetLocal: () => { throw new Error('EPERM'); } });
-  assert.equal((await runPeriscopeDown(h.deps, { number: '900', mode: 'discard', allowEmpty: false, json: false })).state, 'discarded');
+  assert.equal((await runPeriscopeDown(h.deps, { ticket: '900', mode: 'discard', allowEmpty: false, json: false })).state, 'discarded');
 });
 
 test('prototypeSection counts files and lines', () => {
@@ -325,7 +325,7 @@ test('list shows live periscopes with idle minutes and listening, hiding kept an
 
 test('parsePeriscopeDownArgs: no ticket number leaves it to the working directory', () => {
   const a = parsePeriscopeDownArgs(['periscope', 'down'], { ...dflags, discard: true });
-  assert.equal(a.number, undefined);
+  assert.equal(a.ticket, undefined);
   assert.equal(a.mode, 'discard');
 });
 
@@ -369,7 +369,7 @@ function existingHarness(t: Partial<ExistingTicket> = {}, e: Partial<ExistingDep
 const ISSUE_ARGS: PeriscopeUpArgs = { repo: 'synthesis', issue: '700', isolate: false, json: false };
 
 test('parsePeriscopeUpArgs: --issue takes a number, and is refused with --topic', () => {
-  assert.equal(parsePeriscopeUpArgs(['periscope', 'up', 'synthesis'], { ...flags, issue: 'TABL-0700' }).issue, '700');
+  assert.equal(parsePeriscopeUpArgs(['periscope', 'up', 'synthesis'], { ...flags, issue: ' TABL-0700 ' }).issue, 'TABL-0700');
   assert.throws(() => parsePeriscopeUpArgs(['periscope', 'up', 'synthesis'], { ...flags, issue: '700', topic: 'x' }), /cannot be combined/);
   assert.throws(() => parsePeriscopeUpArgs(['periscope', 'up', 'synthesis'], { ...flags, issue: 'abc' }), /not a ticket number/);
 });
@@ -416,7 +416,7 @@ test('runPeriscopeUp --issue: a failed preview restores the assignee, tears down
 
 test('runPeriscopeDown --keep on an existing ticket: pushes, adds the section, releases the hold, leaves status', async () => {
   const h = downHarness({ readTicket: async () => ({ description: 'D', hasProject: true, hasRepo: true, isDraft: false }), priorHold: () => ({ assignee: 'operator', status: 'needs_info' }) });
-  const res = await runPeriscopeDown(h.deps, { number: '900', mode: 'keep', allowEmpty: false, json: false });
+  const res = await runPeriscopeDown(h.deps, { ticket: '900', mode: 'keep', allowEmpty: false, json: false });
   assert.deepEqual(h.calls, ['commit:TABL-900 Periscope prototype', 'push', 'ticket:released', 'pushed:abc123:origin/tabl-900', 'stop', 'remove:false', 'row:kept']);
   assert.equal(res.existing, true);
   assert.equal(res.status, 'needs_info');
@@ -426,10 +426,10 @@ test('runPeriscopeDown --keep on an existing ticket: pushes, adds the section, r
 test('runPeriscopeDown --discard on an existing ticket: releases the hold, keeps the local branch when the remote has it', async () => {
   const mk = (onRemote: boolean) => downHarness({ readTicket: async () => ({ description: 'D', hasProject: true, hasRepo: true, isDraft: false }), remoteHasBranch: () => onRemote });
   const a = mk(true);
-  await runPeriscopeDown(a.deps, { number: '900', mode: 'discard', allowEmpty: false, json: false });
+  await runPeriscopeDown(a.deps, { ticket: '900', mode: 'discard', allowEmpty: false, json: false });
   assert.deepEqual(a.calls, ['stop', 'remove:false', 'ticket:released', 'row:discarded']);
   const b = mk(false);
-  await runPeriscopeDown(b.deps, { number: '900', mode: 'discard', allowEmpty: false, json: false });
+  await runPeriscopeDown(b.deps, { ticket: '900', mode: 'discard', allowEmpty: false, json: false });
   assert.deepEqual(b.calls, ['stop', 'remove:true', 'ticket:released', 'row:discarded']);
 });
 
@@ -437,7 +437,7 @@ test('runPeriscopeDown on an existing ticket removes the local record on keep an
   for (const mode of ['keep', 'discard'] as const) {
     const gone: string[] = [];
     const h = downHarness({ readTicket: async () => ({ description: 'D', hasProject: true, hasRepo: true, isDraft: false }), forgetLocal: (id) => { gone.push(id); } });
-    await runPeriscopeDown(h.deps, { number: '900', mode, allowEmpty: false, json: false });
+    await runPeriscopeDown(h.deps, { ticket: '900', mode, allowEmpty: false, json: false });
     assert.equal(gone.length, 1, mode);
   }
 });

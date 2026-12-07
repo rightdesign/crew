@@ -13,6 +13,7 @@
 import { basename } from 'node:path';
 import {
   branchForIssue, branchCandidates, remoteBranchForIssue, remoteConfigured, fetchRemote, levelRemoteBranch,
+  worktreeForNumber, worktrees, type WorktreeInfo,
 } from './git.ts';
 import {
   effectiveBranchTemplate, effectiveWorktreeDirName, renderBranchName, renderWorktreeName, type EffectiveRepoConfig,
@@ -44,6 +45,39 @@ export function worktreeForTicket(dir: string, cfg: EffectiveRepoConfig, t: Bran
   return effectiveWorktreeDirName(cfg, dir, branchName, number, (template) => renderWorktreeName(template, {
     dir: basename(dir.replace(/[/\\]+$/, '')), key: t.issue_id, title: t.title ?? undefined, role, tag, prefix,
   }));
+}
+
+/**
+ * The worktree already on disk for THIS ticket (CREW-4380).
+ *
+ * A directory that names this ticket wins: the one its template renders, else
+ * one ending in its tag or `issue-<number>`. Otherwise any directory ending in
+ * the number counts (`worktreeForNumber`), but only when the number can mean no
+ * other ticket: this one's tag and `issue_id` agree on it, and `numberShared`
+ * is false (no other ticket on the board carries it in either column).
+ */
+export function worktreeOfTicket(
+  dir: string, cfg: EffectiveRepoConfig, t: BranchLookupTicket, numberShared: boolean,
+): WorktreeInfo | null {
+  const num = t.issue_id.replace(/^\D+/, '');
+  const all = worktrees(dir);
+  const rendered = worktreeForTicket(dir, cfg, t);
+  const named = all.find((w) => basename(w.path) === rendered)
+    ?? (t.issue_tag ? worktreeEndingIn(all, t.issue_tag) : null)
+    ?? worktreeEndingIn(all, `issue-${num}`);
+  if (named) return named;
+  const tagNum = /(\d+)$/.exec(t.issue_tag ?? '')?.[1];
+  const tagDiffers = tagNum !== undefined && Number(tagNum) !== Number(num);
+  return numberShared || tagDiffers ? null : worktreeForNumber(dir, num);
+}
+
+/** The worktree whose directory is `name` or ends in `-name`, ignoring case. */
+export function worktreeEndingIn(all: WorktreeInfo[], name: string): WorktreeInfo | null {
+  const want = name.toLowerCase();
+  return all.find((w) => {
+    const dir = basename(w.path).toLowerCase();
+    return dir === want || dir.endsWith(`-${want}`);
+  }) ?? null;
 }
 
 function branchTemplates(cfg: EffectiveRepoConfig, t: BranchLookupTicket) {

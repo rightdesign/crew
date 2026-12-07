@@ -8,7 +8,7 @@ const NOW = new Date('2026-11-01T12:00:00Z');
 function harness(over: Partial<ResumeDeps> = {}, opts: { isolated?: boolean; preview?: { code: number; output: string } } = {}) {
   const log: string[] = [];
   const deps: ResumeDeps = {
-    find: async () => ({ tag: 'CREW-9', row: { id: 'r1', issue_id: 'rec', worktree: '/w/crew-9', branch: 'crew-9', host: 'box.local', isolated: opts.isolated ?? false } }),
+    find: async () => ({ tag: 'CREW-9', number: '9', row: { id: 'r1', issue_id: 'rec', worktree: '/w/crew-9', branch: 'crew-9', host: 'box.local', isolated: opts.isolated ?? false } }),
     worktreeExists: () => true,
     caps: { idleMinutes: 30 },
     runHook: async (name, _cwd, env) => {

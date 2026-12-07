@@ -92,7 +92,7 @@ import { crewInvocation, unitAbandonsAgents, installContext, planInstall, planUn
 import { DEFAULT_RIGHT_OF_WAY_MINUTES, DEFAULT_ISOLATE_MAX_CANDIDATES, setRunningCrewVersion, REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, validateEffective, renderBranchName, effectiveBranchTemplate, usesLegacyPrefixDir, type ShipRepoSettings, type RepoConfig } from './repo-config.ts';
 import { runRelease, runFleetPasses, batchCapActive, batchCapEvent, BATCH_CAPPED_EVENT, BATCH_CAP_CLEARED_EVENT, selfRepairLine, summarizeOutcome, emitReleaseSummary, type RepoReleaseSummary, type RoutedReleaseSummary } from './release-run.ts';
 import { decideRelease, describeHeld, heldByBlockers, planReleasedBranches, releaseIdle, reportUnplaceable } from './release.ts';
-import { locateBranchForTicket, pushedBranchForTicket } from './ticket-branch.ts';
+import { existingBranchForTicket, locateBranchForTicket, pushedBranchForTicket, worktreeEndingIn, worktreeOfTicket } from './ticket-branch.ts';
 import { remoteOf } from './remote-dir.ts';
 import { sweepPipelineRoute } from './pipeline-sweep.ts';
 import { planStamp, applyStamp, RELEASE_CLAIMED_EVENT, applyMergeStamp, applyExternalClosures } from './stamp.ts';
@@ -2065,6 +2065,26 @@ function namedTicket(command: string, arg: string, tickets: Ticket[], contract: 
 }
 
 const FULL_TAG_HINT = 'pass the full tag, as the digest shows it';
+
+/**
+ * CREW-4380: the ticket `arg` names on a route's whole board, closed ones
+ * included. `held` says whether any ticket carries the number at all, `shared`
+ * whether a ticket other than the one named does.
+ */
+async function boardTicket(tr: Tracker, arg: string): Promise<{ ticket?: Ticket; held: boolean; shared?: boolean; ambiguous?: string }> {
+  const rows = await tr.ticketsNamed(parseTicketNumber(arg)!);
+  const found = matchTicketArg(arg, rows, tr.contract.columns);
+  if ('ambiguous' in found) return { held: true, ambiguous: ambiguousTicketMessage(arg, found.ambiguous, tr.contract.columns) };
+  const ticket = 'ticket' in found ? found.ticket : undefined;
+  return { ticket, held: rows.length > 0, shared: rows.some((r) => r.id !== ticket?.id) };
+}
+
+/** `boardTicket` for a periscope command, where an ambiguous number is that command's refusal. */
+async function periscopeTicket(tr: Tracker, arg: string): Promise<Ticket | undefined> {
+  const found = await boardTicket(tr, arg);
+  if (found.ambiguous) throw new PeriscopeError(`${found.ambiguous} — ${FULL_TAG_HINT}`);
+  return found.ticket;
+}
 
 /** CREW-4270: the route of a ticket command that named none: the one enabled route whose board has the ticket. */
 async function routeForTicket(command: string, arg: string): Promise<typeof route> {
@@ -6061,48 +6081,58 @@ switch (command) {
     const raw = positional[2] ?? positional[1];
     const n = raw ? parseTicketNumber(raw) : null;
     if (!n) { die('crew drop', 'need a ticket number (326, ISSUE-326, or TABL-326)', '`crew drop 326`'); }
-    const num = Number(n);
-    // The messages below stay `ISSUE-{n}` rather than the ticket's own tag
-    // (ISSUE-969): everything here works from the bare number the operator
-    // typed, with no board fetch at all — that's deliberate, since `drop` is
-    // a destructive git operation that should keep working offline/against a
-    // flaky tracker. Paying for a lookup here just to prettify a log line
-    // isn't worth trading that away; unlike `unassign` below, which already
-    // fetches the full ticket for other reasons and uses its tag for free.
+    // CREW-4380: the argument may be a display tag whose number is not the
+    // `issue_id` number, so ask the board which ticket it names. `drop` stays
+    // usable with the board unreachable, going by the directory name alone.
+    let ticket: Ticket | undefined;
+    let offline = false;
+    let numberShared = false;
+    try {
+      const trD = new Tracker(route, cfg.ship);
+      const found = await boardTicket(trD, raw!);
+      if (found.ambiguous) die('crew drop', found.ambiguous, FULL_TAG_HINT);
+      // A number no ticket carries is an orphan worktree: still removable by name.
+      if (!found.ticket && found.held) die('crew drop', `no ticket matching ${triedSpellings(raw!, trD.contract.columns)} on ${route.route}`, FULL_TAG_HINT);
+      ticket = found.ticket;
+      numberShared = found.shared ?? false;
+      if (ticket && ticket[trD.contract.columns.status] === trD.contract.statuses.draft) {
+        // EPIC-077: a draft ticket's worktree is a periscope's, which holds a viewer's edits.
+        die('crew drop', `${displayKey(ticket)} is a draft ticket — its worktree belongs to a periscope`, `\`crew periscope down ${displayKey(ticket)} --keep\` or \`--discard\``);
+      }
+    } catch (e) {
+      offline = true;
+      emit.warn(`could not ask the board about ${raw} (${(e as Error).message}); going by the worktree's name`);
+    }
+    // A tag with no board to read it can only be matched whole: its number may
+    // be another ticket's `issue_id`.
+    const wholeTag = offline && /^(?!issue-)[A-Za-z]+-/i.test(raw!) ? raw!.trim() : undefined;
+    const num = Number(ticket ? ticket.issue_id.replace(/^\D+/, '') : n);
+    const key = ticket?.issue_id ?? `ISSUE-${n}`;
+    const label = ticket ? displayKey(ticket) : wholeTag ?? `ISSUE-${n}`;
     // Which repository's worktree? Each names them after itself (ISSUE-350),
-    // so the number alone does not say — look for it in all of them. Found by
-    // scanning each repo's actual `git worktree list`, not by constructing a
-    // path from a guessed prefix (ISSUE-969) — see `worktreeForNumber`'s own
-    // doc comment. Removing one is destructive, so an ambiguous answer stops
+    // so look in all of them, at each repo's actual `git worktree list`
+    // (ISSUE-969). Removing one is destructive, so an ambiguous answer stops
     // rather than picks.
     const repos = await resolvedRepos(route);
     const candidates = repos
-      .map((r) => ({ repo: r, found: worktreeForNumber(r.dir, n) }))
+      .map((r) => ({ repo: r, found: ticket ? worktreeOfTicket(r.dir, r.config, ticket, numberShared)
+        : wholeTag ? worktreeEndingIn(worktrees(r.dir), wholeTag) : worktreeForNumber(r.dir, n) }))
       .filter((c): c is { repo: typeof repos[number]; found: NonNullable<typeof c.found> } => c.found !== null);
     if (candidates.length === 0) {
-      die('crew drop', `no worktree for ISSUE-${n} in any of this route's repositories (looked in: ${repos.map((r) => r.dir).join(', ')})`, '`git worktree list` in the repository');
+      die('crew drop', `no worktree for ${label} in any of this route's repositories (looked in: ${repos.map((r) => r.dir).join(', ')})`, '`git worktree list` in the repository');
     }
     if (candidates.length > 1) {
-      die('crew drop', `ISSUE-${n} has a worktree in more than one repository (${candidates.map((c) => c.repo.name).join(', ')})`, 'remove them one at a time by path');
+      die('crew drop', `${label} has a worktree in more than one repository (${candidates.map((c) => c.repo.name).join(', ')})`, 'remove them one at a time by path');
     }
     const { repo: target, found } = candidates[0]!;
     const wt = found.path;
-    // EPIC-077: a draft ticket's worktree is a periscope's, which holds a viewer's
-    // edits. Checked against the tracker, but an unreachable one does not stop
-    // `drop` (it stays usable offline, see above).
-    try {
-      const trD = new Tracker(route, cfg.ship);
-      const tD = (await trD.ticketsByNumbers([n])).find((t) => t.issue_id.replace(/^\D+/, '') === String(num));
-      if (tD && tD[trD.contract.columns.status] === trD.contract.statuses.draft) {
-        die('crew drop', `${tD.issue_tag ?? tD.issue_id} is a draft ticket — its worktree belongs to a periscope`, `\`crew periscope down ${num} --keep\` or \`--discard\``);
-      }
-    } catch { /* tracker unreachable: fall through to the plain drop */ }
     // The branch actually checked out in the worktree we just found — not
     // re-derived from today's template, which may not be what created it
     // (ISSUE-969: the default template itself changed under some tickets).
-    const branch = found.branch ?? branchForIssue(target.dir, `ISSUE-${n}`, {
-      name: target.config.branch.name, push: target.config.branch.push,
-    }, (t) => renderBranchName(t, { key: `ISSUE-${n}`, lowercase: target.config.branch.lowercase }));
+    const branch = found.branch ?? (ticket ? existingBranchForTicket(target.dir, target.config, ticket)
+      : branchForIssue(target.dir, key, {
+        name: target.config.branch.name, push: target.config.branch.push,
+      }, (t) => renderBranchName(t, { key, lowercase: target.config.branch.lowercase })));
     const pids = pidsInWorktree(wt, num);
     if (pids.length) {
       emit.emit(`${dryRun ? 'would kill' : 'killing'} processes still inside ${wt}: ${pids.join(' ')}`);
@@ -6121,17 +6151,17 @@ switch (command) {
       // closure detection uses: the ticket key names a commit on the base.
       const { remote, base } = target.config.branch;
       if (remoteConfigured(target.dir, remote) && remoteBranchExists(target.dir, remote, branch)) {
-        if (findKeyInRange(target.dir, `ISSUE-${n}`, `${remote}/${base}`)) {
+        if (findKeyInRange(target.dir, key, `${remote}/${base}`)) {
           emit.emit(deleteRemoteBranch(target.dir, remote, branch)
             ? `deleted ${remote}/${branch}`
             : `could not delete ${remote}/${branch}`);
         } else {
-          emit.warn(`${remote}/${branch} kept — nothing on ${remote}/${base} names ISSUE-${n} yet, so it may be the only copy`);
+          emit.warn(`${remote}/${branch} kept — nothing on ${remote}/${base} names ${label} yet, so it may be the only copy`);
         }
       }
     }
-    else emit.warn(`no branch found for ISSUE-${n} in ${target.name} — worktree removed, nothing to delete`);
-    emit.emit(`dropped ISSUE-${n} from ${target.name}`);
+    else emit.warn(`no branch found for ${label} in ${target.name} — worktree removed, nothing to delete`);
+    emit.emit(`dropped ${label} from ${target.name}`);
     break;
   }
 
@@ -6350,25 +6380,28 @@ switch (command) {
         }
         const real = (p: string) => { try { return realpathSync(p); } catch { return p; } };
         const gathered = await Promise.all(routesP.map(async (rt) => ({ rt, rows: await gather(rt) })));
-        // No ticket number: the periscope whose worktree holds the working directory.
-        const number = downArgs!.number ?? (() => {
+        // No ticket named: the periscope whose worktree holds the working directory.
+        const inside = downArgs!.ticket !== undefined ? undefined : (() => {
           const here = real(process.cwd());
           for (const g of gathered) {
             const hit = rowForCwd(g.rows.map((r) => ({ ...r, worktree: real(r.worktree) })), here);
-            if (hit) return hit.number;
+            if (hit) return { rt: g.rt, row: hit };
           }
           throw new PeriscopeError('not inside a periscope worktree — name the ticket: crew periscope down NNN --keep|--discard');
         })();
-        const a = { ...downArgs!, number };
+        const a = { ...downArgs!, ticket: downArgs!.ticket ?? inside!.row.ticket };
         const hits: { rt: typeof route; rows: PeriscopeRowInfo[] }[] = [];
         for (const g of gathered) {
-          const rows = g.rows.filter((r) => r.number === a.number);
+          // A route with no periscope has nothing to take down, so its board is not asked (nor can it make a number ambiguous).
+          if (!g.rows.length || (inside && g.rt !== inside.rt)) continue;
+          const id = inside ? inside.row.ticketRecordId : (await periscopeTicket(new Tracker(g.rt, cfg.ship), a.ticket))?.id;
+          const rows = g.rows.filter((r) => r.ticketRecordId === id);
           if (rows.length) hits.push({ rt: g.rt, rows });
         }
         if (hits.length !== 1) {
           throw new PeriscopeError(hits.length === 0
-            ? `no periscope for ticket ${a.number} on this ship`
-            : `ticket ${a.number} has periscopes on more than one route (${hits.map((h) => h.rt.route).join(', ')}) — name the route`);
+            ? `no periscope for ticket ${a.ticket} on this ship`
+            : `ticket ${a.ticket} has periscopes on more than one route (${hits.map((h) => h.rt.route).join(', ')}) — name the route`);
         }
         const { rt: routeD, rows: rowsD } = hits[0]!;
         const trD = new Tracker(routeD, cfg.ship);
@@ -6461,21 +6494,21 @@ switch (command) {
       if (resumeRaw !== undefined) {
         const nR = parseTicketNumber(resumeRaw);
         if (!nR) throw new PeriscopeError('--resume needs a ticket number (326, ISSUE-326, or CREW-326)');
-        let hit: { route: typeof route; tracker: Tracker; row: Awaited<ReturnType<Tracker['liveShipPeriscopes']>>[number]; tag: string; repo: Awaited<ReturnType<typeof resolvedRepos>>[number] } | undefined;
+        let hit: { route: typeof route; tracker: Tracker; row: Awaited<ReturnType<Tracker['liveShipPeriscopes']>>[number]; tag: string; number: string; repo: Awaited<ReturnType<typeof resolvedRepos>>[number] } | undefined;
         for (const cand of cfg.routes.filter((r) => r.enabled && r.resolved?.periscopesModelId)) {
           const tr = new Tracker(cand, cfg.ship);
-          for (const row of await tr.liveShipPeriscopes()) {
-            const t = await tr.ticket(row.issue_id);
-            if (t.issue_id.replace(/^\D+/, '') !== String(Number(nR))) continue;
-            const repo = (await resolvedRepos(cand)).find((r) => r.id === t.repo_id);
-            if (!repo) throw new PeriscopeError(`route ${cand.route} has no checkout for the repository of ${t.issue_tag ?? t.issue_id}`);
-            hit = { route: cand, tracker: tr, row, tag: t.issue_tag ?? t.issue_id, repo };
-          }
+          const rows = await tr.liveShipPeriscopes();
+          const t = rows.length ? await periscopeTicket(tr, resumeRaw) : undefined;
+          const row = t && rows.find((r) => r.issue_id === t.id);
+          if (!t || !row) continue;
+          const repo = (await resolvedRepos(cand)).find((r) => r.id === t.repo_id);
+          if (!repo) throw new PeriscopeError(`route ${cand.route} has no checkout for the repository of ${displayKey(t)}`);
+          hit = { route: cand, tracker: tr, row, tag: displayKey(t), number: String(Number(t.issue_id.replace(/^\D+/, ''))), repo };
         }
-        if (dryRun) { say('dry-run', hit ? `would rerun ports${hit.row.isolated ? ', isolate' : ''} and preview in ${hit.row.worktree} and refresh the row` : `no live periscope for ISSUE-${nR} on this ship`); break; }
+        if (dryRun) { say('dry-run', hit ? `would rerun ports${hit.row.isolated ? ', isolate' : ''} and preview in ${hit.row.worktree} and refresh the row` : `no live periscope for ${resumeRaw} on this ship`); break; }
         const shellR = hit && resolveShell(hit.repo.config.shell ?? cfg.ship.shell);
         const resumed = await runPeriscopeResume({
-          find: async () => hit && { row: hit.row, tag: hit.tag },
+          find: async () => hit && { row: hit.row, tag: hit.tag, number: hit.number },
           worktreeExists: (p) => existsSync(p),
           prepareDropFile,
           startProxy: (wt, url, n) => launchProxy(crewInvocation(CREW_HOME), wt, url, Number(n), { host: hit!.row.host || 'localhost', inject: hit!.repo.config.periscope?.inspector !== 'repo' }),
@@ -6493,7 +6526,7 @@ switch (command) {
           clearItem: (tag) => clearShipAttention(state, periscopeIdleKey(tag)),
           now: () => new Date(),
           say,
-        }, String(Number(nR)));
+        }, resumeRaw);
         if (jsonP) process.stdout.write(`${JSON.stringify({ event: 'done', ...resumed })}\n`);
         else process.stdout.write(`${resumed.ticket}\n${resumed.worktree}\n${resumed.url}\n`);
         break;
@@ -6614,8 +6647,8 @@ switch (command) {
           await trackerP.updateTicket(ticketId, { [cP.columns.status]: closed, [cP.columns.resolutionNote]: note });
         },
         existing: {
-          load: async (number) => {
-            const t = (await trackerP.ticketsByNumbers([number])).find((x) => String(x[cP.columns.key]).replace(/^\D+/, '').replace(/^0+(?=\d)/, '') === number);
+          load: async (arg) => {
+            const t = await periscopeTicket(trackerP, arg);
             if (!t) return undefined;
             return {
               id: t.id, tag: t.issue_tag ?? t.issue_id, issueId: t.issue_id, prefix: t.project_issue_prefix,
@@ -6662,7 +6695,7 @@ switch (command) {
         await periscopePreflight(deps, a.repo);
         if (a.issue) {
           const t = await deps.existing!.load(a.issue);
-          if (!t) throw new PeriscopeError(`no ticket numbered ${a.issue} on this route`);
+          if (!t) throw new PeriscopeError(`no ticket numbered ${a.issue} on this route — ${FULL_TAG_HINT}`);
           await assertNoLivePeriscope(deps.existing!, t, a.issue);
           const refused = await existingRefusal(deps.existing!, t);
           if (refused) throw new PeriscopeError(refused);

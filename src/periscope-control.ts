@@ -260,7 +260,7 @@ export async function handlePeriscopes(h: PeriscopeHosting | undefined, q: Peris
     const raw = typeof b.issue === 'number' ? String(b.issue) : typeof b.issue === 'string' ? b.issue.trim() : '';
     if (!TICKET_RE.test(raw)) return err(400, 'issue must be a ticket number such as 123 or CREW-123');
     if (topic !== undefined && !isErr(topic)) return err(400, 'issue and topic cannot be combined: issue periscopes a ticket that already exists');
-    issue = String(Number.parseInt(/(\d+)$/.exec(raw)![1]!, 10));
+    issue = raw; // the command resolves a tag against the board (CREW-4380)
   }
   const requestedBy = plainText(b.requestedBy, 'requestedBy', false);
   for (const v of [repo, topic, requestedBy]) if (isErr(v)) return err(400, v.error);

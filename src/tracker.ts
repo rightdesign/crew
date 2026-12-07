@@ -650,6 +650,30 @@ export class Tracker {
   }
 
   /** Every draft ticket: what `openTickets` leaves out and `crew worktree` also accepts (CREW-4374). */
+  /**
+   * CREW-4380: every ticket, in any status, whose `issue_id` or `issue_tag`
+   * ends in this number, for `matchTicketArg` to choose from. The commands
+   * that reach a closed ticket (`drop`, the periscope ones) cannot look in the
+   * open set.
+   */
+  async ticketsNamed(num: string): Promise<Ticket[]> {
+    const n = String(Number.parseInt(num, 10));
+    const byKey = await this.ticketsByNumbers([num]);
+    const tagged = {
+      combinator: 'OR',
+      conditions: [...new Set([n, n.padStart(3, '0')])].map((v) => ({ columnName: this.contract.columns.tag, operator: 'LIKE', value: `%-${v}` })),
+    };
+    let byTag: Ticket[] = [];
+    try {
+      byTag = await this.listAll<Ticket>(this.models.issues, 'tickets by tag', JSON.stringify(tagged));
+    } catch (e) {
+      // A board with no tag column refuses the filter. Any other failure is
+      // thrown: matching on `issue_id` alone could pick an unrelated ticket.
+      if (!(e instanceof TablationApiError && e.status === 400)) throw e;
+    }
+    return [...new Map([...byKey, ...byTag].map((t) => [t.id, t])).values()];
+  }
+
   async draftTickets(): Promise<Ticket[]> {
     return this.ticketsByIn(this.contract.columns.status, [this.contract.statuses.draft]);
   }

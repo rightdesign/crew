@@ -70,7 +70,7 @@ export interface PeriscopeUpArgs {
   repo: string;
   /** Absent: prompted for in a terminal, else `<repo>, <date>`. */
   topic?: string;
-  /** `--issue NNN`: periscope an existing ticket instead of filing a draft (digits only). */
+  /** `--issue NNN`: periscope an existing ticket instead of filing a draft. As typed: a tag or a number. */
   issue?: string;
   isolate: boolean;
   host?: string;
@@ -108,9 +108,8 @@ export function parsePeriscopeUpArgs(
   let issue: string | undefined;
   if (flags.issue !== undefined) {
     if (topic) throw new PeriscopeError(`--issue and --topic cannot be combined: --issue periscopes a ticket that already exists\n${usage}`);
-    const m = /^(?:[A-Za-z]+-)?(\d+)$/.exec(flags.issue.trim());
-    if (!m) throw new PeriscopeError(`"${flags.issue}" is not a ticket number\n${usage}`);
-    issue = String(Number.parseInt(m[1]!, 10));
+    issue = flags.issue.trim();
+    if (!/^(?:[A-Za-z]+-)?\d+$/.test(issue)) throw new PeriscopeError(`"${flags.issue}" is not a ticket number\n${usage}`);
   }
   return {
     ...(rest.length === 2 ? { route: rest[0] } : {}),
@@ -179,8 +178,8 @@ export interface ExistingTicket extends DraftTicket {
 
 /** What `--issue` needs beyond the draft path. Absent when the caller supports only drafts. */
 export interface ExistingDeps {
-  /** The ticket with this number on the route's tracker, or undefined. */
-  load(number: string): Promise<ExistingTicket | undefined>;
+  /** The ticket `arg` (a tag or a number) names on the route's tracker, or undefined. */
+  load(arg: string): Promise<ExistingTicket | undefined>;
   /** The repository the command names; a ticket of another repository is refused. */
   repoId: string | null;
   repoName: string;
@@ -341,7 +340,7 @@ export async function runPeriscopeUp(d: PeriscopeDeps, args: PeriscopeUpArgs): P
   if (args.issue) {
     if (!ex) throw new PeriscopeError('--issue is not supported here');
     prior = await ex.load(args.issue);
-    if (!prior) throw new PeriscopeError(`no ticket numbered ${args.issue} on this route`);
+    if (!prior) throw new PeriscopeError(`no ticket numbered ${args.issue} on this route — pass the full tag, as the digest shows it`);
     await assertNoLivePeriscope(ex, prior, args.issue);
     const refused = await existingRefusal(ex, prior);
     if (refused) throw new PeriscopeError(refused);
@@ -508,8 +507,8 @@ export async function runPeriscopeUp(d: PeriscopeDeps, args: PeriscopeUpArgs): P
 
 export interface PeriscopeDownArgs {
   route?: string;
-  /** The ticket number, digits only; absent when the working directory is the periscope's worktree. */
-  number?: string;
+  /** As typed: a tag or a number. Absent: the periscope holding the working directory. */
+  ticket?: string;
   mode: 'keep' | 'discard';
   allowEmpty: boolean;
   json: boolean;
@@ -528,11 +527,11 @@ export function parsePeriscopeDownArgs(
   const rest = positional.slice(2);   // [periscope, down|end, ...]
   if (rest.length > 2) throw new PeriscopeError(usage);
   if (flags.keep === flags.discard) throw new PeriscopeError(`pass exactly one of --keep or --discard\n${usage}`);
-  const m = rest.length === 0 ? null : /^(?:[A-Za-z]+-)?(\d+)$/.exec(rest[rest.length - 1]!);
-  if (rest.length > 0 && !m) throw new PeriscopeError(`"${rest[rest.length - 1]}" is not a ticket number\n${usage}`);
+  const ticket = rest.at(-1);
+  if (ticket !== undefined && !/^(?:[A-Za-z]+-)?\d+$/.test(ticket)) throw new PeriscopeError(`"${rest[rest.length - 1]}" is not a ticket number\n${usage}`);
   return {
     ...(rest.length === 2 ? { route: rest[0] } : {}),
-    ...(m ? { number: m[1]! } : {}),
+    ...(ticket !== undefined ? { ticket } : {}),
     mode: flags.keep ? 'keep' : 'discard',
     allowEmpty: flags.allowEmpty,
     json: flags.json,
@@ -568,8 +567,8 @@ export function rowForCwd(rows: PeriscopeRowInfo[], cwd: string): PeriscopeRowIn
 export interface ChangedFile { path: string; added: number; removed: number }
 
 export interface PeriscopeDownDeps {
-  /** This ship's row(s) for the ticket number, any state, newest first. */
-  rowsForTicket(number: string): Promise<PeriscopeRowInfo[]>;
+  /** This ship's row(s) for the named ticket, any state, newest first. */
+  rowsForTicket(ticket: string): Promise<PeriscopeRowInfo[]>;
   /** Uncommitted changes in the worktree. */
   hasChanges(worktree: string): boolean;
   /** Stages and commits everything with `message`. */
@@ -645,9 +644,9 @@ function forgetLocal(d: PeriscopeDownDeps, ticketRecordId: string): void {
   try { d.forgetLocal?.(ticketRecordId); } catch (e) { d.say('warn', `could not remove the local periscope record: ${(e as Error).message}`); }
 }
 
-export async function runPeriscopeDown(d: PeriscopeDownDeps, args: PeriscopeDownArgs & { number: string }): Promise<PeriscopeDownResult> {
-  const rows = await d.rowsForTicket(args.number);
-  if (rows.length === 0) throw new PeriscopeError(`no periscope for ticket ${args.number} on this ship`);
+export async function runPeriscopeDown(d: PeriscopeDownDeps, args: PeriscopeDownArgs & { ticket: string }): Promise<PeriscopeDownResult> {
+  const rows = await d.rowsForTicket(args.ticket);
+  if (rows.length === 0) throw new PeriscopeError(`no periscope for ticket ${args.ticket} on this ship`);
   const row = rows.find((r) => r.state === 'live');
   if (!row) {
     const done = rows[0]!;

@@ -52,6 +52,13 @@ export class FakeTracker {
     return this;
   }
 
+  /** The columns `GET /api/data-models/<id>` reports for a model; models without them answer as before. */
+  private schemas = new Map<string, string[]>();
+  schema(model: string, columns: string[]): this {
+    this.schemas.set(model, columns);
+    return this;
+  }
+
   table(id: string, rows: Row[]): this {
     this.tables.set(id, rows.map((r) => ({ ...r })));
     return this;
@@ -78,6 +85,11 @@ export class FakeTracker {
       const model = parts[2] ?? '';
       const rows = this.tables.get(model);
       if (!rows) return send(404, { message: `no such model ${model}` });
+
+      const columns = this.schemas.get(model);
+      if (req.method === 'GET' && parts.length === 3 && columns) {
+        return send(200, { id: model, fields: columns.map((columnName) => ({ columnName })) });
+      }
 
       if (req.method === 'GET' && (parts[3] === 'events' || parts[5] === 'events')) {
         // The live route's row shape (`record_id`, `event_type`, `message`, `occurred_at`),
@@ -113,6 +125,8 @@ export class FakeTracker {
             if (n.operator === 'IN') return (n.value as unknown[]).includes(v);
             if (n.operator === 'NOT_IN') return !(n.value as unknown[]).includes(v);
             if (n.operator === 'EQ') return v === n.value;
+            // Only the leading-wildcard form (`%-12`) the crew sends.
+            if (n.operator === 'LIKE') return typeof v === 'string' && v.endsWith(String(n.value).replace(/^%/, ''));
             if (n.operator === 'GTE') return String(v) >= String(n.value);
             if (n.operator === 'IS_NULL') return v === null || v === undefined;
             if (n.operator === 'IS_NOT_NULL') return v !== null && v !== undefined;

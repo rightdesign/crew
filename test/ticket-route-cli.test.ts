@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CREW, CREW_ENV } from './helpers/crew-bin.ts';
@@ -25,7 +25,7 @@ function checkout(home: string, name: string): string {
 
 type TicketRow = { id: string; issue_id: string; issue_tag?: string; status?: string; assignee_id?: string };
 
-async function ship(tickets: Array<TicketRow[]>) {
+async function ship(tickets: Array<TicketRow[]>, periscopes: Array<{ ticket: string; worktree: string }> = []) {
   const home = mkdtempSync(join(tmpdir(), 'crew-ticket-route-'));
   mkdirSync(join(home, 'state'));
   writeFileSync(join(home, '.env'), 'KEY=k\n');
@@ -34,7 +34,10 @@ async function ship(tickets: Array<TicketRow[]>) {
   for (const [i, rows] of tickets.entries()) {
     const t = new FakeTracker()
       .table('i', rows.map((r) => ({ status: 'in_progress', updated_at: '2026-12-01T00:00:00Z', ...r })))
-      .table('c', []).table('w', []).table('q', []).table('a', []);
+      .table('c', []).table('w', []).table('q', []).table('a', [])
+      .table('s', [{ id: 'ship1', name: 'Test Ship' }])
+      .table('p', i > 0 ? [] : periscopes.map((p, n) => ({ id: `per${n}`, ship_id: 'ship1', issue_id: p.ticket, state: 'live', worktree: join(home, p.worktree) })))
+      .schema('i', ['issue_id', 'issue_tag']).schema('c', []).schema('s', []).schema('p', ['issue_id', 'state']);
     await t.start();
     trackers.push(t);
     routes.push(`  - route: r${i}/issues
@@ -48,6 +51,8 @@ async function ship(tickets: Array<TicketRow[]>) {
       models: { issues: i, comments: c, crew: w }
       seats: { dev: d, design: g, qa: q }
       operator: o
+      shipsModelId: s
+      periscopesModelId: p
       questionsModelId: q
       answersModelId: a
 `);
@@ -70,7 +75,12 @@ ${routes.join('')}`);
     const [code] = (await once(child, 'close')) as [number | null];
     return { code, out };
   };
-  return { trackers, run, stop: () => Promise.all(trackers.map((t) => t.stop())) };
+  /** Cuts `<home>/<name>` as a worktree of the first route's checkout. */
+  const worktree = (name: string) => {
+    git(join(home, 'repo0'), 'worktree', 'add', '-q', '-b', name, join(home, name));
+    return join(home, name);
+  };
+  return { home, trackers, run, worktree, stop: () => Promise.all(trackers.map((t) => t.stop())) };
 }
 
 test('footprint with no route finds the ticket on whichever route has it', async () => {
@@ -197,4 +207,157 @@ test('a ticket that is not found is reported as typed, without pointing at docto
       }
     } finally { await s.stop(); }
   }
+});
+
+// CREW-4380: `drop` removes a worktree, so on a board whose tag numbers differ it must not go by the typed digits.
+for (const arg of ['TABL-12', '12']) {
+  for (const own of ['repo0-tabl-12', 'repo0-issue-900']) {
+    test(`drop ${arg} removes the ticket's own worktree (${own}), closed or not`, async () => {
+      const s = await ship([[{ ...TAGGED, status: 'closed_deployed' }]]);
+      try {
+        const wt = s.worktree(own);
+        const r = await s.run('drop', 'r0/issues', arg);
+        assert.equal(r.code, 0, r.out);
+        assert.equal(existsSync(wt), false, r.out);
+      } finally { await s.stop(); }
+    });
+  }
+}
+
+test('drop never takes the worktree of the ticket whose issue_id holds the tag number', async () => {
+  const s = await ship([[TAGGED]]);
+  try {
+    const other = s.worktree('repo0-issue-12');
+    for (const arg of ['TABL-12', '12']) {
+      const r = await s.run('drop', 'r0/issues', arg);
+      assert.equal(r.code, 2, r.out);
+      assert.match(r.out, /no worktree for TABL-12/);
+    }
+    assert.equal(existsSync(other), true);
+  } finally { await s.stop(); }
+});
+
+// QA bounce: the ticket's own two numbers agreeing says nothing about another ticket's tag carrying that number.
+const AGREEING = { id: 'a', issue_id: 'ISSUE-50', issue_tag: 'ZED-50' };
+const BORROWED = { id: 'b', issue_id: 'ISSUE-900', issue_tag: 'ABC-50' };
+
+test('drop by tag leaves the worktree of another ticket whose tag carries the same number', async () => {
+  const s = await ship([[AGREEING, BORROWED]]);
+  try {
+    const other = s.worktree('repo0-abc-50');
+    const alone = await s.run('drop', 'r0/issues', 'ZED-50');
+    assert.equal(alone.code, 2, alone.out);
+    assert.match(alone.out, /no worktree for ZED-50/);
+    assert.equal(existsSync(other), true);
+    const own = s.worktree('repo0-zed-50');
+    const both = await s.run('drop', 'r0/issues', 'ZED-50');
+    assert.equal(both.code, 0, both.out);
+    assert.deepEqual([existsSync(own), existsSync(other)], [false, true], both.out);
+  } finally { await s.stop(); }
+});
+
+test('drop still takes a worktree named only by a number no other ticket carries', async () => {
+  const s = await ship([[AGREEING]]);
+  try {
+    const wt = s.worktree('repo0-old-50');
+    const r = await s.run('drop', 'r0/issues', 'ZED-50');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(existsSync(wt), false, r.out);
+  } finally { await s.stop(); }
+});
+
+test('periscope down by number ignores the board of a route with no periscope', async () => {
+  const s = await ship([[TAGGED], [AGREEING, { ...BORROWED, issue_tag: 'ABC-12' }, { id: 'c', issue_id: 'ISSUE-12', issue_tag: 'ZED-12' }]],
+    [{ ticket: 't0', worktree: 'repo0-tabl-12' }]);
+  try {
+    const r = await s.run('periscope', 'down', '12', '--keep', '--dry-run');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /would end the periscope for TABL-12/);
+  } finally { await s.stop(); }
+});
+
+test('drop refuses an ambiguous bare number and an unknown tag, removing nothing', async () => {
+  const s = await ship([[TAGGED, { id: 't1', issue_id: 'ISSUE-12', issue_tag: 'TABL-55', status: 'closed_deployed' }]]);
+  try {
+    const trees = [s.worktree('repo0-issue-12'), s.worktree('repo0-tabl-12')];
+    const both = await s.run('drop', 'r0/issues', '12');
+    assert.equal(both.code, 2, both.out);
+    assert.match(both.out, /TABL-12 \(ISSUE-900\)/);
+    assert.match(both.out, /TABL-55 \(ISSUE-12\)/);
+    const unknown = await s.run('drop', 'r0/issues', 'CREW-12');
+    assert.equal(unknown.code, 2, unknown.out);
+    assert.match(unknown.out, /CREW-12 \(issue_tag CREW-12\)/);
+    assert.deepEqual(trees.map((t) => existsSync(t)), [true, true]);
+  } finally { await s.stop(); }
+});
+
+test('drop refuses a draft named by its tag', async () => {
+  const s = await ship([[{ ...TAGGED, status: 'draft' }]]);
+  try {
+    const wt = s.worktree('repo0-tabl-12');
+    const r = await s.run('drop', 'r0/issues', 'TABL-12');
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /periscope down TABL-12/);
+    assert.equal(existsSync(wt), true);
+  } finally { await s.stop(); }
+});
+
+test('drop with the board unreachable goes by number, and by the whole tag for a tag', async () => {
+  const s = await ship([[]]);
+  try {
+    const numbered = s.worktree('repo0-issue-12');
+    await s.trackers[0]!.stop();
+    const tag = await s.run('drop', 'r0/issues', 'TABL-12');
+    assert.equal(tag.code, 2, tag.out);
+    assert.equal(existsSync(numbered), true);
+    const bare = await s.run('drop', 'r0/issues', '12');
+    assert.equal(bare.code, 0, bare.out);
+    assert.equal(existsSync(numbered), false);
+  } finally { await s.stop().catch(() => {}); }
+});
+
+for (const arg of ['TABL-12', '12']) {
+  test(`periscope down and --resume find the periscope by ${arg}`, async () => {
+    const s = await ship([[TAGGED]], [{ ticket: 't0', worktree: 'repo0-tabl-12' }]);
+    try {
+      const down = await s.run('periscope', 'down', arg, '--keep', '--dry-run');
+      assert.equal(down.code, 0, down.out);
+      assert.match(down.out, /would end the periscope for TABL-12/);
+      const resume = await s.run('periscope', 'up', '--resume', arg, '--dry-run');
+      assert.equal(resume.code, 0, resume.out);
+      assert.match(resume.out, /would rerun ports .*repo0-tabl-12/);
+    } finally { await s.stop(); }
+  });
+}
+
+test('periscope down and --resume refuse an ambiguous bare number', async () => {
+  const s = await ship(
+    [[TAGGED, { id: 't1', issue_id: 'ISSUE-12', issue_tag: 'TABL-55' }]],
+    [{ ticket: 't1', worktree: 'repo0-tabl-55' }],
+  );
+  try {
+    for (const cmd of [['down', '12', '--keep'], ['up', '--resume', '12']]) {
+      const r = await s.run('periscope', ...cmd, '--dry-run');
+      assert.equal(r.code, 1, r.out);
+      assert.match(r.out, /TABL-12 \(ISSUE-900\)/);
+      assert.match(r.out, /TABL-55 \(ISSUE-12\)/);
+    }
+    // The other ticket's periscope is not reached by this ticket's tag.
+    const mine = await s.run('periscope', 'down', 'TABL-12', '--keep', '--dry-run');
+    assert.equal(mine.code, 1, mine.out);
+    assert.match(mine.out, /no periscope for ticket TABL-12/);
+  } finally { await s.stop(); }
+});
+
+test('periscope up --issue takes the ticket the tag names', async () => {
+  const s = await ship([[TAGGED, { id: 't1', issue_id: 'ISSUE-12', issue_tag: 'TABL-55', status: 'closed_deployed' }]]);
+  try {
+    writeFileSync(join(s.home, 'repo0', '.crew.yaml'), 'version: 1\nhooks:\n  deploy: "true"\n  preview: echo http://localhost:1\n');
+    const r = await s.run('periscope', 'up', 'repo0', '--issue', 'TABL-12', '--assignee', 'd', '--dry-run');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /would hold TABL-12 /);
+    const both = await s.run('periscope', 'up', 'repo0', '--issue', '12', '--assignee', 'd', '--dry-run');
+    assert.equal(both.code, 1, both.out);
+    assert.match(both.out, /TABL-55 \(ISSUE-12\)/);
+  } finally { await s.stop(); }
 });
