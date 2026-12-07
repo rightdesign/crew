@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.10] — 2026-12-07
+
+- CREW-4376 Hooks, agents and `crew doctor` find Homebrew tools: `/opt/homebrew/bin` is on the runtime PATH when it exists, without listing it in `ship.extraPath`. Existing installs need no step; it applies when they run the new version.
+- A crew process stopped while recording a run no longer leaves that run unnoticed after restart (CREW-4378)
+
 ## [0.181.9] — 2026-12-07
 
 - CREW-4374 `crew worktree`, `footprint`, `ask` and `unassign` find a ticket by its display tag even when the tag's number differs from its `issue_id`, and refuse a bare number that names two tickets.
