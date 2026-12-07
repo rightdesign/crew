@@ -1955,18 +1955,21 @@ async function ciRelease(version: string, provider: CiProvider, timeout = 3) {
   writeFileSync(file, `${version}\n`);
   const { dir, repo } = projectWithRemote(CI_FILE_RELEASE(file, timeout), bare);
   const rec = attentionRecorder();
-  const t0 = Date.now();
   const out = await runRelease({
     cwd: dir, repo, contract: DEFAULT_CONTRACT, tickets: [T('ISSUE-7')], emit: emitter(), dryRun: false,
     ci: { provider, host: 'github.com', remote: 'acme/widgets' }, attention: rec.attention,
   });
-  return { out, rec, elapsed: Date.now() - t0, dir, file };
+  return { out, rec, dir, file };
 }
 
 test('a failed run for the release tag stops the wait and is reported, blocking', async () => {
-  const { out, rec, elapsed } = await ciRelease('1.2.3', fakeCi(() => ({ ok: true, runs: [run({})] })), 30);
+  const calls = { runs: 0 };
+  const { out, rec } = await ciRelease('1.2.3', fakeCi(() => ({ ok: true, runs: [run({})] }), calls), 30);
   assert.equal(out.confirmed, false);
-  assert.ok(elapsed < 10_000, 'did not wait out the 30s timeout');
+  // Not a wall-clock limit: the git work around the wait is slow on a loaded machine (CREW-4370).
+  assert.equal(calls.runs, 1, 'stopped on the first poll');
+  assert.ok(lines.some((l) => /failed — not waiting out the remaining \d+s/.test(l)));
+  assert.ok(!lines.some((l) => /not confirmed within/.test(l)), 'did not wait out the 30s timeout');
   assert.equal(out.ci?.blocking, true);
   assert.equal(out.ci?.failures[0]?.job, 'test');
   assert.equal(out.ci?.tag, 'v1.3.0');
