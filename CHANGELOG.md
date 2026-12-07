@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.9] — 2026-12-07
+
+- CREW-4374 `crew worktree`, `footprint`, `ask` and `unassign` find a ticket by its display tag even when the tag's number differs from its `issue_id`, and refuse a bare number that names two tickets.
+- CREW-4375 Sending a note to a live run, and reading its stream, now works on a ship whose route name has an organization prefix.
+
 ## [0.181.8] — 2026-12-07
 
 - No user-visible change: a release test no longer fails on a busy machine (CREW-4370)
