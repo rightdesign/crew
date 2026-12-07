@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.8] — 2026-12-07
+
+- No user-visible change: a release test no longer fails on a busy machine (CREW-4370)
+- When a release gate fails in a test suite with named projects, the failing test file is now read from the output and used to find the branch that broke it (CREW-4371)
+
 ## [0.181.7] — 2026-12-07
 
 - CREW-4365 The flaky-gate alert now quotes the failing blocks of the test output instead of its passing tail, and names the test file the runner reports.
