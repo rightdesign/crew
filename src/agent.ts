@@ -8,7 +8,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync, createWriteStream, openSync, closeSync, readSync, type WriteStream } from 'node:fs';
+import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync, createWriteStream, openSync, closeSync, readSync, renameSync, type WriteStream } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import { finished } from 'node:stream/promises';
 import type { StreamKindEvent } from './stream.ts';
@@ -817,11 +817,23 @@ export interface RunSidecar {
   acceptsInput?: boolean;
 }
 
+/**
+ * Replaces a run's `.pid` or `.meta.json` file whole (temp file, then rename).
+ * The daemon can be killed at any instant, and an in-place write cut between
+ * its truncate and its data leaves an empty file: an empty meta reads as a
+ * finished run and an empty sidecar as no run, so `orphanedStreams` would
+ * never reconcile it (CREW-4378).
+ */
+function replaceRunFile(path: string, data: string): void {
+  writeFileSync(`${path}.tmp`, data);
+  renameSync(`${path}.tmp`, path);
+}
+
 /** Merges fields into a run's sidecar; a missing or unwritable sidecar is not worth failing the run over. */
 function updateSidecar(streamPath: string, patch: Partial<RunSidecar>): void {
   const sc = readRunSidecar(streamPath);
   if (!sc) return;
-  try { writeFileSync(pidPathFor(streamPath), JSON.stringify({ ...sc, ...patch })); } catch { /* the finish path still has the row id in memory */ }
+  try { replaceRunFile(pidPathFor(streamPath), JSON.stringify({ ...sc, ...patch })); } catch { /* the finish path still has the row id in memory */ }
 }
 
 /** The sidecar path for a stream. */
@@ -1151,7 +1163,7 @@ function writeRunMeta(
   id: RunIdentity, startedAt: string, liveTicket: string | undefined, extra: Record<string, unknown>,
 ): void {
   try {
-    writeFileSync(`${id.streamPath}.meta.json`, JSON.stringify({
+    replaceRunFile(`${id.streamPath}.meta.json`, JSON.stringify({
       route: id.route, role: id.role, hint: id.ticket, ticket: liveTicket ?? id.ticket,
       startedAt, model: id.model,
       toolchain: id.toolchain, harness: id.harness, provider: id.provider,
@@ -1478,7 +1490,7 @@ function spawnPlanned(plan: AgentPlan, emit: Emitter, hintMoved?: HintMoved): Pr
         ...(plan.workspaceRunId ? { workspaceRunId: plan.workspaceRunId } : {}),
         ...(streamsInput(plan) && !promptDelivered && adapter.userMessageLine ? { acceptsInput: true } : {}),
       };
-      try { writeFileSync(pidPathFor(plan.streamPath), JSON.stringify(sidecar)); } catch { /* a run nobody can find again is no worse than before */ }
+      try { replaceRunFile(pidPathFor(plan.streamPath), JSON.stringify(sidecar)); } catch { /* a run nobody can find again is no worse than before */ }
     }
 
     // CREW-3038/3116: the run's Agent Log row goes up now, not at the end, so the platform shows the

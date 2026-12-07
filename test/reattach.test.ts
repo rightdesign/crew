@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, linkSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -111,6 +111,28 @@ test('an agent outlives the death of the process group that spawned it, and a la
   assert.equal(meta.exitCode, null);
   assert.equal(meta.numTurns, 3);
   assert.ok(lines.some((l) => l.includes('agent run finished')), lines.join('\n'));
+});
+
+test('the pid and meta sidecars are replaced whole, never rewritten in place', async (t) => {
+  // A daemon killed between the truncate and the write of an in-place rewrite
+  // leaves an empty file, and an unreadable sidecar hides the run from reconcile
+  // (CREW-4378). A hard link keeps the first version's inode: it only changes if
+  // the later write went into that same file.
+  const { restore } = mockFetch();
+  t.after(restore);
+  const r = rig();
+  const plan = { ...r.plan(), workspaceRunId: 'run-1' };   // a run id is what posts the row early
+  const run = spawnAgent(plan, r.emitter());
+  t.after(() => writeFileSync(r.go, ''));   // a failed assertion must not leave the agent lingering
+  const files = [pidPathFor(plan.streamPath), `${plan.streamPath}.meta.json`];
+  const first = files.map((f) => { linkSync(f, `${f}.first`); return readFileSync(f, 'utf8'); });
+  await until(() => readRunSidecar(plan.streamPath)?.agentLogRowId === 'log-1', 'the sidecar rewrite');
+  writeFileSync(r.go, '');
+  await run;
+  files.forEach((f, i) => {
+    assert.notEqual(readFileSync(f, 'utf8'), first[i], `${f} was rewritten`);
+    assert.equal(readFileSync(`${f}.first`, 'utf8'), first[i], `${f} was rewritten in place`);
+  });
 });
 
 test('a run found dead with no result is reported as interrupted: meta, event and Agent Log row', async (t) => {
