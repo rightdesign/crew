@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.7] — 2026-12-07
+
+- CREW-4365 The flaky-gate alert now quotes the failing blocks of the test output instead of its passing tail, and names the test file the runner reports.
+
 ## [0.181.6] — 2026-12-06
 
 - Epic statuses keep updating in a workspace with hundreds of epics; the epic sync no longer sends one oversized request (CREW-4304)
