@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.11] — 2026-12-07
+
+- CREW-4377 When a release gate fails, a test path printed relative to a monorepo package now matches the changed file it refers to; a path that could mean several files blames nobody.
+
 ## [0.181.10] — 2026-12-07
 
 - CREW-4376 Hooks, agents and `crew doctor` find Homebrew tools: `/opt/homebrew/bin` is on the runtime PATH when it exists, without listing it in `ship.extraPath`. Existing installs need no step; it applies when they run the new version.
