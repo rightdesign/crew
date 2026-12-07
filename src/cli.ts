@@ -88,7 +88,7 @@ import {
 import { runProvision, provisionOptionsFrom, realProvisionDeps, isManagedShipKind } from './provision.ts';
 import { collectDiagnostics } from './diagnostics.ts';
 import { schedulerLogFor } from './install.ts';
-import { crewInvocation, unitAbandonsAgents, installContext, planInstall, planUninstall, applyInstall, applyUninstall, detectSystemd, planDaemonControl, labelFor, systemUnitPathFor, pathFor, findOnPath, dockerPathProblem, COMMON_DOCKER_DIRS, clearForeignLaunchdUnits, removeAllLaunchdUnits, loadedCrewLabels, describeForeignLaunchdUnits, withUserBusEnv } from './install.ts';
+import { crewInvocation, unitAbandonsAgents, installContext, planInstall, planUninstall, applyInstall, applyUninstall, detectSystemd, planDaemonControl, labelFor, systemUnitPathFor, pathFor, findOnPath, dockerPathProblem, withHomebrewBin, COMMON_DOCKER_DIRS, clearForeignLaunchdUnits, removeAllLaunchdUnits, loadedCrewLabels, describeForeignLaunchdUnits, withUserBusEnv } from './install.ts';
 import { DEFAULT_RIGHT_OF_WAY_MINUTES, DEFAULT_ISOLATE_MAX_CANDIDATES, setRunningCrewVersion, REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, validateEffective, renderBranchName, effectiveBranchTemplate, usesLegacyPrefixDir, type ShipRepoSettings, type RepoConfig } from './repo-config.ts';
 import { runRelease, runFleetPasses, batchCapActive, batchCapEvent, BATCH_CAPPED_EVENT, BATCH_CAP_CLEARED_EVENT, selfRepairLine, summarizeOutcome, emitReleaseSummary, type RepoReleaseSummary, type RoutedReleaseSummary } from './release-run.ts';
 import { decideRelease, describeHeld, heldByBlockers, planReleasedBranches, releaseIdle, reportUnplaceable } from './release.ts';
@@ -947,6 +947,9 @@ try {
   }
   throw e;
 }
+// CREW-4376: hooks and agents inherit this process's PATH, which under a
+// scheduler is whatever the unit was written with.
+if (process.env.PATH) process.env.PATH = withHomebrewBin(process.env.PATH);
 // CREW-2783: `credential` is git calling us, so it answers before anything
 // else loads (nothing but stdout may be written), and `forge` needs no route.
 if (command === 'credential') {

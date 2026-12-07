@@ -284,7 +284,9 @@ OS keychain. You never copy an API key by hand.
 **On a first run** — a real terminal and no `crew.yaml` anywhere `crew` looks —
 `crew connect` is a wizard. It asks for the ship name (default: the hostname),
 confirms the `claude` it found on your `PATH` (or asks for one), works out
-`ship.extraPath` from where `node` and `pnpm` live, and asks whether this
+`ship.extraPath` from where `node` and `pnpm` live (Homebrew's
+`/opt/homebrew/bin` is on the scheduler `PATH` whether or not it is listed),
+and asks whether this
 machine should [host Passengers](/host-passengers). After signing in and
 resolving the workspace it writes `~/.config/crew/crew.yaml` (mode 0600) with
 the `ship:` block and the route, `enabled: false`, then prints what to do

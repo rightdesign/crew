@@ -204,11 +204,43 @@ export function schedulerLogFor(crewLog: string, job: InstallJob): string {
  * Exported so `crew doctor` checks the agent binary and git against the same
  * PATH the daemon actually gets, not the operator's interactive shell.
  */
-export function pathFor(ship: Ship): string {
-  const nodeBinDir = dirname(process.execPath);
-  const parts = [nodeBinDir];
+export function pathFor(ship: Ship, hasDir: DirCheck = isDirectory): string {
+  const parts = [dirname(process.execPath)];
   if (ship.extraPath) parts.push(ship.extraPath);
-  parts.push('/usr/bin', '/bin', '/usr/sbin', '/sbin');
+  parts.push(...SYSTEM_PATH_DIRS);
+  return withHomebrewBin(parts.join(':'), hasDir);
+}
+
+const SYSTEM_PATH_DIRS = ['/usr/bin', '/bin', '/usr/sbin', '/sbin'];
+
+/** Where Homebrew puts its tools on Apple silicon; no scheduler PATH has it by default. */
+export const HOMEBREW_BIN = '/opt/homebrew/bin';
+
+type DirCheck = (dir: string) => boolean;
+
+function isDirectory(dir: string): boolean {
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `searchPath` with Homebrew's directory ahead of the system directories (as in
+ * a login shell), when that directory exists and the PATH does not name it
+ * already (CREW-4376). Anything listed earlier, `ship.extraPath` included,
+ * still wins.
+ *
+ * Applied to this process's own PATH at startup as well as in `pathFor`: a unit
+ * carries the PATH it was written with, and hooks and agents inherit it from
+ * the daemon, so an existing install gets the directory without `crew install`.
+ */
+export function withHomebrewBin(searchPath: string, hasDir: DirCheck = isDirectory): string {
+  const parts = searchPath.split(':');
+  if (parts.some((p) => p.replace(/\/+$/, '') === HOMEBREW_BIN) || !hasDir(HOMEBREW_BIN)) return searchPath;
+  const system = parts.findIndex((p) => SYSTEM_PATH_DIRS.includes(p));
+  parts.splice(system < 0 ? parts.length : system, 0, HOMEBREW_BIN);
   return parts.join(':');
 }
 

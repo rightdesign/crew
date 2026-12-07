@@ -60,7 +60,10 @@ ship:
   #   gemini: { harness: gemini, bin: gemini, model: gemini-2.5-pro }
 
   # shell: bash                      # defaults per platform
-  extraPath: "/opt/homebrew/bin"     # prepended for hooks
+  # Directories hooks and agents need beyond node's own and the system's.
+  # /opt/homebrew/bin is added for you when it exists; list it only to give it
+  # priority over another entry here.
+  # extraPath: "/usr/local/bin"
   useNvm: true                       # source the repo's .nvmrc before hooks
   # stateDir: "state"                 # defaults to "state", relative to THIS file
   logFile: "/tmp/crew.log"           # give each runner its own file — a shared one interleaves

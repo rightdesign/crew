@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, chmodSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { unitAbandonsAgents, planInstall, planUninstall, planDaemonControl, INTERVAL_SECONDS, findOnPath, dockerPathProblem, pathFor } from '../src/install.ts';
+import { dirname, join } from 'node:path';
+import { unitAbandonsAgents, planInstall, planUninstall, planDaemonControl, INTERVAL_SECONDS, findOnPath, dockerPathProblem, pathFor, withHomebrewBin } from '../src/install.ts';
 import type { Ship } from '../src/config.ts';
 
 const ship = (over: Partial<Ship> = {}): Ship => ({
@@ -422,4 +422,34 @@ test('uninstall and daemon control follow the scope of the unit that was install
   const user = planUninstall(ship({ platform: 'linux' }), '/opt/crew', 'linux', true);
   assert.deepEqual(user.unloadCommands[0]!.slice(0, 2), ['systemctl', '--user']);
   assert.deepEqual(planDaemonControl('/opt/crew', 'linux', true).startCommand!.slice(0, 2), ['systemctl', '--user']);
+});
+
+// CREW-4376: Homebrew's directory is on the runtime PATH wherever it exists.
+const BREW = '/opt/homebrew/bin';
+const SYSTEM = '/usr/bin:/bin:/usr/sbin:/sbin';
+const node = dirname(process.execPath);
+const present = () => true;
+const absent = () => false;
+
+test('pathFor adds Homebrew after extraPath and ahead of the system directories', () => {
+  assert.equal(pathFor(ship(), present), `${node}:${BREW}:${SYSTEM}`);
+  assert.equal(pathFor(ship({ extraPath: '/x/bin' }), present), `${node}:/x/bin:${BREW}:${SYSTEM}`);
+});
+
+test('pathFor leaves the PATH unchanged where Homebrew\'s directory does not exist', () => {
+  assert.equal(pathFor(ship(), absent), `${node}:${SYSTEM}`);
+  assert.equal(pathFor(ship({ extraPath: '/x/bin' }), absent), `${node}:/x/bin:${SYSTEM}`);
+});
+
+test('pathFor lists Homebrew once, where extraPath puts it', () => {
+  assert.equal(pathFor(ship({ extraPath: `${BREW}:/x/bin` }), present), `${node}:${BREW}:/x/bin:${SYSTEM}`);
+  assert.equal(pathFor(ship({ extraPath: `${BREW}/:/x/bin` }), present), `${node}:${BREW}/:/x/bin:${SYSTEM}`);
+});
+
+test('withHomebrewBin brings the PATH of an already-installed unit up to what pathFor gives', () => {
+  const installed = `${node}:/x/bin:${SYSTEM}`;
+  assert.equal(withHomebrewBin(installed, present), pathFor(ship({ extraPath: '/x/bin' }), present));
+  assert.equal(withHomebrewBin(installed, absent), installed);
+  assert.equal(withHomebrewBin(`/a:${BREW}:/usr/bin`, present), `/a:${BREW}:/usr/bin`);
+  assert.equal(withHomebrewBin('/a', present), `/a:${BREW}`);
 });
