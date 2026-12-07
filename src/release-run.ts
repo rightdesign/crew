@@ -28,7 +28,9 @@ import {
 import type { EffectiveRepoConfig } from './repo-config.ts';
 import { branchPaths, planRightOfWay, type RightOfWayCandidate, type RightOfWayPlan } from './right-of-way.ts';
 import { hookLabel, versionFileProblem, DEFAULT_ISOLATE_MAX_CANDIDATES, DEFAULT_RIGHT_OF_WAY_MINUTES, REPO_CONFIG_FILENAMES } from './repo-config.ts';
-import { failingPaths, culpritByFiles, failureExcerpt, saveGateOutput, type BuildCulprit } from './build-failure.ts';
+import {
+  failingPaths, culpritByFiles, failureExcerpt, saveGateOutput, failingBlocks, reportedFailingFiles, type BuildCulprit,
+} from './build-failure.ts';
 import { locateBranchForTicket, materializeBranchForTicket } from './ticket-branch.ts';
 import { movedPastVerified } from './verified-tip.ts';
 import { runScript, resolveShell } from './shell.ts';
@@ -532,9 +534,9 @@ export const HOOK_NO_RETRY_EXIT_CODE = 86;
 export interface GateFlake {
   hook: 'test' | 'build';
   label: string;
-  /** The failing first run's output, trimmed to the failing part. */
+  /** The failing blocks of the first run's output (`failingBlocks`). */
   tail: string;
-  /** Repo-relative files the failing output names. */
+  /** Files the test runner reports as failing, else those the output names. */
   files: string[];
 }
 
@@ -560,7 +562,7 @@ async function rerunOnce(
   o.emit.warn(`${name} gate passed on the rerun — treating the first failure as a flake and going on`);
   (o.flakeLog ??= []).push({
     hook: name, label: hookLabel(o.repo, name),
-    tail: lastLines(first.output, HOOK_FAILURE_TAIL_LINES), files: failingPaths(first.output, o.cwd),
+    tail: failingBlocks(first.output, o.cwd, HOOK_FAILURE_TAIL_LINES), files: reportedFailingFiles(first.output, o.cwd),
   });
   return again;
 }

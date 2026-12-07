@@ -127,6 +127,85 @@ export function failureExcerpt(output: string, paths: readonly string[], tailLin
   return { text: out.join('\n'), pathCentered: true };
 }
 
+/** vitest names the test file that was running when an unhandled error was thrown. */
+const ORIGINATED_IN = /This error originated in "([^"]+)" test file/;
+
+/**
+ * `FAIL` and whatever precedes the test file's path: a vitest project name,
+ * printed as `|logic|`, or as a padded `logic` when color is on.
+ */
+const PROJECT_BADGE = /^\s*FAIL\s.*?(?=\S+\.[cm]?[jt]sx?(?:\s|$))/;
+
+/**
+ * The files to name as failing in an alert: what the test runner itself reports
+ * (vitest's originating test file, `FAIL path`), so a stack frame in a source
+ * file is not presented as the failing test (CREW-4365). Output with neither
+ * (tsc, eslint, a bundler) falls back to `failingPaths`.
+ */
+export function reportedFailingFiles(output: string, cwd: string): string[] {
+  const reported = stripAnsi(output).split('\n').flatMap((l) => {
+    const origin = ORIGINATED_IN.exec(l);
+    if (origin) return [`FAIL ${origin[1]}`];
+    return /^\s*FAIL\s/.test(l) ? [l.replace(PROJECT_BADGE, 'FAIL ')] : [];
+  });
+  const files = failingPaths(reported.join('\n'), cwd);
+  return files.length ? files : failingPaths(output, cwd);
+}
+
+/** A line that opens a failing test's report: vitest/jest `FAIL`, jest `●`, node:test `✖` / `not ok`. */
+const FAIL_HEADER = /^\s*(?:FAIL\s|●\s|✖\s|not ok\b)/;
+const UNHANDLED_HEADER = /\bUnhandled Errors\b/;
+const PNPM_FAIL = /ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL/;
+/** vitest's closing counts, which say an otherwise passing run had errors. */
+const VITEST_COUNTS = /^\s*(?:Test Files|Tests|Errors)\s+\d/;
+/** Lines quoted from the start of the unhandled-errors section and of each failing test. */
+const UNHANDLED_LINES = 15;
+const FAIL_BLOCK_LINES = 9;
+
+/**
+ * The failing parts of a gate hook's output, wherever they are in it (CREW-4365):
+ * vitest's unhandled-errors section, the first few failing-test blocks and
+ * pnpm's first-fail line, each under its step marker. A multi-step hook goes on
+ * after a failed step, so its tail is usually passing tests. Output with none
+ * of these gets `failureExcerpt`.
+ */
+export function failingBlocks(output: string, cwd: string, tailLines: number): string {
+  const lines = stripAnsi(output).trimEnd().split('\n');
+  const keep = new Set<number>();
+  const stepEnd = (from: number): number => {
+    const next = lines.findIndex((l, k) => k > from && STEP_MARKER.test(l));
+    return next < 0 ? lines.length : next;
+  };
+  const quote = (from: number, count: number): void => {
+    for (let k = from; k < Math.min(stepEnd(from), from + count); k++) keep.add(k);
+    for (let k = from; k >= 0; k--) { if (STEP_MARKER.test(lines[k]!)) { keep.add(k); break; } }
+  };
+  let fails = 0;
+  lines.forEach((l, i) => {
+    if (UNHANDLED_HEADER.test(l)) {
+      quote(i, UNHANDLED_LINES);
+      for (let k = i; k < stepEnd(i); k++) {
+        if (ORIGINATED_IN.test(lines[k]!) || VITEST_COUNTS.test(lines[k]!)) keep.add(k);
+      }
+    } else if (FAIL_HEADER.test(l)) {
+      if (++fails <= EXCERPT_MATCHES) quote(i, FAIL_BLOCK_LINES);
+    } else if (PNPM_FAIL.test(l)) {
+      quote(i, 1);
+    }
+  });
+  if (!keep.size) return failureExcerpt(output, failingPaths(output, cwd), tailLines).text;
+  const out: string[] = [];
+  let prev = -1;
+  for (const k of [...keep].sort((a, b) => a - b)) {
+    if (out.length && k !== prev + 1) out.push('…');
+    out.push(lines[k]!);
+    prev = k;
+  }
+  const more = fails - EXCERPT_MATCHES;
+  if (more > 0) out.push(`… and ${more} more failing-test line${more === 1 ? '' : 's'}`);
+  return out.join('\n');
+}
+
 /**
  * Keep a failed gate run's whole output where a seat on this ship can read it.
  * Non-fatal: null when it cannot be written.

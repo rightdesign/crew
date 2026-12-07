@@ -12,6 +12,7 @@ import { Emitter } from '../src/events.ts';
 import {
   failingPaths, culpritByFiles, planBuildFailureBounce, applyBuildFailureBounce,
   buildFailureComment, BUILD_FAILURE_MARKER, failureExcerpt, recordedFailure, priorBuildFailures, failureComparison, escalationAlertDetail, priorFailureNote,
+  reportedFailingFiles, failingBlocks,
 } from '../src/build-failure.ts';
 import type { Ticket } from '../src/tracker.ts';
 
@@ -337,4 +338,75 @@ test('the escalation alert lets the lane push to the branch of the parked ticket
   assert.match(d, /does not count as held/);
   assert.match(d, /hand TABL-5 to QA/);
   assert.match(d, /close this alert/);
+});
+
+// CREW-4365: a passing run that vitest fails on an unhandled error, followed by later passing groups.
+const UNHANDLED = [
+  '--- frontend',
+  ...Array.from({ length: 30 }, (_, i) => ` ✓ src/ok${i}.test.ts (3 tests)`),
+  '⎯⎯⎯⎯⎯⎯ Unhandled Errors ⎯⎯⎯⎯⎯⎯',
+  '',
+  'Vitest caught 1 unhandled error during the test run.',
+  '⎯⎯⎯⎯⎯ Uncaught Exception ⎯⎯⎯⎯⎯',
+  'ReferenceError: window is not defined',
+  ' ❯ Timeout._onTimeout src/components/ViewDesigner.tsx:1122:24',
+  ...Array.from({ length: 40 }, (_, i) => ` ❯ frame${i} node:internal/timers`),
+  'This error originated in "src/components/ViewDesigner.multiselect.test.tsx" test file.',
+  '⎯⎯⎯⎯⎯⎯⎯⎯',
+  '',
+  ' Test Files  684 passed (684)',
+  '      Tests  5830 passed (5830)',
+  '     Errors  1 error',
+  '[ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL] @synthesis/frontend test: `vitest run`',
+  '--- docs',
+  ...Array.from({ length: 20 }, (_, i) => ` ✓ docs ${i}`),
+  ' Tests  8 passed (8)',
+].join('\n');
+
+test('reportedFailingFiles names the test file vitest reports, not a stack frame', () => {
+  assert.deepEqual(reportedFailingFiles(UNHANDLED, '/work/co'), ['src/components/ViewDesigner.multiselect.test.tsx']);
+});
+
+test('reportedFailingFiles falls back to failingPaths when no test runner names a file', () => {
+  assert.deepEqual(reportedFailingFiles('src/a.ts(1,2): error TS1005: x', '/work/co'), ['src/a.ts']);
+});
+
+test('failingBlocks quotes the unhandled error and the pnpm failure, not the passing tail', () => {
+  const out = failingBlocks(UNHANDLED, '/work/co', 15);
+  for (const want of [
+    '--- frontend', 'Unhandled Errors', 'ReferenceError: window is not defined',
+    'This error originated in "src/components/ViewDesigner.multiselect.test.tsx"',
+    'Errors  1 error', 'ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL',
+  ]) assert.ok(out.includes(want), `missing ${want}`);
+  assert.doesNotMatch(out, /docs 19|8 passed|ok29/);
+});
+
+test('failingBlocks quotes FAIL blocks that later groups pushed out of the tail', () => {
+  const out = failingBlocks(
+    ['--- backend', 'FAIL src/a.spec.ts', '  expected 1 to equal 2', ...Array.from({ length: 40 }, (_, i) => `ok ${i}`)].join('\n'),
+    '/work/co', 15,
+  );
+  assert.match(out, /--- backend\nFAIL src\/a\.spec\.ts\n {2}expected 1 to equal 2/);
+  assert.doesNotMatch(out, /ok 39/);
+});
+
+test('failingBlocks keeps the tail when nothing marks a failure', () => {
+  assert.equal(failingBlocks('a\nb\nc', '/work/co', 2), 'b\nc');
+});
+
+// vitest with named projects prints the project between FAIL and the path.
+const BADGED = [' FAIL  |logic| src/a.test.ts > throws from a source file', 'Error: kaboom', ' ❯ boom src/helper.ts:1:39'];
+
+test('reportedFailingFiles reads a FAIL line that carries a project badge', () => {
+  assert.deepEqual(reportedFailingFiles(BADGED.join('\n'), '/work/co'), ['src/a.test.ts']);
+});
+
+test('reportedFailingFiles names both a badged failure and an unhandled error origin', () => {
+  const output = [...BADGED, 'This error originated in "src/b.test.tsx" test file.'].join('\n');
+  assert.deepEqual(reportedFailingFiles(output, '/work/co').sort(), ['src/a.test.ts', 'src/b.test.tsx']);
+});
+
+test('reportedFailingFiles reads the color form of the project badge', () => {
+  const output = ['\u001b[41m FAIL \u001b[49m \u001b[30m\u001b[43m logic \u001b[49m\u001b[39m src/a.test.ts > x', ...BADGED.slice(1)].join('\n');
+  assert.deepEqual(reportedFailingFiles(output, '/work/co'), ['src/a.test.ts']);
 });
