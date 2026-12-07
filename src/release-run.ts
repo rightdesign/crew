@@ -29,7 +29,7 @@ import type { EffectiveRepoConfig } from './repo-config.ts';
 import { branchPaths, planRightOfWay, type RightOfWayCandidate, type RightOfWayPlan } from './right-of-way.ts';
 import { hookLabel, versionFileProblem, DEFAULT_ISOLATE_MAX_CANDIDATES, DEFAULT_RIGHT_OF_WAY_MINUTES, REPO_CONFIG_FILENAMES } from './repo-config.ts';
 import {
-  failingPaths, culpritByFiles, failureExcerpt, saveGateOutput, failingBlocks, reportedFailingFiles, type BuildCulprit,
+  failingPaths, culpritByFiles, filesNamed, failureExcerpt, saveGateOutput, failingBlocks, reportedFailingFiles, type BuildCulprit,
 } from './build-failure.ts';
 import { locateBranchForTicket, materializeBranchForTicket } from './ticket-branch.ts';
 import { movedPastVerified } from './verified-tip.ts';
@@ -1804,6 +1804,8 @@ async function isolateAndRetry(
   const cap = isolateCap(o);
   if (o.dryRun || !preMerge || applied.length < 1 || cap === 0) return null;
   const head = headSha(o.cwd);
+  // The files of the combined tree that failed, to resolve the paths it printed.
+  const tree = (gitOk(o.cwd, ['ls-tree', '-r', '--name-only', 'HEAD']) ?? '').split('\n').filter(Boolean);
 
   // 0. Does the hook fail on the base with none of the verified branches
   // merged? Then no branch broke it, and blaming one only sends a branch that
@@ -1824,7 +1826,7 @@ async function isolateAndRetry(
     const changed = (c: MergeCandidate): Set<string> => new Set(
       (gitOk(o.cwd, ['diff', '--name-only', `${preMerge}...${c.branch}`]) ?? '').split('\n').filter(Boolean),
     );
-    if (!culpritByFiles(applied.map((c) => ({ c, changed: changed(c) })), named)) {
+    if (!culpritByFiles(applied.map((c) => ({ c, changed: changed(c) })), named, tree)) {
       const { decision: smaller, left } = trimBatch(decision, cap);
       noteDeferred(o, left, 'shrunk', cap);
       for (const c of left) {
@@ -1844,7 +1846,7 @@ async function isolateAndRetry(
     ),
   }));
   const culprits: Array<{ c: MergeCandidate; how: 'files' | 'solo' | 'pair'; output: string; paths: string[]; sibling?: MergeCandidate }> = [];
-  const byFile = culpritByFiles(withFiles, failingPaths(output, o.cwd));
+  const byFile = culpritByFiles(withFiles, failingPaths(output, o.cwd), tree);
   if (byFile) {
     o.emit.warn(`${name} failed; its output names files only ${byFile.c.branch} changed — treating it as the culprit`, { ticket: byFile.c.ticket.issue_id });
     culprits.push({ c: byFile.c, how: 'files', output, paths: failingPaths(output, o.cwd) });
@@ -1897,7 +1899,7 @@ async function isolateAndRetry(
         pathCentered: ex.pathCentered, ...(logPath ? { outputPath: logPath } : {}),
         ...(tip ? { tip } : {}),
         failingFiles: x.paths,
-        inBranch: x.paths.length === 0 ? null : x.paths.some((p) => withFiles.find((w) => w.c === x.c)?.changed.has(p) ?? false),
+        inBranch: x.paths.length === 0 ? null : x.paths.some((p) => filesNamed(p, tree).some((f) => withFiles.find((w) => w.c === x.c)?.changed.has(f))),
         ...(x.sibling ? { sibling: { key: x.sibling.ticket.issue_tag ?? x.sibling.ticket.issue_id, branch: x.sibling.branch! } } : {}),
       };
     }), ...(retried.buildCulprits ?? [])],

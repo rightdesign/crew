@@ -78,15 +78,36 @@ export function failingPaths(output: string, cwd: string): string[] {
 }
 
 /**
- * The single candidate whose changed files include a file the failure names,
- * or null when none or several do (then the caller builds them one by one).
+ * The files of `tree` a printed path can mean: that path itself, or any file it
+ * is the tail of. A monorepo package's test runner prints paths relative to the
+ * package (`src/a.test.ts` for `apps/web/src/a.test.ts`), and nothing in the
+ * line says which package, so a same-named file at the repo root is no better a
+ * match than one inside a package (CREW-4377).
+ */
+export function filesNamed(path: string, tree: readonly string[]): string[] {
+  return tree.filter((f) => f === path || f.endsWith(`/${path}`));
+}
+
+/**
+ * The single candidate that changed a file the failure names, or null when none
+ * or several did (then the caller builds them one by one). `tree` lists the
+ * files of the tree that failed. A path that can mean several of them is not
+ * evidence for anyone, and a candidate that changed one of those also stops
+ * another from being blamed.
  */
 export function culpritByFiles<T extends { changed: ReadonlySet<string> }>(
-  candidates: readonly T[], paths: readonly string[],
+  candidates: readonly T[], paths: readonly string[], tree: readonly string[],
 ): T | null {
-  if (paths.length === 0) return null;
-  const hits = candidates.filter((c) => paths.some((p) => c.changed.has(p)));
-  return hits.length === 1 ? hits[0]! : null;
+  const named = new Set<T>();
+  const possible = new Set<T>();
+  for (const p of paths) {
+    const files = filesNamed(p, tree);
+    for (const c of candidates) {
+      if (files.some((f) => c.changed.has(f))) (files.length === 1 ? named : possible).add(c);
+    }
+  }
+  const [only] = named;
+  return named.size === 1 && [...possible].every((c) => c === only) ? only! : null;
 }
 
 

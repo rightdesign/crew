@@ -402,7 +402,10 @@ of holding the whole release:
 
 1. If the failing output names files (`path(line,col): error`, `path:line:col`,
    `FAIL path`) and exactly one merged branch changed one of them, that branch
-   is the culprit.
+   is the culprit. A path printed relative to a package (`src/a.test.ts` for
+   `apps/web/src/a.test.ts`) matches the file it is the tail of. A path that can
+   mean more than one file in the repository blames nobody, and a branch that
+   changed one of those files also keeps another from being blamed by name.
 2. Otherwise the crew bisects. The smallest merge-ordered prefix that fails ends
    at the owner (about log2 n gates for n branches). If the owner fails on its own
    it is the culprit. If not, it fails only beside an earlier branch: a second

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { StaleWriteError } from '@tablation/client';
@@ -168,10 +168,55 @@ test('failingPaths names the test file on a FAIL line with a vitest project badg
 
 test('culpritByFiles needs exactly one matching candidate', () => {
   const a = { changed: new Set(['x.ts']) }, b = { changed: new Set(['y.ts']) }, c = { changed: new Set(['x.ts']) };
-  assert.equal(culpritByFiles([a, b], ['x.ts']), a);
-  assert.equal(culpritByFiles([a, c], ['x.ts']), null);
-  assert.equal(culpritByFiles([a, b], ['z.ts']), null);
-  assert.equal(culpritByFiles([a, b], []), null);
+  const tree = ['x.ts', 'y.ts', 'z.ts'];
+  assert.equal(culpritByFiles([a, b], ['x.ts'], tree), a);
+  assert.equal(culpritByFiles([a, c], ['x.ts'], tree), null);
+  assert.equal(culpritByFiles([a, b], ['z.ts'], tree), null);
+  assert.equal(culpritByFiles([a, b], [], tree), null);
+});
+
+test('culpritByFiles matches a package-relative path to the one file it can mean (CREW-4377)', () => {
+  const a = { changed: new Set(['apps/web/src/a.test.ts']) }, b = { changed: new Set(['apps/api/src/b.ts']) };
+  const tree = ['apps/web/src/a.test.ts', 'apps/api/src/b.ts', 'apps/web/lib-src/a.test.ts'];
+  assert.equal(culpritByFiles([a, b], ['src/a.test.ts'], tree), a);
+});
+
+test('culpritByFiles blames nobody for a path that can mean several files (CREW-4377)', () => {
+  const tree = ['src/a.ts', 'apps/web/src/a.ts', 'apps/api/src/a.ts', 'apps/api/src/b.ts'];
+  const root = { changed: new Set(['src/a.ts']) }, web = { changed: new Set(['apps/web/src/a.ts']) };
+  const api = { changed: new Set(['apps/api/src/b.ts']) };
+  // a same-named file at the repo root is no better a match than a package's
+  assert.equal(culpritByFiles([root, api], ['src/a.ts'], tree), null);
+  assert.equal(culpritByFiles([web, api], ['src/a.ts'], tree), null);
+  // nor does another, unambiguous path outweigh it when it may be another branch's file
+  assert.equal(culpritByFiles([web, api], ['src/a.ts', 'src/b.ts'], tree), null);
+  // but an ambiguous path no other branch could own does not hide a clear one
+  assert.equal(culpritByFiles([root, api], ['src/b.ts', 'apps/web/src/a.ts'], tree), api);
+  assert.equal(culpritByFiles([api], ['src/a.ts', 'src/b.ts'], tree), api);
+});
+
+test('a package-relative test path blames the branch that changed that package file (CREW-4377)', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-bf-mono-'));
+  const g = (...a: string[]) => execFileSync('git', a, { cwd: dir, stdio: 'pipe' });
+  g('init', '-q', '-b', 'main');
+  g('config', 'user.email', 't@t'); g('config', 'user.name', 'T');
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'p', version: '1.0.0' }));
+  g('add', '.'); g('commit', '-qm', 'base'); g('tag', '-a', 'v1.0.0', '-m', 'r');
+  for (const n of ['7', '8']) {
+    g('checkout', '-qb', `issue-${n}`);
+    mkdirSync(join(dir, 'apps/web/src'), { recursive: true });
+    writeFileSync(join(dir, `apps/web/src/f${n}.test.ts`), n === '8' ? 'BAD' : 'ok');
+    g('add', '.'); g('commit', '-qm', `built ${n}\n\nChangelog: ISSUE-${n} did a thing\nBump: patch`);
+    g('checkout', '-q', 'main');
+  }
+  const build = 'if grep -qs BAD apps/web/src/*.ts; then echo " FAIL  |logic| src/f8.test.ts > adds"; exit 1; fi';
+  const yaml = `version: 1\nhooks:\n  test: exit 0\n  build: |\n    ${build}\n  deploy: exit 0\n`;
+  const repo = resolveRepoConfig(parseRepoConfig(yaml, '.crew.yaml'), undefined, dir);
+  const out = await runRelease({
+    cwd: dir, repo, contract: DEFAULT_CONTRACT, tickets: [T('ISSUE-7'), T('ISSUE-8')], emit: emitter(), dryRun: false,
+  });
+  assert.deepEqual(out.buildCulprits?.map((c) => [c.ticket.issue_id, c.how, c.inBranch]), [['ISSUE-8', 'files', true]]);
+  assert.deepEqual(out.merged.map((m) => m.ticket.issue_id), ['ISSUE-7']);
 });
 
 test('the hand-back clears the assignee, posts the tail, and respects a stale write', async () => {
