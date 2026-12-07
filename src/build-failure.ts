@@ -35,10 +35,19 @@ import { calloutHeader } from './callout.ts';
 /** A marker in the hand-back note, so a repeat is recognisable. */
 export const BUILD_FAILURE_MARKER = calloutHeader('CAUTION', 'Build Failure');
 
+const stripAnsi = (s: string): string => s.replace(/\u001b\[[0-9;]*m/g, '');
+
+/**
+ * `FAIL` and whatever precedes the test file's path: a vitest project name,
+ * printed as `|logic|`, or as a padded `logic` when color is on.
+ */
+const PROJECT_BADGE = /^\s*FAIL\s.*?(?=\S+\.[cm]?[jt]sx?(?:\s|$))/gm;
+
 /**
  * Repo-relative file paths named in a failing hook's output: tsc
  * (`path(line,col): error TS…`), tsc pretty / vite / eslint (`path:line:col`),
- * and jest/vitest/node:test (`FAIL path`, `✖ path`). Absolute paths under
+ * and jest/vitest/node:test (`FAIL path`, `✖ path`, and vitest's
+ * `FAIL  |project| path`, CREW-4371). Absolute paths under
  * `cwd` are made relative; anything else (a path outside the checkout, a
  * `node_modules` frame) is dropped.
  */
@@ -52,8 +61,9 @@ export function failingPaths(output: string, cwd: string): string[] {
     new RegExp(String.raw`(?:FAIL|✖|✕|not ok \d+ -)\s+(/?${dir}${ext})`, 'gm'),
   ];
   const root = cwd.endsWith('/') ? cwd : `${cwd}/`;
+  const text = stripAnsi(output).replace(PROJECT_BADGE, 'FAIL ');
   for (const re of patterns) {
-    for (const m of output.matchAll(re)) {
+    for (const m of text.matchAll(re)) {
       let p = m[1]!;
       if (p.startsWith('/')) {
         if (!p.startsWith(root)) continue;
@@ -88,8 +98,6 @@ const EXCERPT_MATCHES = 3;
 const EXCERPT_CLOSING = 5;
 /** A line a multi-step hook prints to open a step (`--- frontend lint`). */
 const STEP_MARKER = /^\s*(?:---+\s|===+\s|##\s)\S/;
-
-const stripAnsi = (s: string): string => s.replace(/\u001b\[[0-9;]*m/g, '');
 
 /**
  * The part of a failed hook's output a seat needs (CREW-3775). A multi-step
@@ -131,12 +139,6 @@ export function failureExcerpt(output: string, paths: readonly string[], tailLin
 const ORIGINATED_IN = /This error originated in "([^"]+)" test file/;
 
 /**
- * `FAIL` and whatever precedes the test file's path: a vitest project name,
- * printed as `|logic|`, or as a padded `logic` when color is on.
- */
-const PROJECT_BADGE = /^\s*FAIL\s.*?(?=\S+\.[cm]?[jt]sx?(?:\s|$))/;
-
-/**
  * The files to name as failing in an alert: what the test runner itself reports
  * (vitest's originating test file, `FAIL path`), so a stack frame in a source
  * file is not presented as the failing test (CREW-4365). Output with neither
@@ -146,7 +148,7 @@ export function reportedFailingFiles(output: string, cwd: string): string[] {
   const reported = stripAnsi(output).split('\n').flatMap((l) => {
     const origin = ORIGINATED_IN.exec(l);
     if (origin) return [`FAIL ${origin[1]}`];
-    return /^\s*FAIL\s/.test(l) ? [l.replace(PROJECT_BADGE, 'FAIL ')] : [];
+    return /^\s*FAIL\s/.test(l) ? [l] : [];
   });
   const files = failingPaths(reported.join('\n'), cwd);
   return files.length ? files : failingPaths(output, cwd);

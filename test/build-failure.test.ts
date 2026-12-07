@@ -153,6 +153,19 @@ test('failingPaths reads tsc, colon-style and test-runner output, relative to th
   );
 });
 
+test('failingPaths names the test file on a FAIL line with a vitest project badge (CREW-4371)', () => {
+  const out = [
+    ' FAIL  |logic| src/a.test.ts > adds',
+    ' FAIL  |my project| /work/co/src/b.test.tsx [ src/b.test.tsx ]',
+    '\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m \u001b[30m\u001b[43m dom \u001b[49m\u001b[39m src/c.test.ts\u001b[2m > \u001b[22mrenders',
+    ' ❯ src/frame.ts:3:1',
+  ].join('\n');
+  assert.deepEqual(
+    failingPaths(out, '/work/co').sort(),
+    ['src/a.test.ts', 'src/b.test.tsx', 'src/c.test.ts', 'src/frame.ts'],
+  );
+});
+
 test('culpritByFiles needs exactly one matching candidate', () => {
   const a = { changed: new Set(['x.ts']) }, b = { changed: new Set(['y.ts']) }, c = { changed: new Set(['x.ts']) };
   assert.equal(culpritByFiles([a, b], ['x.ts']), a);
