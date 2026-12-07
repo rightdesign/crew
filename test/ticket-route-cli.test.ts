@@ -23,7 +23,9 @@ function checkout(home: string, name: string): string {
   return dir;
 }
 
-async function ship(tickets: Array<Array<{ id: string; issue_id: string }>>) {
+type TicketRow = { id: string; issue_id: string; issue_tag?: string; status?: string; assignee_id?: string };
+
+async function ship(tickets: Array<TicketRow[]>) {
   const home = mkdtempSync(join(tmpdir(), 'crew-ticket-route-'));
   mkdirSync(join(home, 'state'));
   writeFileSync(join(home, '.env'), 'KEY=k\n');
@@ -31,8 +33,8 @@ async function ship(tickets: Array<Array<{ id: string; issue_id: string }>>) {
   const routes: string[] = [];
   for (const [i, rows] of tickets.entries()) {
     const t = new FakeTracker()
-      .table('i', rows.map((r) => ({ ...r, status: 'in_progress', updated_at: '2026-12-01T00:00:00Z' })))
-      .table('c', []).table('w', []);
+      .table('i', rows.map((r) => ({ status: 'in_progress', updated_at: '2026-12-01T00:00:00Z', ...r })))
+      .table('c', []).table('w', []).table('q', []).table('a', []);
     await t.start();
     trackers.push(t);
     routes.push(`  - route: r${i}/issues
@@ -46,6 +48,8 @@ async function ship(tickets: Array<Array<{ id: string; issue_id: string }>>) {
       models: { issues: i, comments: c, crew: w }
       seats: { dev: d, design: g, qa: q }
       operator: o
+      questionsModelId: q
+      answersModelId: a
 `);
   }
   const cfg = join(home, 'crew.yaml');
@@ -114,4 +118,83 @@ test('sync with no route syncs every route\'s checkout', async () => {
     assert.doesNotMatch(r.out, /name one/);
     assert.match(r.out, /2 base branch\(es\) checked/);
   } finally { await s.stop(); }
+});
+
+// CREW-4374: this board takes the tag's number from somewhere other than issue_id.
+const TAGGED = { id: 't0', issue_id: 'ISSUE-900', issue_tag: 'TABL-12', assignee_id: 'd' };
+/** Each affected command, spelled for one ticket argument. */
+const COMMANDS = (arg: string): string[][] => [
+  ['footprint', arg, 'src/a.ts', '--dry-run'],
+  ['ask', arg, '--question', 'Which way?', '--dry-run'],
+  ['unassign', 'r0/issues', arg, '--dry-run'],
+  ['worktree', arg, '--dry-run'],
+];
+
+for (const arg of ['TABL-12', '12']) {
+  test(`every ticket command finds a ticket by ${arg} when its issue_id number differs`, async () => {
+    const s = await ship([[TAGGED]]);
+    try {
+      for (const cmd of COMMANDS(arg)) {
+        const r = await s.run(...cmd);
+        assert.equal(r.code, 0, `${cmd.join(' ')}: ${r.out}`);
+        assert.match(r.out, /would /, cmd.join(' '));
+      }
+    } finally { await s.stop(); }
+  });
+}
+
+test('worktree finds a draft by its tag number', async () => {
+  const s = await ship([[{ ...TAGGED, status: 'draft' }]]);
+  try {
+    for (const arg of ['TABL-12', '12']) {
+      const r = await s.run('worktree', arg, '--dry-run');
+      assert.equal(r.code, 0, r.out);
+    }
+  } finally { await s.stop(); }
+});
+
+for (const other of ['in_progress', 'draft']) {
+  test(`a bare number matching one ticket by tag and another (${other}) by issue_id is refused`, async () => {
+    const s = await ship([[TAGGED, { id: 't1', issue_id: 'ISSUE-12', issue_tag: 'TABL-55', assignee_id: 'd', status: other }]]);
+    try {
+      // Drafts are only ever looked at by `worktree`.
+      const cmds = COMMANDS('12').filter((c) => other !== 'draft' || c[0] === 'worktree');
+      for (const cmd of cmds) {
+        const r = await s.run(...cmd.filter((a) => a !== '--dry-run'));
+        assert.equal(r.code, 2, `${cmd.join(' ')}: ${r.out}`);
+        assert.match(r.out, /TABL-12 \(ISSUE-900\)/, cmd.join(' '));
+        assert.match(r.out, /TABL-55 \(ISSUE-12\)/, cmd.join(' '));
+      }
+      assert.deepEqual(s.trackers[0]!.writes, []);
+      assert.deepEqual(s.trackers[0]!.events, []);
+    } finally { await s.stop(); }
+  });
+}
+
+test('an ambiguous bare number is refused on a ship with several routes too', async () => {
+  const s = await ship([[], [TAGGED, { id: 't1', issue_id: 'ISSUE-12' }]]);
+  try {
+    for (const cmd of [['footprint', '12'], ['worktree', '12']]) {
+      const r = await s.run(...cmd);
+      assert.equal(r.code, 2, r.out);
+      assert.match(r.out, /TABL-12 \(ISSUE-900\)/);
+    }
+    assert.deepEqual(s.trackers[1]!.events, []);
+  } finally { await s.stop(); }
+});
+
+test('a ticket that is not found is reported as typed, without pointing at doctor', async () => {
+  for (const routes of [[[TAGGED]], [[], [TAGGED]]]) {
+    const s = await ship(routes);
+    try {
+      const cmds = COMMANDS('CREW-12').filter((c) => routes.length === 1 || c[0] !== 'unassign');
+      for (const cmd of cmds) {
+        const r = await s.run(...cmd);
+        assert.equal(r.code, 2, `${cmd.join(' ')}: ${r.out}`);
+        assert.match(r.out, /CREW-12 \(issue_tag CREW-12\)/, cmd.join(' '));
+        assert.match(r.out, /full tag/, cmd.join(' '));
+        assert.doesNotMatch(r.out, /ISSUE-12|crew doctor/, cmd.join(' '));
+      }
+    } finally { await s.stop(); }
+  }
 });

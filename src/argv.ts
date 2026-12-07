@@ -62,7 +62,7 @@ export function splitWorktreeArgs(
  * wins regardless (the route's own default repo is the fallback).
  */
 export function pickWorktreeRoute(
-  ticketNumber: number,
+  tried: string,
   candidates: readonly { route: string; hit?: { repoId: string | null }; servedRepoIds: readonly string[] }[],
 ): { route: string } | { error: string } {
   for (const c of candidates) {
@@ -71,7 +71,7 @@ export function pickWorktreeRoute(
   const looked = candidates.map((c) => c.route).join(', ');
   const found = candidates.filter((c) => c.hit).map((c) => `${c.route} (repo ${c.hit?.repoId ?? 'none'})`);
   return {
-    error: `no open ticket ISSUE-${ticketNumber} served by this ship — looked on ${looked}` +
+    error: `no open ticket matching ${tried} served by this ship — looked on ${looked}` +
       (found.length ? `; found it only on ${found.join(', ')}, which has no checkout for its repo` : ''),
   };
 }
@@ -94,8 +94,9 @@ export function ticketCommandRoute(positional: readonly string[], routeNames: re
  * per board, and these commands write to the one they pick.
  */
 export function pickTicketRoute(
-  ticketNumber: number,
+  arg: string,
   candidates: readonly { route: string; hit?: { repoId: string | null }; servedRepoIds: readonly string[] }[],
+  tried: string = arg,
 ): { route: string } | { error: string } {
   const hits = candidates.filter((c) => c.hit);
   const served = hits.filter((c) => c.servedRepoIds.includes(c.hit?.repoId ?? ''));
@@ -103,8 +104,8 @@ export function pickTicketRoute(
   const names = (list: typeof candidates) => list.map((c) => c.route).join(', ');
   const [only] = best;
   if (only && best.length === 1) return { route: only.route };
-  if (!only) return { error: `no open ticket ISSUE-${ticketNumber} on any enabled route — looked on ${names(candidates)}` };
-  return { error: `ISSUE-${ticketNumber} is open on more than one route (${names(best)}) — name one before the ticket number` };
+  if (!only) return { error: `no open ticket matching ${tried} on any enabled route — looked on ${names(candidates)}` };
+  return { error: `${arg} is open on more than one route (${names(best)}) — name one before the ticket number` };
 }
 
 /**

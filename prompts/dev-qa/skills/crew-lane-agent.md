@@ -349,7 +349,8 @@ code; an Investigation may prototype as evidence, committed but never handed
 off. Fetch the `Question and Investigation Tickets` skill for the procedure
 before going further, and never change a ticket's `report_type` yourself.
 
-1. **Cut the worktree.** `crew worktree <number>` is the preferred route: it
+1. **Cut the worktree.** `crew worktree <tag>` (the ticket's tag as the digest
+   shows it, the same for `crew footprint` and `crew ask`) is the preferred route: it
    syncs, cuts from the remote branch when one exists and fresh from the
    remote base otherwise, reuses a clean existing worktree, and prints the
    path. It exits 1 and leaves the directory alone when the worktree holds
@@ -626,7 +627,7 @@ on data. There are two kinds, each written where the operator looks:
 
 **Also ask it as a record, when the app takes questions.** Before you post a
 stop comment that asks a person to decide or answer something, run
-`crew ask <ticket number> --question "<the question>" --role <your lane>`, with
+`crew ask <ticket tag> --question "<the question>" --role <your lane>`, with
 `--to <the park-to Crew row id>` when the park names a person, and one
 `--answer "<label> :: <detail>"` per proposed answer. It writes the question as
 a record the person can answer with one click. It is a no-op that says so when

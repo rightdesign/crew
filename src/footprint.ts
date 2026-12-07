@@ -223,7 +223,7 @@ export function footprintDigestSection(route: string, recorded: { ticket: string
 The crew keeps tickets that would change the same files from being built at the same time. When you pick up a ticket that has **no branch or worktree yet**, before you cut a worktree or change anything:
 
 1. Read the ticket and the code and list the repo-relative files you expect to change, including files you expect to create. A guess is fine; an empty list is allowed when you cannot tell.
-2. Run \`crew footprint ${route} <ticket number> <path>...\` (just \`crew footprint ${route} <ticket number>\` when a footprint is already recorded below). It records the list once, then checks it against the active work.
+2. Run \`crew footprint ${route} <ticket tag> <path>...\` (just \`crew footprint ${route} <ticket tag>\` when a footprint is already recorded below), with the tag as the digest shows it. It records the list once, then checks it against the active work.
 3. If it prints \`YIELD\`, stop there: set the ticket back to \`accepted\`, clear \`assignee_id\`, comment in one line that you declared a footprint and yielded, and end the run without a worktree. The crew parks the ticket as \`blocked\` and restores it when the tickets it waits for are released. If it prints \`PROCEED\`, or the command fails or is not available, go on: a ticket with no footprint simply runs.
 
 Footprints already recorded:

@@ -168,8 +168,8 @@ test('the digest shows what is recorded so a resumed run does not declare again;
   assert.match(footprintDigestSection('ws/proj', [{ ticket: 'CREW-7', paths: ['a.ts'] }]), /CREW-7: `a\.ts`/);
   assert.match(footprintDigestSection('ws/proj', []), /none recorded yet/);
   // CREW-4270: both printed forms name the route, so they run as written on any ship
-  assert.match(footprintDigestSection('ws/proj', []), /`crew footprint ws\/proj <ticket number> <path>\.\.\.`/);
-  assert.match(footprintDigestSection('ws/proj', []), /`crew footprint ws\/proj <ticket number>` when/);
+  assert.match(footprintDigestSection('ws/proj', []), /`crew footprint ws\/proj <ticket tag> <path>\.\.\.`/);
+  assert.match(footprintDigestSection('ws/proj', []), /`crew footprint ws\/proj <ticket tag>` when/);
   assert.match(footprintVerdictText('CREW-2', { waitingFor: ['CREW-1'], files: ['a'] }), /^YIELD CREW-2/);
   assert.match(footprintVerdictText('CREW-2', null), /^PROCEED/);
   assert.equal(describeFiles(['a', 'b'], 3), '`a`, `b`');

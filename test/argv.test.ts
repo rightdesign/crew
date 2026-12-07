@@ -33,22 +33,22 @@ test('pickWorktreeRoute chooses the route that has the ticket and serves its rep
     { route: 'a/issues', hit: undefined, servedRepoIds: ['r1'] },
     { route: 'b/issues', hit: { repoId: 'r2' }, servedRepoIds: ['r2'] },
   ];
-  assert.deepEqual(pickWorktreeRoute(7, two), { route: 'b/issues' });
+  assert.deepEqual(pickWorktreeRoute('7', two), { route: 'b/issues' });
   // ticket found, but no route serves its repo: names the repo and the routes
   const unserved = [
     { route: 'a/issues', hit: { repoId: 'rX' }, servedRepoIds: ['r1'] },
     { route: 'b/issues', hit: undefined, servedRepoIds: ['r2'] },
   ];
-  const err = pickWorktreeRoute(7, unserved);
+  const err = pickWorktreeRoute('7', unserved);
   assert.ok('error' in err);
   assert.match(err.error, /looked on a\/issues, b\/issues/);
   assert.match(err.error, /a\/issues \(repo rX\)/);
   // ticket on no route
-  const none = pickWorktreeRoute(7, [{ route: 'a/issues', hit: undefined, servedRepoIds: [] }]);
+  const none = pickWorktreeRoute('7', [{ route: 'a/issues', hit: undefined, servedRepoIds: [] }]);
   assert.ok('error' in none);
   assert.doesNotMatch(none.error, /found it only/);
   // single candidate takes its hit regardless of served repos
-  assert.deepEqual(pickWorktreeRoute(7, [{ route: 'a/issues', hit: { repoId: null }, servedRepoIds: [] }]), { route: 'a/issues' });
+  assert.deepEqual(pickWorktreeRoute('7', [{ route: 'a/issues', hit: { repoId: null }, servedRepoIds: [] }]), { route: 'a/issues' });
 });
 
 test('splitConnectArg keeps a colon in the workspace part and splits only on the first slash', () => {
@@ -101,15 +101,15 @@ test('pickTicketRoute takes the one route that has the ticket and refuses to gue
   const a = { route: 'a/issues', hit: { repoId: 'r1' }, servedRepoIds: ['r1'] };
   const b = { route: 'b/issues', hit: { repoId: 'r2' }, servedRepoIds: ['r2'] };
   const miss = { route: 'c/issues', hit: undefined, servedRepoIds: [] };
-  assert.deepEqual(pickTicketRoute(7, [miss, a]), { route: 'a/issues' });
+  assert.deepEqual(pickTicketRoute('7', [miss, a]), { route: 'a/issues' });
   // a ticket with no repo is still found: neither command needs a checkout
-  assert.deepEqual(pickTicketRoute(7, [miss, { ...a, hit: { repoId: null } }]), { route: 'a/issues' });
+  assert.deepEqual(pickTicketRoute('7', [miss, { ...a, hit: { repoId: null } }]), { route: 'a/issues' });
   // two hits: the one that serves the ticket's repo wins
-  assert.deepEqual(pickTicketRoute(7, [{ ...a, servedRepoIds: [] }, b]), { route: 'b/issues' });
-  const both = pickTicketRoute(7, [a, b]);
+  assert.deepEqual(pickTicketRoute('7', [{ ...a, servedRepoIds: [] }, b]), { route: 'b/issues' });
+  const both = pickTicketRoute('7', [a, b]);
   assert.ok('error' in both);
   assert.match(both.error, /more than one route \(a\/issues, b\/issues\)/);
-  const none = pickTicketRoute(7, [miss]);
+  const none = pickTicketRoute('7', [miss]);
   assert.ok('error' in none);
-  assert.match(none.error, /no open ticket ISSUE-7.*c\/issues/);
+  assert.match(none.error, /no open ticket matching 7.*c\/issues/);
 });

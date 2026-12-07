@@ -55,7 +55,7 @@ pass.
    rather than passing it.
 4. **Get the branch and read the diff.** The branch on the remote is what
    you test, and you never need the builder's worktree: cut your own with
-   `crew worktree <number>` (it prints the path), unless the builder's
+   `crew worktree <tag>` (the ticket's tag as the digest shows it; it prints the path), unless the builder's
    hand-off event (in the ticket's event log) says its ship kept a worktree and a server for you, in
    which case you may open that URL instead. Remove yours when you hand the
    ticket on. The digest's `branch` column reads `<name> (on <remote> only)`

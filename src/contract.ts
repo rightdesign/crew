@@ -25,8 +25,9 @@ export interface ContractColumns {
   /**
    * A per-project ticket key (`TABL-123`, `CREW-969`), where the workspace
    * has adopted one — ISSUE-969's Issue Tag. `key`'s own number is what is
-   * globally unique, so this is purely a display/branch-naming convenience,
-   * never how a ticket is looked up. A ticket whose row has no value in this
+   * globally unique. The tag is used for display and branch naming, and a
+   * ticket command accepts it as the ticket's name (CREW-4374); its number
+   * need not be the key's. A ticket whose row has no value in this
    * column (an older ticket, or a workspace that has not adopted the field)
    * reads as "no tag" at every call site, which falls back to plain
    * `issue-{number}` naming — exactly today's behaviour.

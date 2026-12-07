@@ -11,7 +11,10 @@ ride into every ticket cut from it). The digest's `worktree` and `branch`
 columns give this ticket's directory and branch — use them verbatim; the
 Environment section's worked example is illustrative only.
 
-## `crew worktree <number>` — the preferred route
+## `crew worktree <tag>` — the preferred route
+
+Pass the ticket's tag as the digest shows it. A bare number also works, but is
+refused when it names two tickets (one by tag, another by `issue_id`).
 
 It runs `crew sync` first, then:
 

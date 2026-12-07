@@ -649,6 +649,11 @@ export class Tracker {
     return out;
   }
 
+  /** Every draft ticket: what `openTickets` leaves out and `crew worktree` also accepts (CREW-4374). */
+  async draftTickets(): Promise<Ticket[]> {
+    return this.ticketsByIn(this.contract.columns.status, [this.contract.statuses.draft]);
+  }
+
   /**
    * Tickets by id, for blockers that have already closed and so are absent
    * from the open set. Bounded to the ids actually referenced.

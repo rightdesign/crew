@@ -35,6 +35,7 @@ import { hostname, homedir, userInfo } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { parse as parseYaml } from 'yaml';
 import { pickWorktreeRoute, positionalArgs, helpRequest, versionRequest, splitConnectArg, splitWorktreeArgs, commandHelpRequest, pickTicketRoute, ticketCommandRoute } from './argv.ts';
+import { ambiguousTicketMessage, matchTicketArg, triedSpellings } from './ticket-arg.ts';
 import {
   loadConfig, findConfigFile, findRoute, routeForDir, locateDir, resolveApiKey, hydrateApiKeys, reposOf, repoIdForName, shipWorktreePrefixFor,
   ticketsByRepo, configuredMembers, crewVersion, routeSlug,
@@ -2050,21 +2051,35 @@ async function resolvedRepos(c: typeof route, opts: { noTracker?: boolean } = {}
   return (await resolveRoute(c, opts)).settled;
 }
 
+/**
+ * CREW-4374: the ticket `arg` names among `tickets`, or undefined. Two tickets
+ * answering to it end the command before anything is written or cut.
+ */
+function namedTicket(command: string, arg: string, tickets: Ticket[], contract: Tracker['contract']): Ticket | undefined {
+  const found = matchTicketArg(arg, tickets, contract.columns);
+  if ('ambiguous' in found) die(command, ambiguousTicketMessage(arg, found.ambiguous, contract.columns), 'pass the full tag');
+  return 'ticket' in found ? found.ticket : undefined;
+}
+
+const FULL_TAG_HINT = 'pass the full tag, as the digest shows it';
+
 /** CREW-4270: the route of a ticket command that named none: the one enabled route whose board has the ticket. */
-async function routeForTicket(command: string, n: string): Promise<typeof route> {
+async function routeForTicket(command: string, arg: string): Promise<typeof route> {
   const enabled = cfg.routes.filter((r) => r.enabled);
   const looked: Parameters<typeof pickTicketRoute>[1][number][] = [];
+  let tried = arg;
   for (const cand of enabled) {
     const tr = new Tracker(cand, cfg.ship);
-    const hit = (await tr.openTickets()).find((t) => t[tr.contract.columns.key] === `ISSUE-${n}`);
+    tried = triedSpellings(arg, tr.contract.columns);
+    const hit = namedTicket(command, arg, await tr.openTickets(), tr.contract);
     looked.push({
       route: cand.route,
       hit: hit ? { repoId: (hit.repo_id as string | null | undefined) ?? null } : undefined,
       servedRepoIds: hit ? (await resolvedRepos(cand)).flatMap((r) => (r.id ? [r.id] : [])) : [],
     });
   }
-  const picked = pickTicketRoute(Number(n), looked);
-  if ('error' in picked) { die(command, picked.error, `\`${command} ROUTE ${n}\``); }
+  const picked = pickTicketRoute(arg, looked, tried);
+  if ('error' in picked) { die(command, picked.error, looked.some((l) => l.hit) ? `\`${command} ROUTE ${arg}\`` : FULL_TAG_HINT); }
   return enabled.find((r) => r.route === (picked as { route: string }).route) as typeof route;
 }
 
@@ -6197,12 +6212,14 @@ switch (command) {
     let ticketWt: Awaited<ReturnType<Tracker['openTickets']>>[number] | undefined;
     const lookedWt: { route: string; hit?: { repoId: string | null }; servedRepoIds: string[] }[] = [];
     const hitsWt = new Map<string, NonNullable<typeof ticketWt>>();
+    let triedWt = rawWt!;
     for (const cand of candidatesWt) {
       const tr = new Tracker(cand, cfg.ship);
       // A periscope's ticket is a draft (EPIC-077), which `openTickets` leaves out
-      // on purpose; look it up by number so its worktree is recognized here too.
-      const hit = (await tr.openTickets()).find((t) => t[tr.contract.columns.key] === `ISSUE-${nWt}`)
-        ?? (await tr.ticketsByNumbers([nWt])).find((t) => t[tr.contract.columns.key] === `ISSUE-${nWt}` && t[tr.contract.columns.status] === tr.contract.statuses.draft);
+      // on purpose; read the drafts too so its worktree is recognized here. Both
+      // together, so a draft sharing the number makes it ambiguous (CREW-4374).
+      triedWt = triedSpellings(rawWt!, tr.contract.columns);
+      const hit = namedTicket('crew worktree', rawWt!, [...await tr.openTickets(), ...await tr.draftTickets()], tr.contract);
       if (hit) hitsWt.set(cand.route, hit);
       lookedWt.push({
         route: cand.route,
@@ -6210,8 +6227,8 @@ switch (command) {
         servedRepoIds: hit ? (await resolvedRepos(cand)).flatMap((r) => (r.id ? [r.id] : [])) : [],
       });
     }
-    const pickedWt = pickWorktreeRoute(Number(nWt), lookedWt);
-    if ('error' in pickedWt) { die('crew worktree', pickedWt.error, '`crew doctor`'); }
+    const pickedWt = pickWorktreeRoute(triedWt, lookedWt);
+    if ('error' in pickedWt) { die('crew worktree', pickedWt.error, FULL_TAG_HINT); }
     const routeWt = candidatesWt.find((r) => r.route === pickedWt.route) ?? route;
     ticketWt = hitsWt.get(pickedWt.route);
     if (!ticketWt) process.exit(2);
@@ -6242,9 +6259,11 @@ switch (command) {
     // The path stays alone on stdout (callers `cd "$(crew worktree N)"`), so the paragraph goes to the log.
     if (pathWt && planIsUsable(planWt) && wantsCodeBridge(repoWt.config.hooks.intel)) {
       const shellWt = resolveShell(repoWt.config.shell ?? cfg.ship.shell);
+      // The lane's `code` bridge waits on the issue_id number, which the typed tag need not carry (CREW-4374).
+      const numberWt = /(\d+)$/.exec(ticketWt.issue_id)?.[1] ?? nWt;
       const paragraph = await startWorktreeIntel({
-        worktree: pathWt, route: routeWt.route, number: String(nWt), stateDir: cfg.ship.stateDir,
-        ticketTag: String(ticketWt.issue_tag ?? ticketWt.issue_id ?? `ISSUE-${nWt}`),
+        worktree: pathWt, route: routeWt.route, number: numberWt, stateDir: cfg.ship.stateDir,
+        ticketTag: displayKey(ticketWt),
         branch: planWt.branch ?? '', startupSeconds: cfg.ship.intelStartupSeconds,
         prepare: async (path) => {
           for (const f of repoWt.config.worktrees.copy) {
@@ -6261,7 +6280,7 @@ switch (command) {
           // CREW-2921: the `serena` flavor is crew's own managed service (CREW-2914), not a command to run.
           if (name === 'intel' && intelFlavor(script) === 'serena') {
             return startSerena(realSerenaDeps((bin) => !!findOnPath(bin, pathFor(cfg.ship)), { ...process.env, PATH: pathFor(cfg.ship) }), {
-              stateDir: cfg.ship.stateDir, route: routeWt.route, ticket: Number(nWt),
+              stateDir: cfg.ship.stateDir, route: routeWt.route, ticket: Number(numberWt),
               worktree: cwd, mainCheckout: repoWt.dir,
             });
           }
@@ -6685,15 +6704,11 @@ switch (command) {
     if (!n) { die('crew unassign', 'need a ticket number (326, ISSUE-326, or TABL-326)', '`crew unassign 326`'); }
     const tracker3 = new Tracker(route, cfg.ship);
     const c = tracker3.contract;
-    const key = `ISSUE-${n}`;
-    const open = await tracker3.openTickets();
-    const ticket = open.find((t) => t[c.columns.key] === key);
+    const ticket = namedTicket('crew unassign', rawUnassign!, await tracker3.openTickets(), c);
     if (!ticket) {
-      die('crew unassign', `no open ticket ${key} on ${route.route} (already resolved, or not this route's)`, '`crew inbox` to list open tickets');
+      die('crew unassign', `no open ticket matching ${triedSpellings(rawUnassign!, c.columns)} on ${route.route} (already resolved, or not this route's)`, FULL_TAG_HINT);
     }
-    // Found it — from here on, show its own project tag where it has one
-    // (ISSUE-969) rather than the bare `ISSUE-{n}` used to find it. `key`
-    // stays the lookup value above; `label` is purely for what a human reads.
+    // Found it — from here on, show its own project tag where it has one (ISSUE-969).
     const label = displayKey(ticket);
     if (!ticket[c.columns.assignee]) {
       process.stdout.write(`${label} already has no assignee\n`);
@@ -6708,7 +6723,7 @@ switch (command) {
       emit.emit(`cleared assignee on ${label} — back up for grabs next cycle`);
     } catch (e) {
       if (e instanceof StaleWriteError) {
-        die('crew unassign', `${label} changed on the board since it was read`, `\`crew unassign ${key}\` again`);
+        die('crew unassign', `${label} changed on the board since it was read`, `\`crew unassign ${label}\` again`);
       }
       throw e;
     }
@@ -6720,12 +6735,12 @@ switch (command) {
     // BEFORE posting its comment. A no-op (exit 0, nothing written) when the
     // app maps no questions part, so the lane skill can call it unconditionally.
     const argsA = positional.slice(1);
-    const nA = argsA.map(parseTicketNumber).find((x): x is string => x !== null);
+    const rawA = argsA.find((x) => parseTicketNumber(x) !== null);
     const usageA = '`crew ask 326 --question "Which way?" --answer "Option A :: Do A" --answer "Option B :: Do B" --to <crew row id>`';
-    if (!nA) { die('crew ask', 'need a ticket number (326, ISSUE-326, or TABL-326)', usageA); }
+    if (!rawA) { die('crew ask', 'need a ticket number (326, ISSUE-326, or TABL-326)', usageA); }
     const questionA = value('question');
     if (!questionA) { die('crew ask', 'need --question TEXT', usageA); }
-    if (!named && cfg.routes.length > 1) route = await routeForTicket('crew ask', nA);
+    if (!named && cfg.routes.length > 1) route = await routeForTicket('crew ask', rawA);
     const answersA: ProposedAnswer[] = [];
     argv.forEach((a, i) => {
       if (a !== '--answer') return;
@@ -6743,8 +6758,8 @@ switch (command) {
       break;
     }
     const openA = await trA.openTickets();
-    const ticketA = openA.find((t) => t[trA.contract.columns.key] === `ISSUE-${nA}`);
-    if (!ticketA) { die('crew ask', `no open ticket ISSUE-${nA} on ${route.route}`, '`crew inbox` to list open tickets'); }
+    const ticketA = namedTicket('crew ask', rawA, openA, trA.contract);
+    if (!ticketA) { die('crew ask', `no open ticket matching ${triedSpellings(rawA, trA.contract.columns)} on ${route.route}`, FULL_TAG_HINT); }
     const seatsA = route.resolved?.seats ?? {};
     const roleA = value('role') ?? 'dev';
     // The seat holding the ticket is the asker; --role names it when the ticket is unassigned.
@@ -6770,14 +6785,14 @@ switch (command) {
     // overlapping tickets run this against the same log, so exactly one proceeds.
     const args = positional.slice(1);
     const at = args.findIndex((a) => parseTicketNumber(a) !== null);
-    const n = at >= 0 ? parseTicketNumber(args[at]!) : null;
-    if (!n) { die('crew footprint', 'need a ticket number (326, ISSUE-326, or TABL-326)', '`crew footprint 326 src/a.ts src/b.ts`'); }
-    if (!named && cfg.routes.length > 1) route = await routeForTicket('crew footprint', n);
+    const rawF = at >= 0 ? args[at]! : undefined;
+    if (!rawF) { die('crew footprint', 'need a ticket number (326, ISSUE-326, or TABL-326)', '`crew footprint 326 src/a.ts src/b.ts`'); }
+    if (!named && cfg.routes.length > 1) route = await routeForTicket('crew footprint', rawF);
     const trF = new Tracker(route, cfg.ship);
     const cF = trF.contract;
     const openF = await trF.openTickets();
-    const ticketF = openF.find((t) => t[cF.columns.key] === `ISSUE-${n}`);
-    if (!ticketF) { die('crew footprint', `no open ticket ISSUE-${n} on ${route.route}`, '`crew inbox` to list open tickets'); }
+    const ticketF = namedTicket('crew footprint', rawF, openF, cF);
+    if (!ticketF) { die('crew footprint', `no open ticket matching ${triedSpellings(rawF, cF.columns)} on ${route.route}`, FULL_TAG_HINT); }
     let evF = await readFootprintEvents(trF);
     if (!evF.declared.has(ticketF.id)) {
       const listed = countedPaths(args.slice(at + 1));

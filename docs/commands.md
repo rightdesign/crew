@@ -74,6 +74,9 @@ It may be omitted when the ship has one route (or the command works fleet-wide).
 | `crew footprint [route] NNN [path...]` | The dev lane's declaration step ([parking on a shared file](/CONTRACT)). With no footprint recorded yet it records the given repo-relative paths (changelog, version files and lockfiles dropped) as a `footprint_declared` event; then it checks them against active tickets of the same repository and prints `PROCEED` or `YIELD` with the tickets and files. Records nothing when a footprint already exists. The route is optional and resolved as for `crew ask`; the dev lane's brief prints the command with the route named. `--dry-run` records nothing. |
 | `crew unassign [route] NNN` | Hand back a session's ticket: clears the assignee so the next cycle picks it up. |
 
+For `worktree`, `ask`, `footprint` and `unassign`, `NNN` names the ticket three ways: its display tag (`<PREFIX>-<number>`, any case), its `issue_id` (`ISSUE-<number>`), or a bare number, which matches the end of either. A bare number that matches one ticket by tag and another by `issue_id` is refused, with both named. Pass the full tag where a board's tag numbers differ from its `issue_id` numbers.
+
+
 ### Periscope settings
 
 See [Periscope](/periscope) for the commands above. The settings live in `crew.yaml`:
