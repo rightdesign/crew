@@ -382,7 +382,8 @@ function describeStream(r: LiveRun) {
   };
 }
 
-const RUN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** `:` is there for an `org:workspace/project` route: `routeSlug` keeps it in the stream name (CREW-4375). */
+const RUN_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown> | null> {
   const chunks: Buffer[] = [];

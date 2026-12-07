@@ -8,6 +8,8 @@ import {
   ControlAuth, crewJson, decodeCursor, readTail, schedulerHandler, startControlServer, type ControlDeps, type RunningControlServer,
 } from '../src/control-api.ts';
 import { State } from '../src/state.ts';
+import { routeSlug } from '../src/config.ts';
+import { registerRunInput, unregisterRunInput } from '../src/run-input.ts';
 
 const SHIP_KEY = 'sk_ship';
 
@@ -225,6 +227,51 @@ test('server: streams listing and per-run tail; names cannot escape the streams 
     assert.equal((await h.get('/streams/..%2Fsecret')).status, 400);
     assert.equal((await h.get('/streams/run1.jsonl.pid')).status, 400);
   } finally { await h.srv.close(); }
+});
+
+test('server: a run of an organization-prefixed route (a colon in its name) takes a note and tails (CREW-4375)', async (t) => {
+  const h = await harness();
+  const run = `${routeSlug('acme:crew/issues')}-dev-1`;
+  const stream = join(h.dir, 'streams', `${run}.jsonl`);
+  const sent: string[] = [];
+  const delivered: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string | URL, init?: RequestInit) => {
+    sent.push(`${init?.method} ${String(url)}`);
+    return new Response(JSON.stringify({ id: 'note1' }), { status: 200 });
+  });
+  registerRunInput(run, {
+    accepts: () => true,
+    deliver: async (note) => { delivered.push(note.id); return 'delivered'; },
+    deliveredComments: new Set(),
+    agentLogRowId: () => 'row1',
+    target: { baseUrl: 'https://platform.invalid', workspaceId: 'ws1', apiKey: 'k', userAgent: 'test' },
+  });
+  try {
+    mkdirSync(join(h.dir, 'streams'));
+    writeFileSync(stream, 'x\ny\n');
+    // This test process stands in for the run's harness, so the sidecar reads as live.
+    const spawnedAt = new Date(Date.now() - process.uptime() * 1000).toISOString();
+    writeFileSync(`${stream}.pid`, JSON.stringify({ pid: process.pid, ownerPid: process.pid, spawnedAt, role: 'dev' }));
+
+    // The Mac app percent-encodes the name; a raw colon is the same run.
+    for (const name of [encodeURIComponent(run), run]) {
+      assert.deepEqual((await h.get(`/streams/${name}?tail=5`)).json.lines, ['x', 'y']);
+      const res = await h.post(`/streams/${name}/messages`, { text: 'hello' });
+      assert.equal(res.status, 200, JSON.stringify(res.json));
+      assert.equal(res.json.state, 'delivered');
+    }
+    assert.deepEqual(delivered, ['note1', 'note1']);
+    assert.equal(sent[0], 'POST https://platform.invalid/api/workspaces/ws1/agents/log/row1/messages');
+
+    const colon = encodeURIComponent('acme:crew');
+    for (const bad of [`${colon}%2Fsecret`, `${colon}..secret`, `${colon}%5Csecret`]) {
+      assert.equal((await h.get(`/streams/${bad}`)).status, 400, bad);
+      assert.equal((await h.post(`/streams/${bad}/messages`, { text: 'hello' })).status, 400, bad);
+    }
+    for (const suffix of ['jsonl.pid', 'meta.json', 'events.jsonl']) {
+      assert.equal((await h.get(`/streams/${encodeURIComponent(run)}.${suffix}`)).status, 400, suffix);
+    }
+  } finally { unregisterRunInput(run); await h.srv.close(); }
 });
 
 test('server: scheduler actions answer 202 and run the planned commands; no service manager is 409', async () => {
