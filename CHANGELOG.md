@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.6] — 2026-12-08
+
+- Running `crew connect` again after it stops for a choice reuses the release seat's Crew row instead of creating another one (CREW-4486).
+
 ## [0.189.5] — 2026-12-08
 
 - A release no longer treats a ticket as merged or shipped because another commit's body mentions it (CREW-4497).
