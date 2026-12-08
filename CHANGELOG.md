@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.4] — 2026-12-08
+
+- When no route can run a pass, the `daemon_start_failed` item now offers `sign_in` (no readable API key) or `reconnect` (no resolved ids) for the route, instead of `none` (CREW-4565).
+
 ## [0.189.3] — 2026-12-08
 
 - CREW-4505 `crew connect` no longer prints the API key when the OS keychain refuses to store it.
