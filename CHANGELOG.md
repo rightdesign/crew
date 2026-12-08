@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.16] — 2026-12-08
+
+- CREW-4419 A release no longer repeats another ticket's changelog line or version bump after a branch merged that ticket's branch to resolve a conflict.
+
 ## [0.181.15] — 2026-12-08
 
 - CREW-4416 Fixed an intermittently failing test of the worktree sweep; no change to how crew behaves.
