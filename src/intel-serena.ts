@@ -33,12 +33,16 @@ export interface SerenaPaths {
   project: string;
 }
 
-export const serenaPaths = (stateDir: string, route: string, ticket: string): SerenaPaths => ({
-  home: join(stateDir, 'intel', route, ticket, 'home'),
-  mainHome: join(stateDir, 'intel', route, 'main', 'home'),
-  mainProject: join(stateDir, 'intel', route, 'main'),
-  project: join(stateDir, 'intel', route, ticket),
-});
+export const serenaPaths = (stateDir: string, route: string, ticket: string): SerenaPaths => {
+  // `012` and `12` are one ticket: a start passes the number, a removal the zero-padded `issue_id` digits.
+  const project = join(stateDir, 'intel', route, ticket.replace(/^0+(?=\d)/, ''));
+  return {
+    home: join(project, 'home'),
+    mainHome: join(stateDir, 'intel', route, 'main', 'home'),
+    mainProject: join(stateDir, 'intel', route, 'main'),
+    project,
+  };
+};
 
 /** The folder a worktree's intel state lives in; removed with the worktree. */
 export const serenaFolderFor = (stateDir: string, route: string, ticket: string): string => serenaPaths(stateDir, route, ticket).project;

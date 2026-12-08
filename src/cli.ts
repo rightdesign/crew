@@ -6639,11 +6639,11 @@ switch (command) {
           const setup = repoP.config.hooks.setup;
           return setup ? runScript(setup, { cwd: path, shell: shellP, onLine: (l) => { if (l.trim()) say('setup', l.trim()); } }) : null;
         },
-        runHook: async (name, cwd, env) => {
+        runHook: async (name, cwd, env, number) => {
           const script = repoP.config.hooks[name];
           if (name === 'intel' && intelFlavor(script) === 'serena') {
             return startSerena(realSerenaDeps((bin) => !!findOnPath(bin, pathFor(cfg.ship)), { ...process.env, PATH: pathFor(cfg.ship) }), {
-              stateDir: cfg.ship.stateDir, route: routeP.route, ticket: Number(/(\d+)$/.exec(env.CREW_TICKET ?? '')?.[1] ?? 0),
+              stateDir: cfg.ship.stateDir, route: routeP.route, ticket: Number(number),
               worktree: cwd, mainCheckout: repoP.dir,
               languageServers: process.env.CREW_SERENA_LANGUAGE_SERVERS,
             });
@@ -6662,11 +6662,11 @@ switch (command) {
           if (flag('serve-mcp')) mintPeriscopeSecret(cfg.ship.stateDir, sc.ticketRecordId);
         },
         comment: (ticketId, body) => trackerP.postComment(ticketId, body, memberId),
-        teardown: async (path, branch) => {
-          const n = Number(path.match(/(\d+)\/?$/)?.[1]);
-          if (Number.isFinite(n)) await killGently(pidsInWorktree(path, n));
+        teardown: async (path, branch, number) => {
+          await killGently(pidsInWorktree(path, Number(number)));
           gitOk(repoP.dir, ['worktree', 'remove', '--force', path]);
           gitOk(repoP.dir, ['branch', '-D', branch]);
+          try { dropSerenaFolder(cfg.ship.stateDir, routeP.route, number); } catch { /* best effort, as for `periscope down` */ }
         },
         closeDraft: async (ticketId, note) => {
           const closed = cP.statuses.resolved.includes('closed_obsolete') ? 'closed_obsolete' : cP.statuses.wontFix;

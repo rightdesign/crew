@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { intelFlavor } from '../src/intel.ts';
 import { intelPortFor, ticketForPort, DEFAULT_PORTS } from '../src/ports.ts';
-import { ensureMainIndex, missingPrerequisites, serenaPaths, serenaProjectYaml, serenaServeArgs, startSerena, type SerenaDeps } from '../src/intel-serena.ts';
+import { dropSerenaFolder, ensureMainIndex, missingPrerequisites, realSerenaDeps, serenaPaths, serenaProjectYaml, serenaServeArgs, startSerena, type SerenaDeps } from '../src/intel-serena.ts';
 import { repoFindings } from '../src/doctor-problems.ts';
 
 const fakeDeps = (over: Partial<SerenaDeps> = {}) => {
@@ -124,4 +127,14 @@ test('a seed cache that is absent leaves the cold start as it was', () => {
   const { deps, log } = fakeDeps();
   startSerena(deps, { ...start, noMainIndex: true, seedCache: '/cache/intel/none/cache' });
   assert.deepEqual(log.filter((l) => l.startsWith('copy')), []);
+});
+
+// CREW-4388: `issue_id` numbers below 100 are zero-padded (`ISSUE-012`); `up` starts with the number, `down` drops by the string.
+test('a padded issue number removes the folder the start created', () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'serena-pad-'));
+  const deps: SerenaDeps = { ...realSerenaDeps(() => true), spawnDetached: () => 111 };
+  assert.equal(startSerena(deps, { ...start, stateDir, ticket: Number('012'), noMainIndex: true }).code, 0);
+  assert.ok(existsSync(join(stateDir, 'intel', 'r', '12')));
+  dropSerenaFolder(stateDir, 'r', '012');
+  assert.deepEqual(readdirSync(join(stateDir, 'intel', 'r')), []);
 });

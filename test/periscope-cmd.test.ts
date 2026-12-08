@@ -551,3 +551,21 @@ test('runPeriscopeUp: a registration that throws leaves the periscope up and the
     assert.ok(said.some((l) => /^warning: symbol service not registered: disk full/.test(l)));
   } finally { server.close(); }
 });
+
+test('runPeriscopeUp: the symbol service and teardown are keyed by the issue_id number, not the tag number (CREW-4388)', async () => {
+  const seen: Record<string, string> = {};
+  const h = harness();
+  const deps: PeriscopeDeps = {
+    ...h.deps,
+    fileDraft: async () => ({ id: 'rec1', tag: 'CREW-12', issueId: 'ISSUE-900' }),
+    cutWorktree: () => ({ path: '/w/crew-crew-12', branch: 'crew-12' }),
+    runHook: async (name, cwd, env, number) => {
+      if (name === 'intel') { seen.intel = number; return null; }
+      return h.deps.runHook(name, cwd, env, number);
+    },
+    createRow: async () => { throw new Error('tracker down'); },
+    teardown: async (_path, _branch, number) => { seen.teardown = number; },
+  };
+  await assert.rejects(runPeriscopeUp(deps, ARGS), PeriscopeError);
+  assert.deepEqual(seen, { intel: '900', teardown: '900' });
+});

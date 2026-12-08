@@ -242,7 +242,8 @@ export interface PeriscopeDeps {
   /** Copies `worktrees.copy` files then runs `setup`; a non-zero result is a failure. */
   prepare(path: string): Promise<HookResult | null>;
   /** Runs a hook in the worktree; null when the repository declares none. */
-  runHook(name: 'ports' | 'isolate' | 'handoff' | 'preview' | 'intel', cwd: string, env: Record<string, string>): Promise<HookResult | null>;
+  /** `number` is the ticket's `issue_id` number: what the symbol service is keyed by, and what `periscope down` removes it by. The tag's number can differ. */
+  runHook(name: 'ports' | 'isolate' | 'handoff' | 'preview' | 'intel', cwd: string, env: Record<string, string>, number: string): Promise<HookResult | null>;
   createRow(fields: Record<string, unknown>): Promise<{ id: string }>;
   /** Keeps the local record `crew status` reads (CREW-2857); a failure is a warning, not an abandon. */
   recordLocal?(sc: PeriscopeSidecar): void;
@@ -261,8 +262,8 @@ export interface PeriscopeDeps {
   /** Registers the symbol service as the `code` MCP server in the worktree's harness configuration; returns one-line reasons for files left alone. */
   registerCode?(worktree: string, url: string): { skipped: string[] };
   comment(ticketId: string, body: string): Promise<void>;
-  /** Stops anything listening for the worktree, removes it and its branch. */
-  teardown(path: string, branch: string): Promise<void>;
+  /** Stops anything listening for the worktree, removes it, its branch and its symbol service folder. `number` as for `runHook`. */
+  teardown(path: string, branch: string, number: string): Promise<void>;
   /** Closes the draft as obsolete when nothing usable came of it. */
   closeDraft(ticketId: string, note: string): Promise<void>;
   /** `--issue` support (CREW-2865). */
@@ -359,12 +360,13 @@ export async function runPeriscopeUp(d: PeriscopeDeps, args: PeriscopeUpArgs): P
     d.say('filed', `filed draft ${draft.tag}`, { ticket: draft.tag, ticketRecordId: draft.id });
   }
 
+  const number = /(\d+)$/.exec(draft.issueId)?.[1] ?? '0';
   let wt: { path: string; branch: string } | undefined;
   let tunnel: { pid: number; slug: string } | undefined;
   const abandon = async (why: string): Promise<never> => {
     // Best effort each: a failure to clean one thing must not hide the reason or skip the rest.
     if (tunnel) { try { d.relay?.stop(tunnel.pid, tunnel.slug); } catch { /* the ssh process is detached; nothing more to do */ } }
-    if (wt) await d.teardown(wt.path, wt.branch).catch(() => {});
+    if (wt) await d.teardown(wt.path, wt.branch, number).catch(() => {});
     if (prior) await d.existing!.restore(prior.id, prior.assignee).catch(() => {});
     else await d.closeDraft(draft.id, `Periscope abandoned: ${why.split('\n')[0]}`).catch(() => {});
     throw new PeriscopeError(why);
@@ -386,14 +388,14 @@ export async function runPeriscopeUp(d: PeriscopeDeps, args: PeriscopeUpArgs): P
   const relaySlug = d.relay && d.startProxy && !args.noRelay ? d.relay.newSlug() : undefined;
   const relayOrigin = relaySlug ? d.relay!.publicUrl(relaySlug) : undefined;
   const env: Record<string, string> = { CREW_TICKET: draft.tag, CREW_BRANCH: wt.branch };
-  const ports = await d.runHook('ports', wt.path, env);
+  const ports = await d.runHook('ports', wt.path, env, number);
   if (ports) Object.assign(env, parseEnvLines(ports.output));
   if (args.isolate) {
-    const iso = await d.runHook('isolate', wt.path, env);
+    const iso = await d.runHook('isolate', wt.path, env, number);
     if (iso && iso.code !== 0) return abandon(`isolate failed (exit ${iso.code})\n${tail(iso.output)}`);
     if (iso) Object.assign(env, parseEnvLines(iso.output));
   }
-  const handoff = await d.runHook('handoff', wt.path, env);
+  const handoff = await d.runHook('handoff', wt.path, env, number);
   if (handoff && handoff.code !== 0) return abandon(`handoff failed (exit ${handoff.code})\n${tail(handoff.output)}`);
 
   try {
@@ -403,7 +405,7 @@ export async function runPeriscopeUp(d: PeriscopeDeps, args: PeriscopeUpArgs): P
   }
   const preview = await d.runHook('preview', wt.path, {
     ...env, CREW_PREVIEW_HOST: d.host, ...(relayOrigin ? { CREW_PREVIEW_URL: relayOrigin } : {}), ...pointedAtEnv(wt.path),
-  });
+  }, number);
   if (!preview || preview.code !== 0) {
     return abandon(`preview exited ${preview?.code ?? 'without running'}\n${tail(preview?.output ?? '')}`);
   }
@@ -412,7 +414,7 @@ export async function runPeriscopeUp(d: PeriscopeDeps, args: PeriscopeUpArgs): P
   let url = previewUrl;
   if (d.startProxy) {
     try {
-      url = await d.startProxy(wt.path, previewUrl, /(\d+)$/.exec(draft.issueId)?.[1] ?? '0');
+      url = await d.startProxy(wt.path, previewUrl, number);
     } catch (e) {
       return abandon(`starting the periscope proxy failed: ${(e as Error).message}`);
     }
@@ -435,7 +437,7 @@ export async function runPeriscopeUp(d: PeriscopeDeps, args: PeriscopeUpArgs): P
 
   // The symbol service is optional: whatever happens to it, the periscope comes up.
   const intel: IntelOutcome = d.lspPluginDir ? { state: 'absent' } : await probeIntel(
-    { runHook: (e) => d.runHook('intel', wt!.path, e) },
+    { runHook: (e) => d.runHook('intel', wt!.path, e, number) },
     env, d.intelStartupSeconds ?? DEFAULT_INTEL_STARTUP_SECONDS,
   );
   if (intel.state === 'ready') d.say('intel', `symbol service at ${intel.url} (${intel.tools.length} tools)`, { intelUrl: intel.url, intelTools: intel.tools });
