@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.187.4] — 2026-12-08
+
+- `crew install`, `uninstall` and `disconnect --reset` no longer touch scheduler jobs when run under another HOME or against a different config than the installed jobs use, and an installed job now runs the config it was installed with (CREW-4438).
+
 ## [0.187.3] — 2026-12-08
 
 - `crew ask`, `footprint`, `unassign` and `worktree` now exit with one line naming the board when it does not answer or refuses a write, instead of a stack trace (CREW-4437).
