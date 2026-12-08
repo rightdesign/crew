@@ -178,10 +178,11 @@ export const geminiAdapter: HarnessAdapter = {
   provider: () => 'google',
 
   signOut: { detect: (_events, code) => code === GEMINI_AUTH_EXIT, worked: geminiWorked },
-  // No login subcommand: starting the CLI interactively asks for the sign-in method.
+  // No login subcommand: starting the CLI interactively asks for the sign-in method, in a full-screen
+  // menu that needs a real terminal.
   login: (spec, env) => ({ ...env, ...spec.env }.GEMINI_API_KEY
-    ? { command: spec.bin, args: [], known: false, interactive: false, hint: 'check the API key the toolchain uses (GEMINI_API_KEY) is valid and unrevoked' }
-    : { command: spec.bin, args: [], known: true, interactive: true, hint: 'run `gemini` on this Mac and choose a sign-in method' }),
+    ? { command: spec.bin, args: [], known: false, interactive: false, hostable: false, opensBrowser: false, hint: 'check the API key the toolchain uses (GEMINI_API_KEY) is valid and unrevoked' }
+    : { command: spec.bin, args: [], known: true, interactive: true, hostable: false, opensBrowser: true, hint: 'run `gemini` on this Mac and choose a sign-in method' }),
 
   unsetEnv: BILLING_VARS_TO_UNSET,
   mapStreamLine: mapGeminiLine,

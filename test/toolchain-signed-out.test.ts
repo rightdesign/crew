@@ -101,6 +101,27 @@ test('the description never echoes a secret from the toolchain env', () => {
   assert.equal(d.env.HTTPS_PROXY, 'http://p');
 });
 
+test('every adapter and auth mode says whether a client can host it and who opens the browser', () => {
+  const ship = { extraPath: '' } as unknown as Ship;
+  const cases: Array<[string, string, Partial<ToolchainSpec>, boolean, boolean]> = [
+    // name, harness, spec, hostable, opensBrowser
+    ['claude subscription', 'claude', { auth: 'subscription' }, true, true],
+    ['claude default login', 'claude', {}, true, true],
+    ['claude vertex', 'claude', { env: { CLAUDE_CODE_USE_VERTEX: '1' } }, true, true],
+    ['claude api key', 'claude', { env: { ANTHROPIC_API_KEY: 'k' } }, false, false],
+    ['claude workspace', 'claude', { auth: 'workspace' }, false, false],
+    ['codex login', 'codex', {}, true, true],
+    ['codex api key', 'codex', { env: { OPENAI_API_KEY: 'k' } }, false, false],
+    ['gemini login', 'gemini', {}, false, true],
+    ['gemini api key', 'gemini', { env: { GEMINI_API_KEY: 'k' } }, false, false],
+  ];
+  for (const [name, harness, over, hostable, opensBrowser] of cases) {
+    const d = loginDescription(ship, spec(harness, harness, over), {});
+    assert.equal(d.hostable, hostable, `${name}: hostable`);
+    assert.equal(d.opensBrowser, opensBrowser, `${name}: opensBrowser`);
+  }
+});
+
 // ── the item, the seats, and skipping them ──
 const ship = (): Ship => ({
   agent: { bin: 'claude', model: 'm', maxThinkingTokens: 0 }, extraPath: '', toolchains: [spec('codex', 'codex')],

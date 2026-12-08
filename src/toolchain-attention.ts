@@ -191,6 +191,8 @@ export interface LoginDescription {
   /** Variables to remove from the inherited environment first. */
   unsetEnv: string[];
   interactive: boolean;
+  hostable: boolean;
+  opensBrowser: boolean;
   known: boolean;
   hint: string;
 }
@@ -213,7 +215,8 @@ export function loginDescription(ship: Ship, spec: ToolchainSpec, hostEnv: NodeJ
     toolchain: spec.name, harness: spec.harness,
     command: findOnPath(command, PATH) ?? command, args,
     env: { PATH, ...env }, unsetEnv: adapter.unsetEnv,
-    interactive: login.interactive, known, hint: login.hint,
+    interactive: login.interactive, hostable: login.hostable, opensBrowser: login.opensBrowser,
+    known, hint: login.hint,
   };
 }
 

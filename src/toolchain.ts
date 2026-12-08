@@ -124,6 +124,10 @@ export interface LoginCommand {
   /** False when this is only a best guess: nothing to sign in to, or a login crew does not know. */
   known: boolean;
   interactive: boolean;
+  /** A client can drive it with an output pane and a line input; false when it needs a real terminal. */
+  hostable: boolean;
+  /** The vendor tool opens the sign-in page itself, so a client must not open the printed link too. */
+  opensBrowser: boolean;
   /** The one-line instruction a terminal user is given. */
   hint: string;
 }

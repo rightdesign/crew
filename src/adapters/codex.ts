@@ -310,8 +310,8 @@ export const codexAdapter: HarnessAdapter = {
   runEnv: (spec) => ({ ...spec.env }),
   signOut: { detect: (events) => codexSignedOut(events), worked: codexWorked },
   login: (spec, env) => ({ ...env, ...spec.env }.OPENAI_API_KEY
-    ? { command: spec.bin, args: [], known: false, interactive: false, hint: 'check the API key the toolchain uses (OPENAI_API_KEY) is valid and unrevoked' }
-    : { command: spec.bin, args: ['login'], known: true, interactive: true, hint: 'run `codex login` on this Mac' }),
+    ? { command: spec.bin, args: [], known: false, interactive: false, hostable: false, opensBrowser: false, hint: 'check the API key the toolchain uses (OPENAI_API_KEY) is valid and unrevoked' }
+    : { command: spec.bin, args: ['login'], known: true, interactive: true, hostable: true, opensBrowser: true, hint: 'run `codex login` on this Mac' }),
   provider: (spec) => (selectsCustomModelProvider(spec.args) ? 'local' : 'openai'),
   unsetEnv: CODEX_BILLING_VARS_TO_UNSET,
   mapStreamLine: mapCodexLine,

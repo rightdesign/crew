@@ -242,16 +242,16 @@ function eventsShowClaudeTurn(events: unknown[]): boolean {
 
 function claudeLogin(spec: ToolchainSpec, env: NodeJS.ProcessEnv): LoginCommand {
   if (spec.auth === 'workspace') {
-    return { command: spec.bin, args: [], known: false, interactive: false, hint: "check the seat key and the workspace's AI inference endpoint" };
+    return { command: spec.bin, args: [], known: false, interactive: false, hostable: false, opensBrowser: false, hint: "check the seat key and the workspace's AI inference endpoint" };
   }
   const mode = authModeOf(spec, env);
   if (mode === 'vertex') {
-    return { command: 'gcloud', args: ['auth', 'application-default', 'login'], known: true, interactive: true, hint: 'run `gcloud auth application-default login` on this Mac' };
+    return { command: 'gcloud', args: ['auth', 'application-default', 'login'], known: true, interactive: true, hostable: true, opensBrowser: true, hint: 'run `gcloud auth application-default login` on this Mac' };
   }
   if (mode === 'api-key') {
-    return { command: spec.bin, args: [], known: false, interactive: false, hint: 'check the API key the toolchain uses (ANTHROPIC_API_KEY) is valid and unrevoked' };
+    return { command: spec.bin, args: [], known: false, interactive: false, hostable: false, opensBrowser: false, hint: 'check the API key the toolchain uses (ANTHROPIC_API_KEY) is valid and unrevoked' };
   }
-  return { command: spec.bin, args: ['auth', 'login'], known: true, interactive: true, hint: 'run `claude auth login` (or `/login` inside `claude`) on this Mac' };
+  return { command: spec.bin, args: ['auth', 'login'], known: true, interactive: true, hostable: true, opensBrowser: true, hint: 'run `claude auth login` (or `/login` inside `claude`) on this Mac' };
 }
 
 export const claudeAdapter: HarnessAdapter = {
