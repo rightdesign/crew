@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.23] — 2026-12-08
+
+- CREW-4436 No user-visible change: two tests that failed on a heavily loaded machine no longer do.
+
 ## [0.181.22] — 2026-12-08
 
 - CREW-4442 Fixed a flaky release-sandbox test that could fail the test gate when git's background maintenance repacked its fixture mid-build. No user-visible change.
