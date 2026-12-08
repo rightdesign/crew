@@ -34,6 +34,8 @@ export interface FleetEntry {
   rank: number;
   role?: RoleName;
   error?: string;
+  /** What was thrown, for `classifyFailure` (CREW-4037). */
+  cause?: unknown;
   /** The error was a tracker/network blip (`isTransientError`), logged at `warn` (CREW-3250). */
   transient?: boolean;
 }
@@ -120,7 +122,7 @@ export async function decideFleet(o: FleetOptions): Promise<FleetDecision> {
         rank: agedConnectionRank(rawRank, sel.selected, route, decision, o.state, now),
       };
     } catch (e) {
-      return { route, rank: NOTHING_ACTIONABLE, error: (e as Error).message, transient: isTransientError(e) };
+      return { route, rank: NOTHING_ACTIONABLE, error: (e as Error).message, cause: e, transient: isTransientError(e) };
     }
   }));
 

@@ -270,6 +270,8 @@ export interface ReleaseOutcome {
   stampFrom?: string | null;
   /** Why nothing happened, when nothing did. */
   stopped?: string;
+  /** Set where the stop is the ship's by construction, in words for a `release_stopped` item (CREW-4037). */
+  shipStop?: string;
   /**
    * Verified branches that would not merge. Empty on almost every cycle.
    *
@@ -1435,7 +1437,7 @@ async function runReleaseCycle(
     // Deliberately not `--force`-able: `crew deploy` exists to retry a deploy
     // that failed, not to release over another ship's work.
     o.emit.error(scoped(`refusing to release — ${fresh.why}; a person has to reconcile the two`));
-    return { merged: [], conflicts: [], deployed: false, stopped: fresh.why, decision };
+    return { merged: [], conflicts: [], deployed: false, stopped: fresh.why, shipStop: fresh.why, decision };
   }
 
   if (decision.block) {
@@ -1454,6 +1456,8 @@ async function runReleaseCycle(
     return {
       merged: [], deployed: false, stopped: decision.block.detail, decision,
       blockedCycles: n, blockKind: decision.block.kind,
+      // One blocked cycle is someone mid-edit; the same threshold as the alarm above.
+      ...(n >= 2 ? { shipStop: decision.block.detail } : {}),
     };
   }
   o.state?.clearBlocked();
@@ -1542,7 +1546,7 @@ async function runReleaseCycle(
     checkout = openReleaseCheckout(o);
   } catch (e) {
     o.emit.error(scoped(`could not cut a release checkout from ${remote}/${base} — ${(e as Error).message}`));
-    return { merged: [], deployed: false, stopped: 'release checkout failed', decision };
+    return { merged: [], deployed: false, stopped: 'release checkout failed', shipStop: `could not cut a release checkout from ${remote}/${base}: ${(e as Error).message}`, decision };
   }
   let outcome: ReleaseOutcome;
   let rebuild: (() => Promise<void>) | undefined;
@@ -2301,6 +2305,7 @@ async function mergeAndReleaseBody(
         return {
           merged, conflicts, unbuildable, version, deployed: false, integrated: false, decision,
           stopped: 'base branch push failed',
+          shipStop: `could not push ${o.repo.branch.base} to ${o.repo.branch.remote}: ${(e as GitError).message}`,
         };
       }
     }
@@ -2385,7 +2390,7 @@ async function mergeAndReleaseBody(
         const msg = `failed to push tag ${tag} to ${o.repo.branch.remote} — ${(e as GitError).message}`;
         if (tagIsCiTrigger) {
           o.emit.error(msg);
-          return { merged, conflicts, unbuildable, version, tag, deployed, integrated, decision, stopped: 'tag push failed' };
+          return { merged, conflicts, unbuildable, version, tag, deployed, integrated, decision, stopped: 'tag push failed', shipStop: msg };
         }
         // Outside ci_* the tag is only the release marker other ships read
         // (CREW-1412); the release itself has already landed and deployed.

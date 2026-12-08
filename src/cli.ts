@@ -93,7 +93,7 @@ import { schedulerLogFor } from './install.ts';
 import { crewInvocation, unitAbandonsAgents, installContext, planInstall, planUninstall, applyInstall, applyUninstall, detectSystemd, planDaemonControl, labelFor, systemUnitPathFor, pathFor, findOnPath, dockerPathProblem, withHomebrewBin, COMMON_DOCKER_DIRS, clearForeignLaunchdUnits, removeAllLaunchdUnits, loadedCrewLabels, describeForeignLaunchdUnits, withUserBusEnv } from './install.ts';
 import { DEFAULT_RIGHT_OF_WAY_MINUTES, DEFAULT_ISOLATE_MAX_CANDIDATES, setRunningCrewVersion, REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, validateEffective, renderBranchName, effectiveBranchTemplate, usesLegacyPrefixDir, defaultWorktreeDirName, type ShipRepoSettings, type RepoConfig } from './repo-config.ts';
 import { runRelease, runFleetPasses, batchCapActive, batchCapEvent, BATCH_CAPPED_EVENT, BATCH_CAP_CLEARED_EVENT, selfRepairLine, summarizeOutcome, emitReleaseSummary, type RepoReleaseSummary, type RoutedReleaseSummary } from './release-run.ts';
-import { decideRelease, describeHeld, heldByBlockers, planReleasedBranches, releaseIdle, reportUnplaceable } from './release.ts';
+import { decideRelease, describeHeld, heldByBlockers, planReleasedBranches, releaseIdle, reportUnplaceable, unplaceableTickets } from './release.ts';
 import { existingBranchForTicket, locateBranchForTicket, pushedBranchForTicket, worktreeEndingIn, worktreeOfTicket } from './ticket-branch.ts';
 import { remoteOf } from './remote-dir.ts';
 import { sweepPipelineRoute } from './pipeline-sweep.ts';
@@ -234,11 +234,12 @@ import { startWorktreeIntel } from './intel-worktree.ts';
 import { materializeMirrorCheckouts } from './passenger-mirror.ts';
 import { describeCause, TRACKER_OUTAGE_KEY } from './outage.ts';
 import { contractFixers } from './contract-refusal.ts';
+import { classifyFailure, releaseStoppedKey, releaseStoppedItem, releaseStopVerdict, routeStoppedKey, routeStoppedItem, routeStopFor, unplaceableKey, unplaceableItem } from './failure-fault.ts';
 import { reconcileHeldWorktrees, openShipAttention, raiseShipAttention, clearShipAttention, clearShipAttentionKind, hookCommand, baseAttention, seatKeyUnreadableItem, seatKeyUnreadableKey, repoContractRefusedItem, repoContractRefusedKey, repoContractNewerItem, repoContractNewerKey, repoPlatformUnreleasableItem, repoPlatformUnreleasableKey, releaseLockMissingItem, releaseLockMissingKey, staleReleaseLockKeys, dockerDaemonItem, DOCKER_DAEMON_KEY, DOCKER_REMEDY, hookMissingItem, dockerPathItem, sandboxCacheItem, trackerOutageItem, normalizeItem, seatBlocks } from './ship-attention.ts';
 import {
   runDaemonLoop, runFleetPass, makeStaleChecker, SpawnBreaker,
   reloadSentinelFor, readReloadRequestedAt, noteDaemonStarted, readDaemonStarted, configChangedAfter,
-  noopSettlement, branchProgress, settleCliSignOut,
+  noopSettlement, branchProgress, settleCliSignOut, checkoutForRun, clearRunItems, runFailureItem, noteRouteStop,
 } from './daemon.ts';
 import { applySelftestResults, loginDescription, recheckSignedOut } from './toolchain-attention.ts';
 import { noopBackedOff } from './noop-runs.ts';
@@ -1202,6 +1203,28 @@ async function settleCliPark(
   }
 }
 
+/** One `crew run` seat, raising and clearing the same run items the daemon does (CREW-4037). */
+async function spawnSeat(
+  ctx: SeatContext, role: string, plan: Parameters<typeof spawnAgent>[0],
+): ReturnType<typeof spawnAgent> {
+  const run = await raisingRunFailure(ctx, role, () => spawnAgent(plan, ctx.emit));
+  clearRunItems(ctx.state, ctx.route.route, role);
+  return run;
+}
+
+type SeatContext = Parameters<typeof raiseShipAttention>[0] & { route: Route };
+
+/** `step` is part of a seat's run (assembling its brief, running it): a failure that is the ship's is raised. */
+async function raisingRunFailure<T>(ctx: SeatContext, role: string, step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (e) {
+    const item = runFailureItem(ctx.route.route, role, e);
+    if (item) await raiseShipAttention(ctx, item);
+    throw e;
+  }
+}
+
 /**
  * CREW-4160: `crew run`'s counterpart of the daemon's run-end no-op settlement (CREW-3014). Snapshots the
  * ticket before a dev or design run and returns the settlement to call once the run ended unkilled, so a
@@ -1693,6 +1716,8 @@ async function releaseTargets(
   if (!dryRun && !only) {
     try {
       for (const k of staleReleaseLockKeys(openShipAttention(state).map((i) => i.key), route.route, targets.map((t) => t.name))) clearShipAttention(state, k);
+      const served = new Set(targets.map((t) => releaseStoppedKey(releaseLockScope(route.route, t.name))));
+      for (const i of openShipAttention(state)) if (i.kind === 'release_stopped' && i.route === route.route && !served.has(i.key)) clearShipAttention(state, i.key);
     } catch { /* attention is a convenience */ }
   }
   for (const t of chosen) summaries.push({ ...(await releasePhase(route, t, opts)), route: route.route });
@@ -2426,6 +2451,38 @@ async function sweepClosedTickets(
   }
 }
 
+/** CREW-4037: raises or clears the repository's `release_stopped` item. A stop it cannot judge is left alone. */
+async function settleReleaseStop(
+  c: typeof route, repoName: string, remit: Emitter, verdict: ReturnType<typeof releaseStopVerdict>,
+): Promise<void> {
+  if (verdict === 'keep' || dryRun) return;
+  try {
+    const state = new State(cfg.ship.stateDir);
+    if (verdict === 'clear') clearShipAttention(state, releaseStoppedKey(releaseLockScope(c.route, repoName)));
+    else await raiseShipAttention({ state, emit: remit, route: c, ship: cfg.ship }, verdict.raise);
+  } catch { /* the log line says it; attention is a convenience */ }
+}
+
+/** CREW-4037: a release this ship cannot make, raised with the remedy its cause calls for. */
+async function raiseReleaseStop(c: typeof route, repoName: string, remit: Emitter, why: string, failure: unknown = why): Promise<void> {
+  const fault = classifyFailure('release', failure, { route: c.route, repo: repoName });
+  if (fault.fault !== 'ship') return;
+  await settleReleaseStop(c, repoName, remit, { raise: releaseStoppedItem(c.route, repoName, why, fault.remedy) });
+}
+
+/** CREW-4037: one `tickets_unplaceable` item per route, cleared when none remain. */
+async function settleUnplaceable(
+  c: typeof route, unplaceable: ReturnType<typeof ticketsByRepo<Ticket>>['unplaceable'], verified: string, remit: Emitter,
+): Promise<void> {
+  if (dryRun) return;
+  try {
+    const state = new State(cfg.ship.stateDir);
+    const item = unplaceableItem(c.route, unplaceableTickets(unplaceable, verified));
+    if (item) await raiseShipAttention({ state, emit: remit, route: c, ship: cfg.ship }, item);
+    else clearShipAttention(state, unplaceableKey(c.route));
+  } catch { /* the release's own warning says it */ }
+}
+
 /** One open-ticket read per route per release cycle, for the lock-free pre-check. */
 const precheckTickets = new Map<string, Promise<Ticket[]>>();
 const scope0 = (c: { route: string }, t: { name: string }): string => releaseLockScope(c.route, t.name);
@@ -2444,12 +2501,14 @@ async function releaseFromSandbox(
   const remit = emit.forRoute(c.route);
   const identity = await resolveReleaseKey(c);
   const tracker = new Tracker(c, cfg.ship, { apiKey: identity.apiKey });
-  const { byRepo } = ticketsByRepo(c, await tracker.openTickets());
+  const { byRepo, unplaceable } = ticketsByRepo(c, await tracker.openTickets());
+  await settleUnplaceable(c, unplaceable, tracker.contract.statuses.verified, remit);
   const modes = { modes: await tracker.projectWorkModes(), agentAssignees: new Set<string>() };
   const verified = withoutManualVerified(byRepo.get(target.name) ?? [], tracker.contract.statuses.verified, modes)
     .filter((t) => t.status === tracker.contract.statuses.verified);
   const force = command === 'deploy' || flag('force');
   if (!dryRun && verified.length === 0 && !force) {
+    await settleReleaseStop(c, target.name, remit, 'clear');
     return { scope, tests: 'skipped', outcome: 'skipped', detail: 'nothing verified — no release sandbox created' };
   }
   const o = c.repoOverrides[target.name];
@@ -2477,8 +2536,9 @@ async function releaseFromSandbox(
     tagPattern: effective.release.tagPattern ?? 'v*',
     token, username: forgeFor(cfg.ship.forges, forgeHost)?.entry.username || forgeDescriptorFor(forgeHost).credentialUsername,
     emit: remit,
-  }).catch((e: Error) => {
+  }).catch(async (e: Error) => {
     remit.warn(`${scope}: could not start the release sandbox: ${e.message}`, { step: 'release' });
+    await raiseReleaseStop(c, target.name, remit, `the release sandbox could not be started: ${e.message}`, e);
     return null;
   });
   if (!sandbox) return { scope, tests: 'skipped', outcome: 'skipped', detail: 'could not start the release sandbox' };
@@ -2509,6 +2569,7 @@ async function releasePhase(
   if (cfg.ship.runner === 'sandbox') {
     let mode: string | null = null;
     let contract: RepoConfig | null = null;
+    let unread: Error | null = null;
     const settings = cacheSettingsOf(cfg.ship.sandbox);
     const mirror = mirrorRepoOfTarget(target);
     if (settings && mirror) {
@@ -2516,7 +2577,7 @@ async function releasePhase(
         contract = await readMirrorContract(new SandboxCache(settings), mirror, mirrorBaseOf(c, target.name));
         mode = contract ? resolveRepoConfig(contract, { release: mergeRouteRelease(c.release, c.repoOverrides[target.name]?.release) }, target.dir, rowSettingsFor(c, target.name)).release.mode : null;
       }
-      catch (e) { if (firstReport(`${scope0(c, target)}:contract`)) remit.warn(`${target.name}: could not read the contract from the mirror: ${(e as Error).message}`, { step: 'release' }); }
+      catch (e) { unread = e as Error; if (firstReport(`${scope0(c, target)}:contract`)) remit.warn(`${target.name}: could not read the contract from the mirror: ${(e as Error).message}`, { step: 'release' }); }
     }
     // CREW-2940: `integrate` and `ci_*` repositories are released from a sandbox over a mirror-fed clone.
     if (releasesFromSandbox(mode) && settings && mirror && contract) {
@@ -2525,6 +2586,8 @@ async function releasePhase(
     if (lacksCheckout(cfg.ship, target.dir)) {
       const note = noCheckoutReleaseNote(target.name, mode);
       if (firstReport(`${scope0(c, target)}:release`)) remit.emit(note, { step: 'release' });
+      if (unread) await raiseReleaseStop(c, target.name, remit, `its contract could not be read from the mirror: ${unread.message}`, unread);
+      else await settleReleaseStop(c, target.name, remit, 'clear');
       return { scope: releaseLockScope(c.route, target.name), tests: 'skipped', outcome: 'skipped', detail: note };
     }
     // `local`/`external` with a checkout present: the host path below is the one that owns it.
@@ -2586,6 +2649,7 @@ async function releasePhase(
     if (!who.releases) {
       const note = nonReleaserNote(target.name, who.releaser as string);
       remit.emit(note, { step: 'release' });
+      await settleReleaseStop(c, target.name, remit, 'clear');
       return { scope, tests: 'skipped', outcome: 'skipped', detail: note };
     }
 
@@ -2621,6 +2685,7 @@ async function releasePhase(
       });
       if ('stop' in swept) {
         remit.warn(`${scope}: not releasing — ${swept.stop}`, { step: 'release' });
+        await raiseReleaseStop(c, target.name, remit, swept.stop);
         return { scope, tests: 'skipped', outcome: 'skipped', detail: swept.stop };
       }
       pipelineInFlight = swept.inFlight;
@@ -2644,6 +2709,7 @@ async function releasePhase(
       // list, so every repo can read as idle and skip before the report below
       // — which would leave it stranded in silence. Reporting takes no lock.
       reportUnplaceable(c.route, preUnplaceable, tracker.contract.statuses.verified, remit);
+      await settleUnplaceable(c, preUnplaceable, tracker.contract.statuses.verified, remit);
       // CREW-2603: same ref the release itself will decide on, so a dirty or
       // off-base primary does not read as "blocked" or stale before the lock.
       const remoteBase = remoteBranchExists(target.dir, repo.branch.remote, repo.branch.base);
@@ -2689,6 +2755,7 @@ async function releasePhase(
         external: repo.release.mode === 'external', upToDate: d.upToDate, unseeded: d.unseeded, unstamped,
       })) {
         remit.emit(`${target.name}: nothing verified — not locking`, { step: 'release' });
+        await settleReleaseStop(c, target.name, remit, 'clear');
         await sweepClosedTickets(c, target, repo.branch, tracker, dryRun, remit, true);
         return { scope, tests: 'skipped', outcome: 'skipped', detail: 'nothing verified — not locking' };
       }
@@ -2797,6 +2864,7 @@ async function releasePhase(
     const batchCapped = batchCapActive(capEvents, scope);
 
     const claimed = new Map<string, string | null>();
+    const missingHooks: string[] = [];
     const outcome = await runRelease({
       cwd: target.dir, repo, rightOfWayEvents, batchCapped,
       reloadRepo: (dir) => resolveRepoConfig(loadRepoConfig(dir), {
@@ -2854,12 +2922,17 @@ async function releasePhase(
       stillHoldsLock: boardLock?.ok ? boardLock.stillHeld : undefined,
       repoName: target.name,
       attention: {
-        raise: (item) => raiseShipAttention({ state, emit: remit, route: c, ship: cfg.ship }, item),
+        raise: (item) => {
+          // `hook_missing:<scope>/<hook>`: the release's own stop need not say it again (CREW-4037).
+          if (item.kind === 'hook_missing') missingHooks.push(item.key.slice(item.key.lastIndexOf('/') + 1));
+          return raiseShipAttention({ state, emit: remit, route: c, ship: cfg.ship }, item);
+        },
         clear: (key) => clearShipAttention(state, key),
         clearKind: (kind, keyPrefix) => clearShipAttentionKind(state, kind, keyPrefix),
       },
     });
     primaryRebuild = outcome.primaryRebuild;
+    await settleReleaseStop(c, target.name, remit, releaseStopVerdict({ ...outcome, missingHooks }, { route: c.route, repo: target.name }));
     const summary = summarizeOutcome(outcome, scope, !!repo.hooks.test && !flag('skip-tests'));
 
     // Stamping is deliberately last and deliberately non-fatal: the work is
@@ -3233,6 +3306,10 @@ async function releasePhase(
       return { scope, tests: 'skipped', outcome: 'error', detail: line };
     }
     remit.warn(`release phase failed: ${(e as Error).message}`, { step: 'release' });
+    // A refused contract already has its own item.
+    if (!openShipAttention(state).some((i) => i.key === repoContractRefusedKey(target.name))) {
+      await raiseReleaseStop(c, target.name, remit, (e as Error).message, e);
+    }
     return { scope, tests: 'skipped', outcome: 'error', detail: (e as Error).message };
   } finally {
     if (boardLock && boardLock.ok) await boardLock.release();
@@ -3301,6 +3378,13 @@ switch (command) {
         routes: cfg.routes, ship: cfg.ship, state, emit,
         enabledOnly: !dryRun, dryRun,
       });
+      if (!dryRun) {
+        for (const e of fleet.entries) {
+          const item = e.error ? routeStopFor(e.route.route, e.cause ?? e.error) : null;
+          if (item) await raiseShipAttention({ state, emit: emit.forRoute(e.route.route), route: e.route, ship: cfg.ship }, item);
+          else if (!e.error) clearShipAttention(state, routeStoppedKey(e.route.route));
+        }
+      }
 
       // The single-route path below applies its sweep before doing
       // anything else; the fleet-wide path must too, and for EVERY
@@ -3403,12 +3487,12 @@ switch (command) {
       // `emit` was stamped with (routes[0]) — same rule as releasePhase.
       const wemit = emit.forRoute(w.route.route);
       if (!(await anyRepoServable(w.route))) {
-        wemit.error(
-          `refusing ${w.route.route} — this ship is ${cfg.ship.platform}, but ` +
-            `${await explainUnservable(w.route)}`,
-        );
+        const why = `this ship is ${cfg.ship.platform}, but ${await explainUnservable(w.route)}`;
+        wemit.error(`refusing ${w.route.route} — ${why}`);
+        if (!dryRun) await raiseShipAttention({ state, emit: wemit, route: w.route, ship: cfg.ship }, routeStoppedItem(w.route.route, why));
         break;
       }
+      if (!dryRun) clearShipAttention(state, routeStoppedKey(w.route.route));
       if (!dryRun && !w.route.enabled) {
         wemit.emit(`route "${w.route.route}" is not enabled — not running`);
         break;
@@ -3518,19 +3602,19 @@ switch (command) {
           const target = repoTargetFor(w.route, result.ticket.repo_id);
           fleetTicketRepo = target?.name;
           fleetTicketRepoId = result.ticket.repo_id;
-          try {
-            if (target && !skipsHostCheckout(cfg.ship) && ensureRepoCheckout(target.dir, target.remote, { scheme: cfg.ship.cloneScheme, host: target.forgeHost })) {
-              wemit.note(`cloned ${target.name} into ${target.dir}`, { step: 'select', role: w.role });
-            }
-          } catch (e) {
-            wemit.error(`could not check out ${target?.name ?? '(unknown repo)'} for ${displayKey(result.ticket)}: ${(e as GitError).message}`);
+          if (target && !skipsHostCheckout(cfg.ship) && !(await checkoutForRun(
+            { state, emit: wemit, route: w.route, ship: cfg.ship }, target,
+            () => ensureRepoCheckout(target.dir, target.remote, { scheme: cfg.ship.cloneScheme, host: target.forgeHost }),
+            () => wemit.note(`cloned ${target.name} into ${target.dir}`, { step: 'select', role: w.role }),
+            displayKey(result.ticket),
+          ))) {
             if (!skipInlineRelease) await releaseFleet();
             break;
           }
         }
       }
 
-      const fleetPlan = planAgentRun({
+      const fleetPlan = await raisingRunFailure({ state, emit: wemit, route: w.route, ship: cfg.ship }, w.role, async () => planAgentRun({
         repoContract: await planContractOf(w.route, fleetTicketRepo),
         role: w.role, route: w.route, ship: cfg.ship,
         stateDir: cfg.ship.stateDir, roster: rosterFor(w.decision, w.route, w.role),
@@ -3546,7 +3630,7 @@ switch (command) {
         skillOverrides: await fetchSkillOverrides(w.route, { userAgent: cfg.ship.userAgent }),
         agentPersona: await fetchSeatPersona(w.route, w.role, { userAgent: cfg.ship.userAgent }),
         resolvedAgentId: await resolveAgentId(w.route, w.role, { userAgent: cfg.ship.userAgent }),
-      });
+      }));
       wemit.enter('agent', w.role);
       wemit.note(`starting agent run for ${w.route.route}`);
       const fleetMemberId = w.route.resolved?.seats[w.role];
@@ -3566,7 +3650,7 @@ switch (command) {
         const runStart = new Date().toISOString();
         await markCrewAssistedAtLaunch(fleetTracker, w.route, w.role, fleetWorkingId ?? null, undefined, (m) => wemit.warn(m, { step: 'agent' }));
         const settleNoop = await cliNoopSettlement(fleetTracker, w.route, w.role, fleetWorkingId, runStart, fleetMemberId, state, wemit);
-        const fleetRun = await spawnAgent(fleetPlan, wemit);
+        const fleetRun = await spawnSeat({ state, emit: wemit, route: w.route, ship: cfg.ship }, w.role, fleetPlan);
         const fleetHandoff = await guardRunHandoff(w.route, cfg.ship, fleetTracker, w.role, fleetWorkingId, wemit, runStart);
         const signedOut = !fleetRun.killed && await settleCliSignOut({ state, emit: wemit, route: w.route, ship: cfg.ship }, fleetPlan, fleetTracker, w.role, fleetWorkingId ?? null, fleetRun.code);
         wemit.echo(describeRunOutcome({ role: w.role, route: w.route.route, ticket: fleetTicketHint, run: fleetRun, handoff: fleetHandoff, signedOut }));
@@ -3588,16 +3672,21 @@ switch (command) {
     // its work: it would fail at the first hook, having already claimed a
     // ticket.
     if (!(await anyRepoServable(route))) {
-      emit.error(
-        `refusing this route — this ship is ${cfg.ship.platform}, but ${await explainUnservable(route)}`,
-      );
+      const why = `this ship is ${cfg.ship.platform}, but ${await explainUnservable(route)}`;
+      emit.error(`refusing this route — ${why}`);
+      if (!dryRun) await raiseShipAttention({ state, emit, route, ship: cfg.ship }, routeStoppedItem(route.route, why));
       process.exit(1);
     }
     if (state.isPaused()) {
       emit.emit('the crew is paused');
       break;
     }
-    const decision = await decideCycle({ route, ship: cfg.ship, state, emit });
+    // CREW-4037: as the daemon does. Only a cycle that gets through clears the item, so an outage leaves it.
+    const decision = await decideCycle({ route, ship: cfg.ship, state, emit }).catch(async (e: unknown) => {
+      if (!dryRun) await noteRouteStop({ state, ship: cfg.ship, newEmitter: () => emit }, route, e);
+      throw e;
+    });
+    if (!dryRun) clearShipAttention(state, routeStoppedKey(route.route));
     // ISSUE-928: persist this cycle's attention set so next cycle's diff
     // sees it — never under --dry-run, which performs nothing.
     if (!dryRun) {
@@ -3773,12 +3862,12 @@ switch (command) {
           const target = repoTargetFor(route, result.ticket.repo_id);
           ticketRepo = target?.name;
           ticketRepoId = result.ticket.repo_id;
-          try {
-            if (target && !skipsHostCheckout(cfg.ship) && ensureRepoCheckout(target.dir, target.remote, { scheme: cfg.ship.cloneScheme, host: target.forgeHost })) {
-              emit.note(`cloned ${target.name} into ${target.dir}`, { step: 'select', role: current });
-            }
-          } catch (e) {
-            emit.error(`could not check out ${target?.name ?? '(unknown repo)'} for ${displayKey(result.ticket)}: ${(e as GitError).message}`);
+          if (target && !skipsHostCheckout(cfg.ship) && !(await checkoutForRun(
+            { state, emit, route, ship: cfg.ship }, target,
+            () => ensureRepoCheckout(target.dir, target.remote, { scheme: cfg.ship.cloneScheme, host: target.forgeHost }),
+            () => emit.note(`cloned ${target.name} into ${target.dir}`, { step: 'select', role: current! }),
+            displayKey(result.ticket),
+          ))) {
             dropLock();
             if (explicitRole) { current = undefined; break; }
             const remaining = nextRoles(decision, [...ran, current]);
@@ -3788,10 +3877,11 @@ switch (command) {
         }
       }
 
-      const plan = planAgentRun({
+      const seatRole = current;
+      const assemble = async () => planAgentRun({
         repoContract: await planContractOf(route, ticketRepo),
-        role: current, route, ship: cfg.ship,
-        stateDir: cfg.ship.stateDir, roster: rosterFor(decision, route, current),
+        role: seatRole, route, ship: cfg.ship,
+        stateDir: cfg.ship.stateDir, roster: rosterFor(decision, route, seatRole),
         environment: await environmentFor(route, ticketHint),
         apiKey: resolveApiKey(route),
         cycle: emit.cycle, ticket: ticketHint, repo: ticketRepo,
@@ -3801,11 +3891,12 @@ switch (command) {
           route, stateDir: cfg.ship.stateDir, repoId: ticketRepoId, build: !dryRun,
           source: () => new Tracker(route, cfg.ship).styleGuideSource(), warn: (m) => emit.warn(m, { step: 'agent' }),
         }),
-        ...personaPromptOptions(await fetchPersonaPrompt(route, current, { userAgent: cfg.ship.userAgent })),
+        ...personaPromptOptions(await fetchPersonaPrompt(route, seatRole, { userAgent: cfg.ship.userAgent })),
         skillOverrides: await fetchSkillOverrides(route, { userAgent: cfg.ship.userAgent }),
-        agentPersona: await fetchSeatPersona(route, current, { userAgent: cfg.ship.userAgent }),
-        resolvedAgentId: await resolveAgentId(route, current, { userAgent: cfg.ship.userAgent }),
+        agentPersona: await fetchSeatPersona(route, seatRole, { userAgent: cfg.ship.userAgent }),
+        resolvedAgentId: await resolveAgentId(route, seatRole, { userAgent: cfg.ship.userAgent }),
       });
+      const plan = dryRun ? await assemble() : await raisingRunFailure({ state, emit, route, ship: cfg.ship }, seatRole, assemble);
       if (dryRun) {
         process.stdout.write(`${describePlan(plan)}\n`);
         // CREW-2579: a hand-off the guard would complete is reported, never done.
@@ -3839,7 +3930,7 @@ switch (command) {
         const runStart = new Date().toISOString();
         await markCrewAssistedAtLaunch(tracker2, route, current, workingId ?? null, undefined, (m) => emit.warn(m, { step: 'agent' }));
         const settleNoop = await cliNoopSettlement(tracker2, route, current, workingId, runStart, memberId, state, emit);
-        const agentRun = await spawnAgent(plan, emit);
+        const agentRun = await spawnSeat({ state, emit, route, ship: cfg.ship }, current, plan);
         const handoff = await guardRunHandoff(route, cfg.ship, tracker2, current, workingId, emit, runStart);
         const signedOut = !agentRun.killed && await settleCliSignOut({ state, emit, route, ship: cfg.ship }, plan, tracker2, current, workingId ?? null, agentRun.code);
         emit.echo(describeRunOutcome({ role: current, route: route.route, ticket: ticketHint, run: agentRun, handoff, signedOut }));
@@ -4024,11 +4115,12 @@ switch (command) {
         emit.emit('sandbox cache: some served repositories have no mirror yet; refreshing before reading their contracts');
         try { await pass(); } catch (e) { emit.warn(`sandbox cache refresh failed: ${e instanceof Error ? e.message : String(e)}`); }
       }
-      if (await anyRepoServable(r, true)) servable.push(r);
+      if (await anyRepoServable(r, true)) { servable.push(r); clearShipAttention(state, routeStoppedKey(r.route)); }
       else {
         const why = await explainUnservable(r);
         unservable.push(`route ${r.route}: this ship is ${cfg.ship.platform}, but ${why}`);
         emit.forRoute(r.route).error(`refusing route ${r.route} — this ship is ${cfg.ship.platform}, but ${why}`);
+        await raiseShipAttention({ state, emit: emit.forRoute(r.route), route: r, ship: cfg.ship }, routeStoppedItem(r.route, `this ship is ${cfg.ship.platform}, but ${why}`));
       }
     }
     // A route this machine cannot serve is left out while another can be; with none the daemon cannot run.

@@ -120,7 +120,8 @@ import { fetchPersonaPrompt, personaPromptOptions, fetchSeatPersona, resolveAgen
 import { fetchSkillOverrides } from './skills.ts';
 import { isForbiddenError, forbiddenDetail, seatCannotWriteKey, seatCannotWriteItem, seatWriteStillRefused } from './seat-read-probe.ts';
 import { probeSeats, reconcileSeatAttention, missingRoles, SEAT_MISSING_REMEDY } from './seat-missing.ts';
-import { raiseShipAttention, clearShipAttention, openShipAttention, workspaceAuthKey, workspaceAuthItem, roleParkedItem, workspaceAllowanceKey, workspaceAllowanceItem, seatKeyUnreadableItem, seatKeyUnreadableKey } from './ship-attention.ts';
+import { classifyFailure, runFailedKey, runFailedItem, checkoutFailedKey, checkoutFailedItem, routeStoppedKey, routeStopFor } from './failure-fault.ts';
+import { raiseShipAttention, clearShipAttention, openShipAttention, workspaceAuthKey, workspaceAuthItem, roleParkedItem, workspaceAllowanceKey, workspaceAllowanceItem, seatKeyUnreadableItem, seatKeyUnreadableKey, type ShipAttentionItem } from './ship-attention.ts';
 import { INTERVAL_SECONDS } from './install.ts';
 import { readPeriscopeSidecars, writePeriscopeSidecar, updatePeriscopeSidecar } from './periscope-state.ts';
 import { runPeriscopeTunnelPass, stopRecordedTunnel, isPreviewTunnel, staleTunnelKeys } from './periscope-relay.ts';
@@ -726,6 +727,8 @@ async function prepareRoutePass(o: RunOnePassOptions): Promise<{ ctx: RoleAgentC
     try { await o.sandboxCache(); } catch (e) { emit.warn(`sandbox cache refresh failed: ${e instanceof Error ? e.message : String(e)}`); }
   }
 
+  clearRestoredCheckouts(o.state, o.route);
+
   // CREW-2495: a rename made in the Ships table (or in crew.yaml) lands before
   // this pass's heartbeat, whose row lookup is by the ship's current name.
   if (o.configFile) await reconcileRouteShipName({ route: o.route, ship: o.ship, configFile: o.configFile, emit });
@@ -893,6 +896,22 @@ export interface RunFleetPassOptions extends Omit<RunOnePassOptions, 'route' | '
   decide?: Decide;
 }
 
+/** What a seat's run getting through ends. */
+export function clearRunItems(state: State, route: string, role: string): void {
+  clearShipAttention(state, `role_parked:${role}`);
+  clearShipAttention(state, workspaceAuthKey(role));
+  clearShipAttention(state, workspaceAllowanceKey(role));
+  clearShipAttention(state, runFailedKey(route, role));
+}
+
+/** The item a failed `crew run` seat raises, or null when the failure stays on the ticket. */
+export function runFailureItem(route: string, role: string, e: unknown): ShipAttentionItem | null {
+  if (e instanceof WorkspaceAllowanceExhausted) return workspaceAllowanceItem(route, role);
+  if (e instanceof WorkspaceAuthRefused) return workspaceAuthItem(route, role, e.message, e.remedy);
+  const fault = classifyFailure('run', e, { route, role });
+  return fault.fault === 'ship' ? runFailedItem(route, role, e, fault.remedy) : null;
+}
+
 /**
  * One pass over every enabled route: each is prepared the way `runOnePass`
  * prepares its own, all are polled through `decideFleet`, every route's sweep,
@@ -911,19 +930,37 @@ export async function runFleetPass(o: RunFleetPassOptions): Promise<PassResult> 
     ...o, route, newEmitter: () => o.newEmitter(route),
     sandboxCache: o.sandboxCache ? () => o.sandboxCache!(route) : undefined, decide: o.decide,
   });
-  if (one) return runOnePass(perRoute(one));
+  if (one) {
+    try {
+      const result = await runOnePass(perRoute(one));
+      clearShipAttention(o.state, routeStoppedKey(one.route));
+      return result;
+    } catch (e) {
+      await noteRouteStop(o, one, e);
+      throw e;
+    }
+  }
   try {
     if (o.state.isPaused()) return { pending: [], started: [], skipped: [] };
     const ctxs = new Map<string, RoleAgentContext>();
     for (const route of routes) {
       try { ctxs.set(route.route, (await prepareRoutePass(perRoute(route))).ctx); }
-      catch (e) { if (isUpgradeRequired(e) || isTransientError(e)) throw e; o.newEmitter(route).warn(`${route.route}: could not prepare the pass: ${(e as Error).message}`, { step: 'poll' }); }
+      catch (e) {
+        if (isUpgradeRequired(e) || isTransientError(e)) throw e;
+        o.newEmitter(route).warn(`${route.route}: could not prepare the pass: ${(e as Error).message}`, { step: 'poll' });
+        await noteRouteStop(o, route, e);
+      }
     }
     const decide = o.decide ?? decideCycle;
     const fleet = await decideFleet({
       routes: routes.filter((r) => ctxs.has(r.route)), ship: o.ship, state: o.state, emit: o.newEmitter(routes[0]!),
       decide: (c) => decide({ ...ctxs.get(c.route.route)!, emit: c.emit }),
     });
+    // CREW-4037: before the all-failed throw below, so a refused key is raised even on every route at once.
+    for (const e of fleet.entries) {
+      if (e.error) await noteRouteStop(o, e.route, e.cause ?? e.error);
+      else clearShipAttention(o.state, routeStoppedKey(e.route.route));
+    }
     // Every route unreachable is a tracker outage, which the loop backs off from as it does for one route.
     if (fleet.entries.length && fleet.entries.every((e) => e.error)) throw new Error(fleet.entries[0]!.error);
     const live: Array<{ ctx: RoleAgentContext; decision: CycleDecision; roles: RoleName[] }> = [];
@@ -946,6 +983,43 @@ export async function runFleetPass(o: RunFleetPassOptions): Promise<PassResult> 
     const route = routes[0]!;
     await raiseFromUpgradeRequired({ state: o.state, emit: o.newEmitter(route), route, ship: o.ship }, e);
     return { pending: [], started: [], skipped: [] };
+  }
+}
+
+/** CREW-4037: raises a route's `route_stopped` item for a failed cycle; an outage or an old crew has its own item. */
+export async function noteRouteStop(o: Pick<RunFleetPassOptions, 'state' | 'ship' | 'newEmitter'>, route: Route, failure: unknown): Promise<void> {
+  if (isUpgradeRequired(failure)) return;
+  const item = routeStopFor(route.route, failure);
+  if (item) await raiseShipAttention({ state: o.state, emit: o.newEmitter(route), route, ship: o.ship }, item);
+}
+
+/**
+ * CREW-4037: clones the ticket's repository when this ship lacks it. A failure
+ * stops every ticket of that repository, so it is raised, not only logged.
+ * Returns false when the run cannot go on.
+ */
+export async function checkoutForRun(
+  o: { state: State; emit: Emitter; route: Route; ship: Ship },
+  target: { name: string; dir: string },
+  checkout: () => boolean,
+  onCloned: () => void = () => {},
+  label: string = target.name,
+): Promise<boolean> {
+  try {
+    if (checkout()) onCloned();
+  } catch (e) {
+    o.emit.error(`could not check out ${target.name} for ${label}: ${(e as GitError).message}`);
+    await raiseShipAttention(o, checkoutFailedItem(o.route.route, target.name, e));
+    return false;
+  }
+  clearShipAttention(o.state, checkoutFailedKey(o.route.route, target.name));
+  return true;
+}
+
+/** Clears `checkout_failed` items whose checkout is there now, so a repair needs no ticket to prove it. */
+export function clearRestoredCheckouts(state: State, route: Route): void {
+  for (const t of reposOf(route)) {
+    if (existsSync(join(t.dir, '.git'))) clearShipAttention(state, checkoutFailedKey(route.route, t.name));
   }
 }
 
@@ -1022,9 +1096,7 @@ async function fillSlots(
       const run = spawn(role, decision, ctx, { ready })
         .then(() => {
           breaker.recordSuccess(role);
-          clearShipAttention(state, `role_parked:${role}`);
-          clearShipAttention(state, workspaceAuthKey(role));
-          clearShipAttention(state, workspaceAllowanceKey(role));
+          clearRunItems(state, ctx.route.route, role);
         })
         .catch(async (e) => {
           const message = (e as Error).message;
@@ -1049,6 +1121,11 @@ async function fillSlots(
           }
           if (!(e instanceof AgentSpawnError)) {
             ctx.emit.warn(`${role} agent run failed: ${message}`, { step: 'agent', role });
+            // CREW-4037: the ship's fault is raised; the ticket's own stays on the ticket.
+            const fault = classifyFailure('run', e, { route: ctx.route.route, role });
+            if (fault.fault === 'ship') {
+              await raiseShipAttention({ state, emit: ctx.emit, route: ctx.route, ship: o.ship }, runFailedItem(ctx.route.route, role, e, fault.remedy));
+            }
             return;
           }
           // Nothing ran, so this is not an agent run failure: warn once per
@@ -1414,17 +1491,12 @@ async function runRoleAgentLocked(
       const target = repoTargetFor(route, result.ticket.repo_id);
       ticketRepo = target?.name;
       ticketRepoId = result.ticket.repo_id;
-      try {
-        if (target && !skipsHostCheckout(ship) && ensureRepoCheckout(target.dir, target.remote, { scheme: ship.cloneScheme, host: target.forgeHost })) {
-          emit.emit(`cloned ${target.name} into ${target.dir}`, { step: 'select', role });
-        }
-      } catch (e) {
-        emit.error(
-          `could not check out ${target?.name ?? '(unknown repo)'} for ${displayKey(result.ticket)}: ` +
-            `${(e as GitError).message}`,
-        );
-        return;
-      }
+      if (target && !skipsHostCheckout(ship) && !(await checkoutForRun(
+        { state: ctx.state, emit, route, ship }, target,
+        () => ensureRepoCheckout(target.dir, target.remote, { scheme: ship.cloneScheme, host: target.forgeHost }),
+        () => emit.emit(`cloned ${target.name} into ${target.dir}`, { step: 'select', role }),
+        displayKey(result.ticket),
+      ))) return;
     } else {
       // No seat to claim as: the run goes on to launch an agent with no ticket.
       hooks?.ready(true);

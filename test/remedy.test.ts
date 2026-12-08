@@ -17,6 +17,7 @@ import { mismatchItem, undeclaredItem, overrideItem, blockingStop } from '../src
 import { repoUnservableItem } from '../src/repo-refresh.ts';
 import { stalledItem } from '../src/stalled.ts';
 import { noopRunsItem } from '../src/noop-runs.ts';
+import * as ff from '../src/failure-fault.ts';
 
 const NOW = '2026-12-07T00:00:00.000Z';
 
@@ -83,6 +84,11 @@ function allItems(): sa.ShipAttentionItem[] {
     repoUnservableItem('w/p', 'ISSUE-1', 'app', NOW),
     stalledItem('ISSUE-1', 'CREW-1', 45, NOW),
     noopRunsItem('noop_runs:ISSUE-1', 'CREW-1: dev run ended; its last comment: run `crew sync`', NOW),
+    ff.runFailedItem('w/p', 'dev', new Error('no seat key (run `crew agents sync`)'), { action: 'none' }, NOW),
+    ff.releaseStoppedItem('w/p', 'app', 'a deploy failed; force it with `crew deploy`', undefined, NOW),
+    ff.checkoutFailedItem('w/p', 'app', new Error('clone failed — run `crew doctor`'), NOW),
+    ff.routeStoppedItem('w/p', new Error('route has no resolved ids — run `crew connect` to discover them'), undefined, NOW),
+    ff.unplaceableItem('w/p', { noRepo: ['CREW-1'], unknownRepo: [], notServed: [] }, NOW)!,
   ];
 }
 

@@ -46,6 +46,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `agent_log_refused` | `sign_in` on a 401; `needs_admin` on a 403; else `none` | |
 | `base_stale` | `none` | |
 | `base_unsafe` | `none` | `route` (repo) |
+| `checkout_failed` | from the cause (see below) | `route` (repo) |
 | `ci_run_failed` | `none` | `release` while the version is not live |
 | `crew_outdated` | `none` | `ship` |
 | `daemon_start_failed` | `none` | `ship` |
@@ -61,11 +62,14 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `release_lock_missing` | `needs_admin` when the write is forbidden, else `reconnect` | `release` |
 | `release_merge_failed` | `none` | `release` |
 | `release_stale` | `install_scheduler` | `release` |
+| `release_stopped` | from the cause (see below) | `release` (repo) |
 | `repo_contract_newer` | `none` | |
 | `repo_contract_refused` | `none` | `route` (repo) |
 | `repo_platform_unreleasable` | `none` | `release` |
 | `repo_unservable` | `none` | `route` (repo) |
 | `role_parked` | `locate_tool` when the binary is not found, else `none` | `seat` |
+| `route_stopped` | from the cause (see below) | `route` |
+| `run_failed` | from the cause (see below) | `seat` |
 | `sandbox_build_failed` | `none` | `route` (repo) when there is no image yet; nothing while the previous image runs |
 | `sandbox_cache` | `none` | |
 | `sandbox_leak` | `none` | |
@@ -74,6 +78,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `seat_key_unreadable` | `none` | `seat`, or `release` for the release seat |
 | `seat_missing` | `pick_seat` | `seat`, or `release` for the release seat |
 | `stalled` | `none` | |
+| `tickets_unplaceable` | `none`; `detail` says which field is missing | |
 | `toolchain_signed_out` | `vendor_login` | `seat`, with every seat that uses the toolchain in `seats` |
 | `tracker_interface` | mapping changed: `reconnect`; crew too old, or override ignored: `none`; app too old, not conforming or undeclared: `needs_admin` | `route`; nothing for the undeclared and override notices |
 | `tracker_unreachable` | `none`; on `crew doctor`, `sign_in` for a refused key | `route` |
@@ -81,6 +86,29 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `workspace_allowance` | `needs_admin` | `seat` |
 | `workspace_auth` | `reconnect` when the route is not connected, else `none` | `seat` |
 | `worktree_held` | `none` | |
+
+## Ship fault or ticket fault
+
+A failed seat run or release is either the ship's fault, which raises an item, or the ticket's, which stays on the ticket. `classifyFailure` (`src/failure-fault.ts`) is the one place that decides:
+
+| Cause | Action |
+| --- | --- |
+| Disk full | `none` |
+| A command that is not found | `locate_tool` |
+| git credentials refused | `none` |
+| The tracker answers 401 | `sign_in` |
+| The tracker answers 403 | `needs_admin` |
+| Invalid configuration | `none` |
+
+A network error or a 5xx raises nothing here (`tracker_unreachable` covers an outage). In the output of a release hook only the first three count, because everything else it prints is the ticket's own code. Lines that only quote such a fault (test report lines, indented dumps and diffs, quoted strings) do not count either. An unrecognized failure stays on the ticket for a seat run, and raises an item when it escapes the release phase or a route's cycle, since no ticket owns it.
+
+- `run_failed` clears when a run of that seat gets through.
+- `release_stopped` clears when a release of the repository gets past the stop or nothing is waiting for one. It covers a release sandbox that cannot start, a contract that cannot be read from the mirror, a `pipeline` release with nothing to read, a primary checkout that blocks a release for two cycles or more, a release checkout that cannot be cut, a refused push, and a release hook this ship cannot run. A hook that exits 127 raises `hook_missing` alone, not both.
+- `checkout_failed` clears once the checkout exists.
+- `route_stopped` clears on the route's next good cycle.
+- `tickets_unplaceable` is one per route and names the verified tickets no release here can take; it clears when none remain.
+
+Conditions that do not stop a seat or a release (sweeps, heartbeats, comments and ticket writes that failed, periscopes and passengers) stay log lines.
 
 ## Doctor problem kinds
 

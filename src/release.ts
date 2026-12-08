@@ -92,6 +92,16 @@ export function describeUnplaceable(
  */
 const unplaceableReported = new Set<string>();
 
+/** The tickets `describeUnplaceable` speaks of, by reason, for the route's `tickets_unplaceable` item (CREW-4037). */
+export function unplaceableTickets(
+  unplaceable: Array<{ ticket: Ticket; reason: string }>,
+  verifiedStatus: string,
+): { noRepo: string[]; unknownRepo: string[]; notServed: string[] } {
+  const keys = (reason: string): string[] =>
+    unplaceable.filter((u) => u.reason === reason && u.ticket.status === verifiedStatus).map((u) => displayKey(u.ticket));
+  return { noRepo: keys('no-repo'), unknownRepo: keys('unknown-repo'), notServed: keys('not-served-here') };
+}
+
 /** Emit what `describeUnplaceable` decided, once per route per run. */
 export function reportUnplaceable(
   routeName: string,
