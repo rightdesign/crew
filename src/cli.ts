@@ -244,7 +244,7 @@ import {
   reloadSentinelFor, readReloadRequestedAt, noteDaemonStarted, readDaemonStarted, configChangedAfter,
   noopSettlement, branchProgress, settleCliSignOut, checkoutForRun, clearRunItems, runFailureItem, noteRouteStop,
 } from './daemon.ts';
-import { applySelftestResults, loginDescription, recheckSignedOut } from './toolchain-attention.ts';
+import { applySelftestResults, loginDescription, recheckSignedOut, stopPendingSeats } from './toolchain-attention.ts';
 import { noopBackedOff } from './noop-runs.ts';
 import { ControlAuth, controlSocketFor, crewJson, schedulerHandler, startControlServer } from './control-api.ts';
 import { runCrew } from './periscope-control.ts';
@@ -4042,7 +4042,13 @@ switch (command) {
         const handoff = await guardRunHandoff(route, cfg.ship, tracker2, current, workingId, emit, runStart);
         const signedOut = !agentRun.killed && await settleCliSignOut({ state, emit, route, ship: cfg.ship }, plan, tracker2, current, workingId ?? null, agentRun.code);
         emit.echo(describeRunOutcome({ role: current, route: route.route, ticket: ticketHint, run: agentRun, handoff, signedOut }));
-        if (signedOut) { /* it did no work: nothing to count against the ticket */ }
+        if (signedOut) {
+          // It did no work, so nothing counts against the ticket, but no seat on its toolchain starts now (CREW-4481).
+          const dropped = !explicitRole && ran.length + 1 < maxRoles && plan.toolchain
+            ? await stopPendingSeats(state, cfg.ship, route, decision, { toolchain: plan.toolchain, role: current }, [...ran, current])
+            : [];
+          for (const d of dropped) emit.emit(`${d.role} skipped this cycle — ${d.reason}`);
+        }
         else if (park) await settleCliPark(tracker2, route, current, park, memberId, runStart, state, emit);
         else if (!agentRun.killed) await settleNoop?.();
       } finally {

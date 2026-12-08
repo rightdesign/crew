@@ -18,6 +18,8 @@ import {
   clearShipAttention, openShipAttention, raiseShipAttention, upsert, type RaiseOptions, type ShipAttentionItem,
 } from './ship-attention.ts';
 import { signedOutItem, signedOutKey, SIGNED_OUT_PAUSE_MS } from './signed-out.ts';
+import type { CycleDecision } from './poll.ts';
+import { roleHasWork } from './select.ts';
 import type { State } from './state.ts';
 import { adapterFor, resolveSeat, shipToolchains, type PersonaChoice, type ToolchainSpec } from './toolchain.ts';
 import { wrapInvocation } from './launcher.ts';
@@ -99,6 +101,28 @@ export async function raiseSignOut(
   const listed = seats.some((s) => s.route === mine.route && s.role === mine.role) ? seats : [...seats, mine];
   await raiseShipAttention(o, signedOutItem(toolchain, hint, new Date().toISOString(), listed));
   await signOutStops(o.state, o.ship, o.route, deps.personaOf, { toolchain, role });
+}
+
+/**
+ * A one-shot `crew run` picks its fall-through seats from a decision made before
+ * the sign-out was seen (CREW-4481). Applies the stop to that decision, so
+ * `failed`'s toolchain starts nothing more this cycle, and returns the roles
+ * dropped. A role with a ticket in a repository on another toolchain stays.
+ */
+export async function stopPendingSeats(
+  state: State, ship: Ship, route: Route, decision: Pick<CycleDecision, 'selection' | 'selectionInput'>,
+  failed: { toolchain: string; role: RoleName }, ran: RoleName[], personaOf?: PersonaOf,
+): Promise<{ role: RoleName; reason: string }[]> {
+  const stop = await signOutStops(state, ship, route, personaOf, failed);
+  if (!stop) return [];
+  decision.selectionInput.seatStop = ticketSeatStop(route, stop);
+  const dropped: { role: RoleName; reason: string }[] = [];
+  decision.selection.pending = decision.selection.pending.filter((role) => {
+    const { hasWork, reason } = roleHasWork(role, decision.selectionInput);
+    if (!hasWork && !ran.includes(role)) dropped.push({ role, reason });
+    return hasWork;
+  });
+  return dropped;
 }
 
 /** A passing self-test clears its toolchain's item; one that is signed out raises it. */
