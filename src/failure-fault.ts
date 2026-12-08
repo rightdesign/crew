@@ -135,6 +135,24 @@ export function releaseStoppedItem(
   };
 }
 
+export const releaseSetupFailingKey = (scope: string): string => `release_setup_failing:${scope}`;
+
+/**
+ * CREW-4447: the setup hook has failed `count` releases running on this ship. Apart from
+ * `release_stopped` because nothing verified does not end it: only a setup that passes does.
+ */
+export function releaseSetupFailingItem(
+  route: string, repo: string, count: number, tail: string, nowIso = new Date().toISOString(),
+): ShipAttentionItem {
+  const said = tail.split('\n').filter((l) => l.trim()).slice(-3).join(' / ');
+  return {
+    kind: 'release_setup_failing', key: releaseSetupFailingKey(`${route}/${repo}`), since: nowIso, route, repo, count,
+    remedy: { action: 'none', route, repo, detail: 'fix what the setup hook reports on this machine; releasing resumes by itself' },
+    blocks: { scope: 'release', route, repo },
+    message: `${route}: the setup hook for ${repo} has failed ${count} times running on this ship, which is standing down from its release lock: ${conditionText(said)}`,
+  };
+}
+
 /** The parts of a release outcome that say whether the ship stopped it. */
 export interface ReleaseStopInput {
   stopped?: string;

@@ -62,6 +62,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `relay_control_unsupported` | `needs_admin` | |
 | `release_lock_missing` | `needs_admin` when the write is forbidden, else `reconnect` | `release` |
 | `release_merge_failed` | `none` | `release` |
+| `release_setup_failing` | `none`; `detail` says releasing resumes by itself | `release` (repo) |
 | `release_stale` | `install_scheduler` | `release` |
 | `release_stopped` | from the cause (see below) | `release` (repo) |
 | `repo_contract_newer` | `none` | |
@@ -107,6 +108,7 @@ A network error or a 5xx raises nothing here (`tracker_unreachable` covers an ou
 - `connect_incomplete` is one per route and step. It clears when a later `crew connect` completes the step, or when a cycle sees the row, seat or link in place.
 - `run_failed` clears when a run of that seat gets through.
 - `release_stopped` clears when a release of the repository gets past the stop or nothing is waiting for one. It covers a release sandbox that cannot start, a contract that cannot be read from the mirror, a `pipeline` release with nothing to read, a primary checkout that blocks a release for two cycles or more, a release checkout that cannot be cut, a refused push, and a release hook this ship cannot run. A hook that exits 127 raises `hook_missing` alone, not both.
+- `release_setup_failing` is raised when the `setup` hook fails two releases running on this ship, with the count and the last lines of the hook's output; it clears at the next setup that passes. Nothing waiting to be released does not clear it.
 - `checkout_failed` clears once the checkout exists.
 - `route_stopped` clears on the route's next good cycle.
 - `tickets_unplaceable` is one per route and names the verified tickets no release here can take; it clears when none remain.

@@ -88,6 +88,7 @@ function allItems(): sa.ShipAttentionItem[] {
     noopRunsItem('noop_runs:ISSUE-1', 'CREW-1: dev run ended; its last comment: run `crew sync`', NOW),
     ff.runFailedItem('w/p', 'dev', new Error('no seat key (run `crew agents sync`)'), { action: 'none' }, NOW),
     ff.releaseStoppedItem('w/p', 'app', 'a deploy failed; force it with `crew deploy`', undefined, NOW),
+    ff.releaseSetupFailingItem('w/p', 'app', 2, 'setup failed — run `crew doctor`', NOW),
     ff.checkoutFailedItem('w/p', 'app', new Error('clone failed — run `crew doctor`'), NOW),
     ff.routeStoppedItem('w/p', new Error('route has no resolved ids — run `crew connect` to discover them'), undefined, NOW),
     connectIncompleteItem('w/p', { step: 'seat:qa', message: 'no Crew row', action: 'pick_seat', role: 'qa', blocks: 'seat' }, NOW),

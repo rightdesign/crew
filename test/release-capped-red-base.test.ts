@@ -94,6 +94,16 @@ test("the scope's own failure alert ticket is merged first when the base is red"
   assert.equal(out.merged[0]!.ticket.issue_id, 'ISSUE-10');
 });
 
+// CREW-4447: the search is bounded, but the alert's own fix is merged first and still found.
+test("the failure alert's fix is found behind two broken branches", async () => {
+  const broken = [4, 7].map((i) => `test ! -f f${i}.txt || { echo "branch is broken"; exit 1; }`).join('\n    ');
+  const r = repo(10, `${broken}\n    ${RED_BASE}`, [10]);
+  r.tickets[9] = T(10, 'c: build FAILED');
+  const out = await go(r);
+  assert.equal(out.deployed, true);
+  assert.deepEqual(keys(out.merged.map((m) => m.ticket)), all(10).filter((k) => k !== 'ISSUE-4' && k !== 'ISSUE-7'));
+});
+
 // Fails only with f1, f2 and f3 together, so neither one branch nor one pair can be blamed.
 const THREE_WAY = 'test ! -f f1.txt -o ! -f f2.txt -o ! -f f3.txt';
 

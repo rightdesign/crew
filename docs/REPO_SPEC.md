@@ -425,9 +425,36 @@ branch merged. If it fails there too, no branch is blamed and the failure is not
 held against the batch: no cap is written, one already in force is lifted, and any
 branch the batch had left out is merged back in and the release runs again with
 all of them (the scope's own failure-alert ticket first), because one of them may
-be the fix. If that still fails, each branch is built alone and the ones that make
-the hook pass ship with whichever others pass beside them. With no such branch the
-release fails, files the usual alert once and leaves every ticket `verified`.
+be the fix. If that still fails, the release looks for the branches that make the
+hook pass and ships them with whichever others pass beside them, adding those in
+halves. With no such branch the release fails, files the usual alert once and
+leaves every ticket `verified`.
+
+A broken machine fails the base too. So the base is gated once more before any
+search, and if it passes the whole batch is gated once and released; it is gated
+again before a branch that "fixes" it is believed. The search itself is bounded,
+so a machine that stays broken never costs a gate per branch:
+
+- When the batch failed the same way as the base (same exit code and last lines,
+  ignoring numbers), at most 3 branches are built alone.
+- Otherwise the merge-ordered batch is halved down to the branch where the failure
+  stops being the base's. That branch is built alone, and if it fails, the batch
+  without it.
+
+A fix hidden behind two broken branches is therefore not found, unless it is the
+failure alert's own branch, which is merged first.
+
+### A ship that fails on its own
+
+When a ship's `setup` hook fails for a repository two releases running, or a
+`test`/`build` gate fails on the base with no branch fixing it two releases running,
+the ship stops taking that repository's release lock for 10 minutes, then 20, 40
+and at most 60 as it keeps failing, so another ship on the route can release. It
+says so in the event stream. It tries again as soon as the base or the set of
+verified branches changes, or when the wait is over, and forgets the count once it
+gets past the failure. `crew deploy` and `--force` ignore the wait. For `setup` it
+also raises a `release_setup_failing` ship attention item, cleared by the next
+setup that passes.
 
 A failing batch over `release.isolateFailures.maxCandidates` does not give up.
 Unless the output names files only one branch changed, the release drops back, in

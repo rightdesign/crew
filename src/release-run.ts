@@ -174,6 +174,8 @@ export interface ReleaseRunOptions {
   batchCapped?: boolean;
   /** Filled in by `runRelease`: branches this release left out because the batch was shrunk or capped. */
   batch?: BatchDeferral;
+  /** Filled in by `runRelease`: whether the setup hook ran and passed (CREW-4447). */
+  setupLog?: { passed: boolean };
   /** Clock for the right of way's time limit; tests set it. */
   now?: () => number;
   emit: Emitter;
@@ -348,6 +350,13 @@ export interface ReleaseOutcome {
    * against the batch, so it writes no cap and lifts one already in force.
    */
   baseRed?: boolean;
+  /**
+   * The named gate failed on the base and the bounded search found no branch that fixes it
+   * (CREW-4447): as likely this machine as the base, so the ship may step back from the lock.
+   */
+  unfixedGate?: 'test' | 'build';
+  /** The setup hook ran and passed (CREW-4447). */
+  setupPassed?: boolean;
   /**
    * Consecutive cycles `decision.block` has refused this release, from
    * `state.release(route).noteBlocked()`. Only set when a block just
@@ -1271,10 +1280,12 @@ export async function runRelease(o: ReleaseRunOptions): Promise<ReleaseOutcome> 
   const localRefSkips: LocalRefSkip[] = [];
   const rightOfWay: RightOfWayPlan = { deferrals: [], lapsed: [] };
   const batch: BatchDeferral = { deferred: [], left: [], reason: 'capped' };
-  const out = await runReleaseCycle({ ...o, batch }, movedPast, localRefSkips, rightOfWay);
+  const setupLog = { passed: false };
+  const out = await runReleaseCycle({ ...o, batch, setupLog }, movedPast, localRefSkips, rightOfWay);
   const gateFailed = out.stopped === 'tests failed' || out.stopped === 'build failed';
   const result: ReleaseOutcome = {
     ...out,
+    ...(setupLog.passed && out.stopped !== 'setup failed' ? { setupPassed: true } : {}),
     ...(batch.deferred.length ? { batchDeferral: batch } : {}),
     ...(gateFailed && !out.baseRed && !out.buildCulprits?.length && out.merged.length ? { unisolatedFailure: true } : {}),
     ...(movedPast.length ? { movedPast } : {}),
@@ -1679,20 +1690,44 @@ function alertsFirst(o: ReleaseRunOptions, merges: MergeCandidate[]): MergeCandi
   return [...merges.filter(isAlert), ...merges.filter((c) => !isAlert(c))];
 }
 
+/** Branches built alone when the batch failed the same way the base does (CREW-4447). */
+const RED_BASE_PROBES = 3;
+
+type HookRun = NonNullable<Awaited<ReturnType<typeof hook>>>;
+
+/** How a hook failed, with what differs between two runs of the same failure (times, counts, pids) blanked. */
+const failureSignature = (r: Pick<HookRun, 'code' | 'output'>): string =>
+  `${r.code}\n${lastLines(r.output, HOOK_FAILURE_TAIL_LINES).replace(/0x[0-9a-f]+|\d+(?:\.\d+)?/gi, '#')}`;
+
 /**
  * The hook fails on the base with nothing merged (CREW-3774): no verified
  * branch is to blame, so none is handed back and every ticket stays verified.
  * A branch that makes the hook pass is the fix, though, and it may be one the
  * batch left out, so deferred branches are put back first and the whole release
- * runs again with them (CREW-4215). With nothing deferred, build each alone and
- * ship the ones that pass together with whichever others still pass beside
- * them; the rest wait for the base to be green. Returns the release without
- * the branches left out, or `{ tried }` when no branch fixes it (the caller
- * then files the one alert for the failing base).
+ * runs again with them (CREW-4215). With nothing deferred, search for the
+ * branches that make it pass and ship them with whichever others still pass
+ * beside them; the rest wait for the base to be green. Returns the release
+ * without the branches left out, or `{ tried }` when no branch fixes it (the
+ * caller then files the one alert for the failing base).
+ *
+ * A broken machine fails the base too, and every branch then "fixes" it once it
+ * is mended (CREW-4447). So the base is gated once more before anything is
+ * searched, and again before a found fix is believed; if it passes, the whole
+ * batch is gated once instead.
+ *
+ * Nor may a machine that stays broken cost a gate per branch, whatever it
+ * prints. The search is bounded either way: `RED_BASE_PROBES` branches when the
+ * batch failed the way the base does, otherwise a halving, the branch it ends
+ * at, and the batch without that branch. Finding nothing sets `unfixedGate`,
+ * which counts toward the ship's stand-down. A fix hidden behind two broken
+ * branches is missed unless it is the failure alert's own branch, which is
+ * merged first and so is where the halving ends.
  */
 async function redBase(
   o: ReleaseRunOptions,
   name: 'build' | 'test',
+  failed: Pick<HookRun, 'code' | 'output'>,
+  baseRun: HookRun,
   applied: MergeCandidate[],
   preMerge: string,
   head: string,
@@ -1700,10 +1735,23 @@ async function redBase(
   fresh: ReturnType<typeof refreshBase>,
   releaseBranch: string | undefined,
   rounds: number,
-): Promise<ReleaseOutcome | { tried: string; baseRed: true }> {
+): Promise<ReleaseOutcome | { tried: string; baseRed: true; unfixedGate?: 'test' | 'build' }> {
   const base = o.repo.branch.base;
   const tried = `Isolation found no culprit: the ${name} hook also fails on the base alone, without ${applied.length === 1 ? applied[0]!.branch : `any of the ${applied.length} merged branches`}, so there is no branch to hand back. Every verified ticket stays verified.`;
   o.emit.warn(`${name} fails on ${base} with no branch merged — not blaming any verified branch`);
+  const baseFailure = failureSignature(baseRun);
+  const unchanged = failureSignature(failed) === baseFailure;
+  const baseRecovered = async (): Promise<boolean> => {
+    gitOk(o.cwd, ['reset', '--hard', preMerge]);
+    const r = await hook(o, name);
+    return !r || r.code === 0;
+  };
+  const wholeBatch = (): Promise<ReleaseOutcome> => {
+    o.emit.warn(`${name} passes on ${base} now, so the earlier failure was not ${base}'s — gating the whole batch once`);
+    gitOk(o.cwd, ['reset', '--hard', preMerge]);
+    return mergeAndRelease(o, decision, fresh, releaseBranch, rounds + 1);
+  };
+  if (await baseRecovered()) return wholeBatch();
   if (o.batch?.left.length) {
     const left = o.batch.left.splice(0);
     o.batch.deferred.splice(0);
@@ -1713,24 +1761,54 @@ async function redBase(
     const widened = alertsFirst(o, [...decision.merges, ...left]);
     return { ...await mergeAndRelease(o, { ...decision, merges: widened }, fresh, releaseBranch, rounds), baseRed: true };
   }
-  const passes = async (group: MergeCandidate[]): Promise<boolean> => {
+  /** The hook's run on the base plus `group`; null when the group does not merge. */
+  const gate = async (group: MergeCandidate[]): Promise<Pick<HookRun, 'code' | 'output'> | null> => {
     gitOk(o.cwd, ['reset', '--hard', preMerge]);
-    for (const c of group) if (mergeFailed(mergeOne(o, c))) return false;
-    const r = await hook(o, name);
-    return !r || r.code === 0;
+    for (const c of group) if (mergeFailed(mergeOne(o, c))) return null;
+    return await hook(o, name) ?? { code: 0, output: '' };
   };
+  const passes = async (group: MergeCandidate[]): Promise<boolean> => (await gate(group))?.code === 0;
   const ordered = alertsFirst(o, applied);
   const keep: MergeCandidate[] = [];
-  for (const c of ordered) if (await passes([c])) keep.push(c);
-  if (keep.length) {
-    for (const c of ordered) {
-      if (!keep.includes(c) && await passes([...keep, c])) keep.push(c);
+  if (unchanged) {
+    o.emit.warn(`${name} fails the same way with and without the batch — trying at most ${RED_BASE_PROBES} branches alone`);
+    for (const c of ordered.slice(0, RED_BASE_PROBES)) {
+      if (await passes([c])) { keep.push(c); break; }
     }
+  } else {
+    // The batch changed how it fails, so a fix may be in it. The shortest
+    // merge-ordered prefix that no longer fails the base's way ends at it.
+    let lo = 1, hi = ordered.length;
+    let first: Awaited<ReturnType<typeof gate>> | undefined;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const r = await gate(ordered.slice(0, mid));
+      if (mid === 1) first = r;
+      if (r && r.code !== 0 && failureSignature(r) === baseFailure) lo = mid + 1; else hi = mid;
+    }
+    const found = ordered[hi - 1]!;
+    const others = ordered.filter((c) => c !== found);
+    // A prefix of one is that branch alone, so it is not gated twice.
+    const alone = hi === 1 && first !== undefined ? first : await gate([found]);
+    if (alone?.code === 0) keep.push(found);
+    // A broken branch can hide where the fix is: then everything but it.
+    else if (others.length && await passes(others)) keep.push(...others);
   }
   if (!keep.length) {
     gitOk(o.cwd, ['reset', '--hard', head]);
-    return { tried, baseRed: true };
+    return { tried, baseRed: true, unfixedGate: name };
   }
+  if (await baseRecovered()) return wholeBatch();
+  // The others join in halves, so one broken branch among many costs a few gates, not one each.
+  const grow = async (group: MergeCandidate[]): Promise<void> => {
+    if (!group.length) return;
+    if (await passes([...keep, ...group])) { keep.push(...group); return; }
+    if (group.length === 1) return;
+    const mid = Math.ceil(group.length / 2);
+    await grow(group.slice(0, mid));
+    await grow(group.slice(mid));
+  };
+  await grow(ordered.filter((c) => !keep.includes(c)));
   o.emit.emit(`${keep.map((c) => c.branch).join(', ')} make the ${name} hook pass on a red ${base} — releasing ${keep.length === 1 ? 'it' : 'them'}, the rest stay verified`);
   gitOk(o.cwd, ['reset', '--hard', preMerge]);
   const rest = decision.merges.filter((c) => !applied.includes(c) || keep.includes(c));
@@ -1805,14 +1883,15 @@ async function bisectCulprit(
 async function isolateAndRetry(
   o: ReleaseRunOptions,
   name: 'build' | 'test',
-  output: string,
+  failed: HookRun,
   merged: MergeCandidate[],
   preMerge: string,
   decision: ReleaseDecision,
   fresh: ReturnType<typeof refreshBase>,
   releaseBranch: string | undefined,
   rounds: number,
-): Promise<ReleaseOutcome | { tried: string; baseRed?: true } | null> {
+): Promise<ReleaseOutcome | { tried: string; baseRed?: true; unfixedGate?: 'test' | 'build' } | null> {
+  const { output } = failed;
   const applied = merged.filter((c) => c.sha && c.branch);
   const cap = isolateCap(o);
   if (o.dryRun || !preMerge || applied.length < 1 || cap === 0) return null;
@@ -1827,7 +1906,7 @@ async function isolateAndRetry(
   gitOk(o.cwd, ['reset', '--hard', preMerge]);
   const baseRun = await hook(o, name);
   if (baseRun && baseRun.code !== 0) {
-    return redBase(o, name, applied, preMerge, head, decision, fresh, releaseBranch, rounds);
+    return redBase(o, name, failed, baseRun, applied, preMerge, head, decision, fresh, releaseBranch, rounds);
   }
 
   // Too many branches to bisect cheaply (CREW-3872): rather than give up and
@@ -1958,6 +2037,7 @@ async function mergeAndReleaseBody(
   // What culprit isolation tried when it found nobody (CREW-2777), for the alert.
   let isolation: string | undefined;
   let baseRed: boolean | undefined;
+  let unfixedGate: 'test' | 'build' | undefined;
   for (const c of decision.merges) {
     if (!c.branch || c.mergedSha) {
       if (c.skipReason === 'already-released') {
@@ -2122,6 +2202,7 @@ async function mergeAndReleaseBody(
         o.emit.error(withFix(`setup FAILED (exit ${r.code}) — not testing or deploying; the target stays on the previous release`, '`crew doctor`'));
         return { merged, conflicts, unbuildable, deployed: false, stopped: 'setup failed', decision, hookFailure: hookFailure(o, 'setup', r.output) };
       }
+      if (r && o.setupLog) o.setupLog.passed = true;
     }
   }
 
@@ -2176,8 +2257,8 @@ async function mergeAndReleaseBody(
     let r = first;
     if (r && r.code !== 0 && !o.dryRun) r = await rerunOnce(o, 'test', r);
     if (r && r.code !== 0 && isolationRounds < MAX_ISOLATE_ROUNDS) {
-      const out = await isolateAndRetry(o, 'test', r.output, merged, preMerge, decision, fresh, releaseBranch, isolationRounds);
-      if (out && 'tried' in out) { isolation = out.tried; baseRed = out.baseRed; }
+      const out = await isolateAndRetry(o, 'test', r, merged, preMerge, decision, fresh, releaseBranch, isolationRounds);
+      if (out && 'tried' in out) { isolation = out.tried; baseRed = out.baseRed; unfixedGate = out.unfixedGate; }
       else if (out) return out;
     }
     if (r && r.code !== 0) {
@@ -2199,7 +2280,7 @@ async function mergeAndReleaseBody(
       const hookFailure = {
         hook: 'test', label: hookLabel(o.repo, 'test'), tail: failureSummary(r.output, HOOK_FAILURE_TAIL_LINES),
       };
-      return { merged, conflicts, unbuildable, deployed: false, stopped: 'tests failed', decision, gateRed, hookFailure, composition, ...(isolation ? { isolation } : {}), ...(baseRed ? { baseRed } : {}) };
+      return { merged, conflicts, unbuildable, deployed: false, stopped: 'tests failed', decision, gateRed, hookFailure, composition, ...(isolation ? { isolation } : {}), ...(baseRed ? { baseRed } : {}), ...(unfixedGate ? { unfixedGate } : {}) };
     }
     o.state?.clearTestGateFailed?.();
     return undefined;
@@ -2209,14 +2290,14 @@ async function mergeAndReleaseBody(
     let r = first;
     if (r && r.code !== 0) r = await rerunOnce(o, 'build', r);
     if (r && r.code !== 0 && isolationRounds < MAX_ISOLATE_ROUNDS) {
-      const out = await isolateAndRetry(o, 'build', r.output, merged, preMerge, decision, fresh, releaseBranch, isolationRounds);
-      if (out && 'tried' in out) { isolation = out.tried; baseRed = out.baseRed; }
+      const out = await isolateAndRetry(o, 'build', r, merged, preMerge, decision, fresh, releaseBranch, isolationRounds);
+      if (out && 'tried' in out) { isolation = out.tried; baseRed = out.baseRed; unfixedGate = out.unfixedGate; }
       else if (out) return out;
     }
     if (r && r.code !== 0) {
       o.emit.error(withFix('build failed — not deploying', '`crew doctor`, then run the repo\'s build hook in the release checkout'));
       dropVersionCommit();
-      return { merged, conflicts, unbuildable, version, deployed: false, stopped: 'build failed', decision, hookFailure: hookFailure(o, 'build', r.output), ...(isolation ? { isolation } : {}), ...(baseRed ? { baseRed } : {}) };
+      return { merged, conflicts, unbuildable, version, deployed: false, stopped: 'build failed', decision, hookFailure: hookFailure(o, 'build', r.output), ...(isolation ? { isolation } : {}), ...(baseRed ? { baseRed } : {}), ...(unfixedGate ? { unfixedGate } : {}) };
     }
     return undefined;
   };

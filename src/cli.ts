@@ -236,7 +236,8 @@ import { startWorktreeIntel } from './intel-worktree.ts';
 import { materializeMirrorCheckouts } from './passenger-mirror.ts';
 import { describeCause, TRACKER_OUTAGE_KEY } from './outage.ts';
 import { contractFixers } from './contract-refusal.ts';
-import { classifyFailure, releaseStoppedKey, releaseStoppedItem, releaseStopVerdict, routeStoppedKey, routeStoppedItem, routeStopFor, unplaceableKey, unplaceableItem } from './failure-fault.ts';
+import { classifyFailure, releaseStoppedKey, releaseStoppedItem, releaseStopVerdict, routeStoppedKey, routeStoppedItem, routeStopFor, unplaceableKey, unplaceableItem, releaseSetupFailingKey, releaseSetupFailingItem } from './failure-fault.ts';
+import { settleBackoff, standingDown } from './release-backoff.ts';
 import { reconcileHeldWorktrees, openShipAttention, raiseShipAttention, clearShipAttention, clearShipAttentionKind, hookCommand, baseAttention, seatKeyUnreadableItem, seatKeyUnreadableKey, repoContractRefusedItem, repoContractRefusedKey, repoContractNewerItem, repoContractNewerKey, repoPlatformUnreleasableItem, repoPlatformUnreleasableKey, releaseLockMissingItem, releaseLockMissingKey, staleReleaseLockKeys, dockerDaemonItem, DOCKER_DAEMON_KEY, DOCKER_REMEDY, hookMissingItem, dockerPathItem, sandboxCacheItem, trackerOutageItem, normalizeItem, seatBlocks } from './ship-attention.ts';
 import {
   runDaemonLoop, runFleetPass, makeStaleChecker, SpawnBreaker,
@@ -1720,6 +1721,8 @@ async function releaseTargets(
       for (const k of staleReleaseLockKeys(openShipAttention(state).map((i) => i.key), route.route, targets.map((t) => t.name))) clearShipAttention(state, k);
       const served = new Set(targets.map((t) => releaseStoppedKey(releaseLockScope(route.route, t.name))));
       for (const i of openShipAttention(state)) if (i.kind === 'release_stopped' && i.route === route.route && !served.has(i.key)) clearShipAttention(state, i.key);
+      const setups = new Set(targets.map((t) => releaseSetupFailingKey(releaseLockScope(route.route, t.name))));
+      for (const i of openShipAttention(state)) if (i.kind === 'release_setup_failing' && i.route === route.route && !setups.has(i.key)) clearShipAttention(state, i.key);
     } catch { /* attention is a convenience */ }
   }
   for (const t of chosen) summaries.push({ ...(await releasePhase(route, t, opts)), route: route.route });
@@ -2506,6 +2509,49 @@ async function settleReleaseStop(
   } catch { /* the log line says it; attention is a convenience */ }
 }
 
+/** CREW-4447: what a release would be working on, so a stand-down ends as soon as that changes. */
+function releaseComposition(
+  dir: string, repo: Parameters<typeof locateBranchForTicket>[1], tickets: Ticket[], verified: string,
+): string {
+  const { remote, base } = repo.branch;
+  const tip = (ref: string): string => gitOk(dir, ['rev-parse', '-q', '--verify', `${ref}^{commit}`])?.trim() ?? '';
+  const waiting = tickets.filter((t) => t.status === verified).map((t) => {
+    const branch = locateBranchForTicket(dir, repo, t)?.branch;
+    return `${t.id}@${branch ? tip(branch) : ''}`;
+  }).sort();
+  return [tip(remoteBranchExists(dir, remote, base) ? `${remote}/${base}` : base), ...waiting].join(',');
+}
+
+/**
+ * CREW-4447: records a failure of this ship's own after a release, and raises or clears the setup item.
+ * `said` is true when another item already reports the same stop.
+ */
+async function settleReleaseBackoff(
+  c: typeof route, repoName: string, remit: Emitter, outcome: Awaited<ReturnType<typeof runRelease>>,
+  composition: string, said: boolean,
+): Promise<void> {
+  const scope = releaseLockScope(c.route, repoName);
+  try {
+    if (outcome.setupPassed || outcome.deployed || outcome.integrated) clearShipAttention(state, releaseSetupFailingKey(scope));
+    const store = state.release(scope);
+    const settled = settleBackoff(store.standDown(), outcome, composition, Date.now());
+    if (settled === 'keep') return;
+    store.noteStandDown(settled.record);
+    const record = settled.record;
+    if (!record?.until) return;
+    remit.warn(
+      `${scope}: the ${record.hook} hook has failed ${record.count} times running here — standing down from the release lock until ${record.until}, or until what is waiting changes`,
+      { step: 'release', data: { event: 'release_stand_down', hook: record.hook, count: record.count, until: record.until } },
+    );
+    if (record.hook === 'setup' && !said) {
+      await raiseShipAttention({ state, emit: remit, route: c, ship: cfg.ship },
+        releaseSetupFailingItem(c.route, repoName, record.count, outcome.hookFailure?.tail ?? ''));
+    }
+  } catch (e) {
+    remit.warn(`${scope}: could not record the release back-off: ${(e as Error).message}`, { step: 'release' });
+  }
+}
+
 /** CREW-4037: a release this ship cannot make, raised with the remedy its cause calls for. */
 async function raiseReleaseStop(c: typeof route, repoName: string, remit: Emitter, why: string, failure: unknown = why): Promise<void> {
   const fault = classifyFailure('release', failure, { route: c.route, repo: repoName });
@@ -2693,6 +2739,7 @@ async function releasePhase(
       const note = nonReleaserNote(target.name, who.releaser as string);
       remit.emit(note, { step: 'release' });
       await settleReleaseStop(c, target.name, remit, 'clear');
+      try { clearShipAttention(state, releaseSetupFailingKey(scope)); } catch { /* attention is a convenience */ }
       return { scope, tests: 'skipped', outcome: 'skipped', detail: note };
     }
 
@@ -2801,6 +2848,16 @@ async function releasePhase(
         await settleReleaseStop(c, target.name, remit, 'clear');
         await sweepClosedTickets(c, target, repo.branch, tracker, dryRun, remit, true);
         return { scope, tests: 'skipped', outcome: 'skipped', detail: 'nothing verified — not locking' };
+      }
+      // CREW-4447: a ship that keeps failing on its own leaves the lock to the others for a while.
+      // `crew deploy` and `--force` are a person asking now; `crew merge` runs no hook.
+      const standDown = state.release(scope).standDown();
+      if (standDown && !force && command !== 'merge'
+        && standingDown(standDown, releaseComposition(target.dir, repo, pre, tracker.contract.statuses.verified), Date.now())) {
+        const detail = `standing down until ${standDown.until}: the ${standDown.hook} hook has failed ${standDown.count} times running on this ship`;
+        remit.emit(`${scope}: ${detail} — not taking the release lock`, { step: 'release' });
+        await sweepClosedTickets(c, target, repo.branch, tracker, dryRun, remit, true);
+        return { scope, tests: 'skipped', outcome: 'skipped', detail };
       }
     }
 
@@ -2975,7 +3032,13 @@ async function releasePhase(
       },
     });
     primaryRebuild = outcome.primaryRebuild;
-    await settleReleaseStop(c, target.name, remit, releaseStopVerdict({ ...outcome, missingHooks }, { route: c.route, repo: target.name }));
+    const verdict = releaseStopVerdict({ ...outcome, missingHooks }, { route: c.route, repo: target.name });
+    await settleReleaseStop(c, target.name, remit, verdict);
+    if (!dryRun && command !== 'merge') {
+      await settleReleaseBackoff(c, target.name, remit, outcome,
+        releaseComposition(target.dir, repo, tickets, tracker.contract.statuses.verified),
+        missingHooks.includes('setup') || typeof verdict === 'object');
+    }
     const summary = summarizeOutcome(outcome, scope, !!repo.hooks.test && !flag('skip-tests'));
 
     // Stamping is deliberately last and deliberately non-fatal: the work is

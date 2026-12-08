@@ -11,6 +11,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, statSync, r
 import { join } from 'node:path';
 import type { RoleName } from './config.ts';
 import type { ShipAttentionItem } from './ship-attention.ts';
+import type { StandDown } from './release-backoff.ts';
 
 /** Before the first poll, everything is new. */
 export const EPOCH = '1970-01-01T00:00:00.000Z';
@@ -319,6 +320,7 @@ export class State {
     const heldReported = `.release-held-${suffix}`;
     const prodSeen = `.pipeline-production-${suffix}`;
     const cappedFailed = `.capped-batch-failed-${suffix}`;
+    const standDownFile = `.release-standdown-${suffix}`;
     const read = (f: string): string | null => {
       try { return readFileSync(this.path(f), 'utf8').trim() || null; } catch { return null; }
     };
@@ -368,6 +370,14 @@ export class State {
         writeFileSync(this.path(cappedFailed), `${signature} ${prev === signature ? (Number.parseInt(n ?? '', 10) || 0) + 1 : 1}\n`);
       },
       clearCappedFailed: (): void => { rmSync(this.path(cappedFailed), { force: true }); },
+      /** CREW-4447: the failures of this ship's own that it is stepping back from; null when there are none. */
+      standDown: (): StandDown | null => {
+        try { return JSON.parse(read(standDownFile) ?? 'null') as StandDown | null; } catch { return null; }
+      },
+      noteStandDown: (record: StandDown | null): void => {
+        if (record) writeFileSync(this.path(standDownFile), JSON.stringify(record));
+        else rmSync(this.path(standDownFile), { force: true });
+      },
       /** Whether the board was already told about this head's red gate. */
       heldReported: (): string | null => {
         try { return readFileSync(this.path(heldReported), 'utf8').replace(/\n$/, '') || null; } catch { return null; }

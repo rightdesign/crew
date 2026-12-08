@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { runRelease } from '../src/release-run.ts';
@@ -102,6 +102,59 @@ test('a verified branch that makes the hook pass ships with the others that pass
   const res = await applyFailureRecovery(b.w, recoveredFailureHeadlines(out, 'c'), b.open, DEFAULT_CONTRACT, 'seat', 'c released', silent, false);
   assert.deepEqual(res.closed, ['ISSUE-899']);
   assert.equal(b.open[0]!.status, 'closed_completed');
+});
+
+// CREW-4447: a machine that fails the hook is not a red base, and must not cost a gate per branch.
+
+/** n verified branches issue-1..N (the ones in `fixers` add fix.txt) and a test hook that logs each run to `runs`. */
+function counted(n: number, hook: string, fixers: number[] = []) {
+  const r = redBase(n, fixers);
+  const runs = join(mkdtempSync(join(tmpdir(), 'crew-red-runs-')), 'runs');
+  const yaml = `version: 1\nhooks:\n  test: |\n    echo x >> ${runs}\n    n=$(grep -c x ${runs})\n    ${hook}\n  deploy: exit 0\n`;
+  const repo = resolveRepoConfig(parseRepoConfig(yaml, '.crew.yaml'), undefined, r.dir);
+  return { ...r, repo, count: () => readFileSync(runs, 'utf8').trim().split('\n').length };
+}
+const BROKEN_MACHINE = 'echo "dyld: Library not loaded"; exit 86';
+
+test('a base that fails once and passes on the re-check: the batch is gated once as a whole and released', async () => {
+  const r = counted(12, `[ "$n" -gt 2 ] || { ${BROKEN_MACHINE}; }`);
+  const out = await go(r);
+  assert.equal(out.deployed, true);
+  assert.equal(out.merged.length, 12);
+  assert.equal(out.buildCulprits, undefined);
+  assert.equal(r.count(), 4, 'the batch, the base, the base again, the whole batch');
+});
+
+test('a base that stays failing the same way: a few gate runs, every ticket stays verified', async () => {
+  const r = counted(12, BROKEN_MACHINE);
+  const out = await go(r);
+  assert.equal(out.stopped, 'tests failed');
+  assert.equal(out.deployed, false);
+  assert.equal(out.buildCulprits, undefined);
+  assert.equal(out.unfixedGate, 'test');
+  assert.match(out.isolation ?? '', /fails on the base alone/);
+  assert.match(out.isolation ?? '', /stays verified/);
+  assert.equal(r.count(), 6, 'the batch, the base, the base again, three branches');
+});
+
+test('a machine mended during the search is noticed: the whole batch ships instead of the branches that "fixed" it', async () => {
+  const r = counted(12, `[ "$n" -gt 3 ] || { ${BROKEN_MACHINE}; }`);
+  const out = await go(r);
+  assert.equal(out.deployed, true);
+  assert.equal(out.merged.length, 12);
+  assert.equal(r.count(), 6, 'the batch, the base, the base again, one branch, the base once more, the whole batch');
+});
+
+test('a red base whose fix is in the batch beside a broken branch is searched by halves', async () => {
+  const r = counted(16, 'test -f fix.txt || { echo "AUDIT"; exit 1; }\n    test ! -f f3.txt || { echo "three is broken"; exit 1; }', [16]);
+  // Over the bisect limit the batch is shrunk, which is its own path: keep all sixteen in play.
+  r.repo.release.isolateFailures = { maxCandidates: 20 };
+  const out = await go(r);
+  assert.equal(out.deployed, true);
+  assert.equal(out.merged.length, 15);
+  assert.ok(!out.merged.some((m) => m.ticket.issue_id === 'ISSUE-3'));
+  assert.equal(out.unfixedGate, undefined);
+  assert.ok(r.count() <= 20, `${r.count()} gate runs; one per branch twice over is 30+`);
 });
 
 test('an open ticket already quoting the failure keeps the alert out of the dev lane', async () => {
@@ -221,3 +274,31 @@ test('the hand-off guard restores verified instead of checking a no-commit answe
   assert.deepEqual(patches, [{ status: 'verified', assignee_id: null, held_by_ship_id: null }]);
   assert.deepEqual(notes, ['build_failed_unchanged'], 'no pushed event, no acceptance bounce');
 });
+
+// A broken machine need not print the same thing twice, or the same thing for two trees.
+const VARYING: Array<[string, string]> = [
+  ['output that depends on what is merged',
+    'if ls f*.txt >/dev/null 2>&1; then echo "--- lint"; else echo "skipped: nothing changed"; fi; echo "dyld: Library not loaded"; exit 86'],
+  ['output that differs on every run',
+    'w=$(echo abcdefghijklmnopqrstuvwxyz | cut -c$((n % 20 + 1))); echo "postinstall pkg-$w: dyld: Library not loaded"; exit 86'],
+];
+
+for (const [what, broken] of VARYING) {
+  test(`a base that stays failing with ${what}: still a few gate runs, and it counts toward the stand-down`, async () => {
+    const r = counted(12, broken);
+    const out = await go(r);
+    assert.equal(out.stopped, 'tests failed');
+    assert.equal(out.deployed, false);
+    assert.equal(out.buildCulprits, undefined);
+    assert.equal(out.unfixedGate, 'test');
+    assert.ok(r.count() <= 8, `${r.count()} gate runs for 12 branches`);
+  });
+
+  test(`a base that fails once with ${what} and passes on the re-check: the batch is gated once as a whole`, async () => {
+    const r = counted(12, `[ "$n" -gt 2 ] || { ${broken}; }`);
+    const out = await go(r);
+    assert.equal(out.deployed, true);
+    assert.equal(out.merged.length, 12);
+    assert.equal(r.count(), 4, 'the batch, the base, the base again, the whole batch');
+  });
+}
