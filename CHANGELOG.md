@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.185.0] — 2026-12-08
+
+- CREW-4038 Crew now repairs its own bookkeeping during a cycle (seat links, release seat, operator link, ship key, tracker mapping, repository list) instead of asking for a reconnect; `crew status --json` lists recent repairs as `ship.repairs`.
+
 ## [0.184.0] — 2026-12-08
 
 - CREW-4037 A one-shot `crew run` reports a route or seat it cannot start, and a missing release tool is reported once
