@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.188.1] — 2026-12-08
+
+- Each ticket now has a single symbol service folder, and it is removed whenever crew removes the ticket's worktree (CREW-4448).
+
 ## [0.188.0] — 2026-12-08
 
 - A ship whose setup hook keeps failing now stands down from the release lock for a growing interval and raises an attention item, so another ship can release (CREW-4447).
