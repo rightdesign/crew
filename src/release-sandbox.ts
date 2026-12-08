@@ -38,6 +38,9 @@ const execFileP = promisify(execFile);
 /** Commits the base branch is cloned with, before it grows to reach the latest release tag. */
 export const RELEASE_CLONE_DEPTH = 50;
 
+/** Prefix of the line the clone script prints for a ticket branch the mirror has but it could not fetch. */
+export const BRANCH_FETCH_FAILED = 'crew-branch-fetch-failed: ';
+
 /** Environment variable names the forge credential travels in, the same ones the cache refresh helper reads. */
 export const FORGE_TOKEN_VAR = 'CREW_FORGE_TOKEN';
 export const FORGE_USER_VAR = 'CREW_FORGE_USER';
@@ -66,7 +69,14 @@ export interface ReleaseCloneInput {
  * base tip back to the latest release tag (plus slack), so `git describe` can
  * see that tag. Only that tag is fetched. A ticket branch the mirror does not
  * have yet is skipped here; its refspec is configured anyway, so the release's
- * own fetch from the forge brings it.
+ * own fetch from the forge brings it. A branch the mirror does have but that
+ * fails to fetch does not fail the clone either, but prints a
+ * `BRANCH_FETCH_FAILED` line the caller reports.
+ *
+ * Auto maintenance is off in the clone from the start: a fetch otherwise starts
+ * a detached repack that can rewrite the shallow file under the next fetch
+ * (`shallow file has changed since we read it`, CREW-4476). The sandbox is
+ * deleted after the release, so nothing is lost by never repacking.
  */
 export function releaseCloneScript(o: ReleaseCloneInput): string {
   const mirror = `${o.mirrorDir}/${mirrorRelPath(o.repo)}`;
@@ -82,7 +92,7 @@ export function releaseCloneScript(o: ReleaseCloneInput): string {
     `depth=${depth}`,
     `t=$(git -C "$m" describe --tags --abbrev=0 --match ${shQuote(o.tagPattern)} ${shQuote(`refs/heads/${o.base}`)} 2>/dev/null || true)`,
     `if [ -n "$t" ]; then n=$(git -C "$m" rev-list --count "$t..refs/heads/"${branch}); [ $((n + 20)) -gt "$depth" ] && depth=$((n + 20)); fi`,
-    `git clone --quiet --no-tags --depth "$depth" --single-branch --branch ${branch} "file://$m" ${shQuote(o.workDir)}`,
+    `git clone --quiet -c maintenance.auto=false --no-tags --depth "$depth" --single-branch --branch ${branch} "file://$m" ${shQuote(o.workDir)}`,
     `cd ${shQuote(o.workDir)}`,
     `git remote set-url origin ${shQuote(o.origin)}`,
     `git config crew.releaseDepth "$depth"`,
@@ -92,7 +102,9 @@ export function releaseCloneScript(o: ReleaseCloneInput): string {
       const spec = shQuote(`+refs/heads/${b}:refs/remotes/origin/${b}`);
       return [
         `git config --add remote.origin.fetch ${spec}`,
-        `git fetch --quiet --no-tags --depth "$depth" "file://$m" ${spec} 2>/dev/null || true`,
+        `if git -C "$m" show-ref --verify --quiet ${shQuote(`refs/heads/${b}`)}; then ` +
+          `err=$(git fetch --quiet --no-tags --depth "$depth" "file://$m" ${spec} 2>&1) || ` +
+          `printf '%s%s: %s\\n' ${shQuote(BRANCH_FETCH_FAILED)} ${shQuote(b)} "$(printf '%s' "$err" | tr '\\n' ' ')"; fi`,
       ];
     }),
   ].join('\n');
@@ -206,7 +218,12 @@ export async function openReleaseSandbox(o: ReleaseSandboxOptions): Promise<Rele
       mirrorDir: cfg.mirrorDir, repo: o.repo, workDir: cfg.workDir, origin: o.origin, base: o.base,
       branches: o.branches, tagPattern: o.tagPattern,
     })}\n${containerEngineStubScript()}`;
-    await run(cfg.bin, ['sandbox', 'exec', '-n', name, '--no-login-shell', '--', 'sh', '-c', clone], process.env);
+    const { stdout } = await run(cfg.bin, ['sandbox', 'exec', '-n', name, '--no-login-shell', '--', 'sh', '-c', clone], process.env);
+    for (const line of stdout.split('\n')) {
+      if (line.startsWith(BRANCH_FETCH_FAILED)) {
+        o.emit.warn(`release clone: could not fetch ${line.slice(BRANCH_FETCH_FAILED.length)}`, { data: { event: 'release_branch_fetch_failed', sandbox: name, repo: o.repoName } });
+      }
+    }
   } catch (e) {
     await closeSandbox();
     throw new Error(`could not make the release clone in ${name}: ${describeError(e)}`);

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git, gitOk } from '../src/git.ts';
 import { existsAt, readTextAt, registerRemoteDir, remoteOf, unregisterRemoteDir, writeTextAt } from '../src/remote-dir.ts';
-import { releaseCloneScript, openReleaseSandbox, CREDENTIAL_HELPER } from '../src/release-sandbox.ts';
+import { releaseCloneScript, openReleaseSandbox, BRANCH_FETCH_FAILED, CREDENTIAL_HELPER } from '../src/release-sandbox.ts';
 import { runScript } from '../src/shell.ts';
 import { mirrorRelPath } from '../src/sandbox-cache.ts';
 
@@ -67,6 +67,50 @@ test('the release clone is shallow, reaches the latest release tag, and fetches 
   assert.equal(gitOk(work, ['rev-parse', '--verify', 'refs/remotes/origin/not-there']), null);
   assert.deepEqual(git(work, ['branch', '-r']).split('\n').map((l) => l.trim()).filter((l) => !l.includes('->')).sort(), ['origin/main', 'origin/ticket-1']);
   assert.match(git(work, ['config', '--get', 'crew.releaseDepth']), /^\d+$/);
+});
+
+/** The clone script without its global config writes, which must not touch this machine's. */
+const localScript = (root: string, branches: string[]): string => releaseCloneScript({
+  mirrorDir: join(root, 'cache'), repo, workDir: join(root, 'work'), origin: 'https://example.invalid/o/r.git',
+  base: 'main', branches, tagPattern: 'v*',
+}).replace("git config --global --add safe.directory '*'", 'true').replace(/git config --global credential.helper .*/, 'true');
+
+// A detached repack started by one fetch can rewrite the shallow file under the next one (CREW-4476).
+test('the release clone starts no background maintenance, while cloning or afterwards', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rs-'));
+  mirrorWithHistory(root);
+  const trace = join(root, 'trace');
+  execFileSync('sh', ['-c', localScript(root, ['ticket-1'])], { cwd: root, env: { ...process.env, GIT_TRACE: trace } });
+  assert.doesNotMatch(readFileSync(trace, 'utf8'), /(maintenance run|gc) --auto/);
+  assert.equal(git(join(root, 'work'), ['config', '--local', '--get', 'maintenance.auto']), 'false');
+});
+
+test('a branch the mirror has but cannot be fetched is reported; one it lacks is not', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rs-'));
+  mirrorWithHistory(root);
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const real = sh(root, 'command -v git').trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh
+case "$*" in fetch*refs/heads/ticket-1*) echo 'fatal: shallow file has changed since we read it' >&2; exit 128;; esac
+exec ${real} "$@"
+`);
+  chmodSync(join(bin, 'git'), 0o755);
+  const out = execFileSync('sh', ['-c', localScript(root, ['ticket-1', 'not-there'])], { cwd: root, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(out.trim(), `${BRANCH_FETCH_FAILED}ticket-1: fatal: shallow file has changed since we read it`);
+});
+
+test('openReleaseSandbox warns about a branch the clone could not fetch', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'rs-'));
+  const warnings: string[] = [];
+  const emit = { emit: () => {}, warn: (m: string) => warnings.push(m), error: () => {} } as never;
+  const sb = await openReleaseSandbox({
+    sandbox: { bin: 'openshell' }, route: 'r', repoName: 'crew', policy: { forgeHosts: [], tablationUrl: 'https://app.tablation.com', authMode: 'workspace', provider: 'anthropic', harnessBin: 'claude' },
+    policyFile: join(root, 'policy.yaml'), repo, origin: 'https://github.com/o/r.git', base: 'main', branches: ['b1'], tagPattern: 'v*', emit,
+    exec: async (_b, args) => ({ stdout: args[1] === 'exec' ? `${BRANCH_FETCH_FAILED}b1: fatal: boom\n` : '', stderr: '' }),
+  });
+  await sb.close();
+  assert.deepEqual(warnings, ['release clone: could not fetch b1: fatal: boom']);
 });
 
 test('the credential helper reads the token from the environment, never a literal', () => {
