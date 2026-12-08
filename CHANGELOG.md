@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.7] — 2026-12-08
+
+- `crew doctor` no longer says it will store a release seat that the next cycle would not take; it says which rows qualify, or that a person has to choose between them (CREW-4494).
+- `crew status --json --no-tracker` shows ticket tags instead of ISSUE-nnn, and run events and run metadata carry a new `ticketTag` field (CREW-4504).
+
 ## [0.189.6] — 2026-12-08
 
 - Running `crew connect` again after it stops for a choice reuses the release seat's Crew row instead of creating another one (CREW-4486).
