@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.188.3] — 2026-12-08
+
+- The text to pass on to an admin for a missing Periscopes table, or a seat that cannot read the tracker, no longer tells the reader to run a crew command (CREW-4479).
+
 ## [0.188.2] — 2026-12-08
 
 - `crew drop` keeps a ticket's pushed branch when another commit on the base only mentions the ticket (CREW-4472).
