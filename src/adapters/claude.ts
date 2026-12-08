@@ -12,7 +12,7 @@ import type { RoleName } from '../config.ts';
 import { mapStreamLine, extractResult, extractTurnTokens, extractPrefixTokens } from '../stream.ts';
 import { ensureClaudeMcp, ensureClaudeMcpResult, inspectClaudeMcp, removeClaudeMcp } from '../claude-mcp.ts';
 import type { PairInstaller } from '../pair-install.ts';
-import type { HarnessAdapter } from '../toolchain.ts';
+import type { HarnessAdapter, ToolchainSpec, LoginCommand } from '../toolchain.ts';
 import { wrapInvocation, isOmlxLauncher } from '../launcher.ts';
 import { INTEL_SERVER_NAME } from '../intel.ts';
 import { profileFor, type CapabilityProfile } from '../capability.ts';
@@ -178,7 +178,85 @@ function withoutProviderVars(env: Record<string, string>): Record<string, string
   return Object.fromEntries(Object.entries(env).filter(([k]) => !BILLING_VARS_TO_UNSET.includes(k) && k !== 'ANTHROPIC_BASE_URL' && !/^(CLAUDE_CODE_USE_|ANTHROPIC_(VERTEX|BEDROCK|FOUNDRY))/.test(k)));
 }
 
+// ── Sign-out and sign-in (CREW-2958, CREW-4040) ─────────────────────────────
+
+/**
+ * What a sign-out message says: the claude.ai wording (`Please run /login`, `Invalid API key`)
+ * and the Vertex wording (`OAuth session expired`, `could not be refreshed`,
+ * `Reauthentication is needed`, `application default credentials`).
+ */
+export const SIGNED_OUT_PATTERN =
+  /not logged in|please run \/?login|\/login|invalid api key|failed to authenticate|oauth session expired|could not be refreshed|reauthentication is needed|application default credentials/i;
+
+export type AuthMode = 'vertex' | 'api-key' | 'login';
+
+/** Which credential a toolchain's runs depend on: Vertex's ADC, an API key, or the claude.ai login. */
+export function authModeOf(spec: Pick<ToolchainSpec, 'env' | 'auth'>, hostEnv: NodeJS.ProcessEnv = process.env): AuthMode {
+  const env = { ...hostEnv, ...spec.env };
+  const on = (v: string | undefined): boolean => !!v && v !== '0' && v.toLowerCase() !== 'false';
+  if (spec.auth === 'subscription') return 'login';
+  if (on(env.CLAUDE_CODE_USE_VERTEX)) return 'vertex';
+  if (env.ANTHROPIC_API_KEY) return 'api-key';
+  return 'login';
+}
+
+const textOf = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));
+
+interface SignOutEvent { type?: unknown; is_error?: unknown; isApiErrorMessage?: unknown; error?: unknown; result?: unknown; message?: { content?: unknown } }
+
+/**
+ * Whether the parsed stream shows a sign-out. Counts only the final `result` event flagged
+ * `is_error`, an assistant message the harness flagged as an API error, or a run whose single
+ * assistant turn is that message with no tool use. A phrase in a tool result or user turn is
+ * run content.
+ */
+export function eventsShowSignedOut(events: unknown[]): boolean {
+  let assistantTurns = 0;
+  let toolUse = false;
+  let onlyTurnSignedOut = false;
+  for (const ev of events) {
+    if (typeof ev !== 'object' || ev === null) continue;
+    const e = ev as SignOutEvent;
+    if (e.type === 'result') {
+      if (e.is_error === true && SIGNED_OUT_PATTERN.test(textOf(e.result))) return true;
+    } else if (e.type === 'assistant') {
+      assistantTurns++;
+      const content = Array.isArray(e.message?.content) ? (e.message!.content as Array<{ type?: string }>) : [];
+      if (content.some((b) => b?.type === 'tool_use')) toolUse = true;
+      if (SIGNED_OUT_PATTERN.test(textOf(e.message))) {
+        if (e.isApiErrorMessage === true || e.error !== undefined) return true;
+        onlyTurnSignedOut = true;
+      }
+    }
+  }
+  return assistantTurns === 1 && onlyTurnSignedOut && !toolUse;
+}
+
+/** An assistant turn that is not the sign-out message: the toolchain works. */
+function eventsShowClaudeTurn(events: unknown[]): boolean {
+  return events.some((ev) => {
+    const e = ev as SignOutEvent | null;
+    return e?.type === 'assistant' && e.isApiErrorMessage !== true && e.error === undefined && !SIGNED_OUT_PATTERN.test(textOf(e.message));
+  });
+}
+
+function claudeLogin(spec: ToolchainSpec, env: NodeJS.ProcessEnv): LoginCommand {
+  if (spec.auth === 'workspace') {
+    return { command: spec.bin, args: [], known: false, interactive: false, hint: "check the seat key and the workspace's AI inference endpoint" };
+  }
+  const mode = authModeOf(spec, env);
+  if (mode === 'vertex') {
+    return { command: 'gcloud', args: ['auth', 'application-default', 'login'], known: true, interactive: true, hint: 'run `gcloud auth application-default login` on this Mac' };
+  }
+  if (mode === 'api-key') {
+    return { command: spec.bin, args: [], known: false, interactive: false, hint: 'check the API key the toolchain uses (ANTHROPIC_API_KEY) is valid and unrevoked' };
+  }
+  return { command: spec.bin, args: ['auth', 'login'], known: true, interactive: true, hint: 'run `claude auth login` (or `/login` inside `claude`) on this Mac' };
+}
+
 export const claudeAdapter: HarnessAdapter = {
+  signOut: { detect: (events) => eventsShowSignedOut(events), worked: eventsShowClaudeTurn },
+  login: claudeLogin,
   harness: 'claude',
   displayName: 'Claude Code',
   vendor: 'anthropic',

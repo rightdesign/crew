@@ -7,6 +7,7 @@ import {
   authModeOf, signedOutItem, signedOutKey, signedOutMessage, streamShowsRealTurn, streamShowsSignedOut,
 } from '../src/signed-out.ts';
 import { classify, observe } from '../src/selftest.ts';
+import { claudeAdapter } from '../src/adapters/claude.ts';
 import type { ToolchainSpec } from '../src/toolchain.ts';
 
 const stream = (...events: unknown[]): string => {
@@ -51,11 +52,12 @@ test('the remedy follows the toolchain auth mode', () => {
   assert.equal(authModeOf({ env: {} }, { ANTHROPIC_API_KEY: 'sk' }), 'api-key');
   assert.equal(authModeOf({ env: {} }, {}), 'login');
   assert.equal(authModeOf({ env: { CLAUDE_CODE_USE_VERTEX: '1' }, auth: 'subscription' }, {}), 'login');
-  assert.match(signedOutMessage('claude', 'vertex'), /gcloud auth application-default login/);
-  assert.match(signedOutMessage('claude', 'login'), /\/login/);
-  const item = signedOutItem('claude', 'vertex');
+  const hint = (env: Record<string, string>) => claudeAdapter.login({ bin: 'claude', env } as ToolchainSpec, {}).hint;
+  assert.match(signedOutMessage('claude', hint({ CLAUDE_CODE_USE_VERTEX: '1' })), /gcloud auth application-default login/);
+  assert.match(signedOutMessage('claude', hint({})), /\/login/);
+  const item = signedOutItem('claude', hint({}));
   assert.equal(item.key, signedOutKey('claude'));
-  assert.equal(item.kind, 'signed_out');
+  assert.equal(item.kind, 'toolchain_signed_out');
   assert.match(item.message, /claude/);
 });
 
@@ -79,7 +81,7 @@ test('a signed-out run releases this ship\'s hold, keeps status, and throws; a h
   };
   const emit = { warn: () => {} };
   const state = new State(mkdtempSync(join(tmpdir(), 'signed-out-state-')));
-  const plan = (streamPath: string) => ({ toolchain: 'claude', authMode: 'vertex', streamPath });
+  const plan = (streamPath: string) => ({ toolchain: 'claude', loginHint: 'run `gcloud auth application-default login` on this Mac', streamPath });
   const dead = stream(result('Failed to authenticate: OAuth session expired and could not be refreshed'));
   await assert.rejects(
     settleSignOut(plan(dead) as never, tracker as never, state, 't1', emit as never),

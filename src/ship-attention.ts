@@ -26,7 +26,7 @@ import { baseBranchUnsafe, describeUnsafeBase, refreshBaseBranch, type BaseRefre
 import { loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, NEWER_CONTRACT_PHRASE, newerContractSummary, type NewerContractNote } from './repo-config.ts';
 import { mapFilePath } from './repo-map.ts';
 
-export type ShipAttentionKind = 'role_parked' | 'hook_missing' | 'release_stale' | 'docker_missing' | 'base_unsafe' | 'base_stale' | 'stalled' | 'disk_low' | 'worktree_held' | 'crew_outdated' | 'tracker_unreachable' | 'seat_forbidden' | 'agent_log_refused' | 'periscope_idle' | 'seat_key_unreadable' | 'workspace_auth' | 'workspace_allowance' | 'repo_unservable' | 'sandbox_cache' | 'sandbox_build_failed' | 'repo_contract_refused' | 'repo_contract_newer' | 'tunnel_rejected' | 'relay_control_unsupported' | 'release_merge_failed' | 'signed_out' | 'seat_cannot_write' | 'noop_runs' | 'sandbox_leak' | 'disk_pressure' | 'disk_full' | 'daemon_start_failed' | 'repo_platform_unreleasable' | 'list_truncated' | 'seat_missing' | 'ci_run_failed' | 'tracker_interface' | 'release_lock_missing';
+export type ShipAttentionKind = 'role_parked' | 'hook_missing' | 'release_stale' | 'docker_missing' | 'base_unsafe' | 'base_stale' | 'stalled' | 'disk_low' | 'worktree_held' | 'crew_outdated' | 'tracker_unreachable' | 'seat_forbidden' | 'agent_log_refused' | 'periscope_idle' | 'seat_key_unreadable' | 'workspace_auth' | 'workspace_allowance' | 'repo_unservable' | 'sandbox_cache' | 'sandbox_build_failed' | 'repo_contract_refused' | 'repo_contract_newer' | 'tunnel_rejected' | 'relay_control_unsupported' | 'release_merge_failed' | 'toolchain_signed_out' | 'seat_cannot_write' | 'noop_runs' | 'sandbox_leak' | 'disk_pressure' | 'disk_full' | 'daemon_start_failed' | 'repo_platform_unreleasable' | 'list_truncated' | 'seat_missing' | 'ci_run_failed' | 'tracker_interface' | 'release_lock_missing';
 
 export interface ShipAttentionItem {
   kind: ShipAttentionKind;
@@ -84,6 +84,10 @@ export const RELEASE_STALE_AFTER_INTERVALS = 3;
  * the reader to run a command. It reads `none` until it is raised again.
  */
 export function normalizeItem(item: ShipAttentionItem): ShipAttentionItem {
+  // CREW-4040 renamed `signed_out`; one stored by an older crew still skips its seats.
+  if ((item.kind as string) === 'signed_out') {
+    item = { ...item, kind: 'toolchain_signed_out', key: item.key.replace(/^signed_out:/, 'toolchain_signed_out:') };
+  }
   const message = stripCommandHint(item.message);
   if (item.remedy && message === item.message) return item;
   return { ...item, message, remedy: item.remedy ?? { action: 'none' } };
@@ -739,7 +743,7 @@ export interface RaiseOptions {
 /** Persists `item` and announces it once, when it was not already open. Returns whether it was new. */
 export async function raiseShipAttention(o: RaiseOptions, item: ShipAttentionItem): Promise<boolean> {
   const store = o.state.shipAttention();
-  const previous = store.previous();
+  const previous = store.previous().map(normalizeItem);
   const next = upsert(previous, item);
   store.persist(next);
   // CREW-2961: a cache refresh that keeps failing for a different reason is a new fact, not the same report; announce when its detail changes.
@@ -755,7 +759,7 @@ export async function raiseShipAttention(o: RaiseOptions, item: ShipAttentionIte
 /** Closes the item with `key`. Silent: nothing needs announcing about a problem going away. */
 export function clearShipAttention(state: State, key: string): void {
   const store = state.shipAttention();
-  const previous = store.previous();
+  const previous = store.previous().map(normalizeItem);
   const next = clear(previous, key);
   if (next.length !== previous.length) store.persist(next);
 }

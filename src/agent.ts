@@ -17,7 +17,7 @@ import { join, dirname, basename } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { State } from './state.ts';
 import { forgeRunEnv, crewCommandLine } from './forges.ts';
-import { authModeOf, streamShowsSignedOut } from './signed-out.ts';
+import { streamShowsSignedOut } from './signed-out.ts';
 import { raiseShipAttention, clearShipAttention, agentLogRefusedItem, agentLogRefusedKey } from './ship-attention.ts';
 import { seatCannotWriteItem, seatCannotWriteKey } from './seat-read-probe.ts';
 import type { Route, RoleName, Ship } from './config.ts';
@@ -126,8 +126,8 @@ export interface AgentPlan {
   harness?: string;
   /** CREW-2796: the run authenticates through the workspace inference endpoint. */
   workspaceAuth?: boolean;
-  /** CREW-2958: which credential the toolchain's runs depend on, for the sign-out remedy. */
-  authMode?: import('./signed-out.ts').AuthMode;
+  /** CREW-2958: how to sign this toolchain in again, for the sign-out remedy. */
+  loginHint?: string;
   /** Who serves/bills the model (`adapter.provider`); a hand-built plan means Anthropic. */
   provider?: string;
   /** Why that toolchain and model (`--dry-run`'s resolution chain). */
@@ -688,7 +688,7 @@ export function planAgentRun(o: PlanOptions): AgentPlan {
     toolchain: toolchain.name,
     harness: toolchain.harness,
     workspaceAuth: toolchain.auth === 'workspace',
-    authMode: authModeOf(toolchain),
+    loginHint: adapter.login(toolchain, process.env).hint,
     provider: toolchainProvider(toolchain),
     maxRunMinutes: resolveMaxRunMinutes(o.route.maxRunMinutes, toolchain.maxRunMinutes),
     ...(o.ship.runner === 'sandbox'
@@ -1263,11 +1263,14 @@ async function finishRun(
       totalCostUsd: result?.costUsd ?? null,
     });
   } catch { /* ditto — the sidecar is a convenience, not load-bearing */ }
+  // CREW-2958: a harness that answers with its own sign-out error exits 0; it did no work.
+  const signedOut = !end.interrupted && streamShowsSignedOut(id.streamPath, id.harness, end.code);
   const ms = Date.now() - Date.parse(startedAt);
-  emit.note(end.interrupted ? 'agent run interrupted' : `agent run finished (${pending ? 'hand-off pending' : `exit ${end.code ?? 'unknown'}`})`, {
+  emit.note(end.interrupted ? 'agent run interrupted' : `agent run finished (${signedOut ? 'failed: toolchain signed out' : pending ? 'hand-off pending' : `exit ${end.code ?? 'unknown'}`})`, {
     data: {
       ms, code: end.code,
       ...(pending ? { handoff: 'pending' } : {}),
+      ...(signedOut ? { reason: 'signed_out' } : {}),
       ...(forbidden ? { reason: 'forbidden', forbidden: forbidden.detail } : {}),
       ...(end.interrupted ? { interrupted: end.interrupted } : {}),
       ...identity,
@@ -1279,8 +1282,6 @@ async function finishRun(
       ...(result?.costUsd !== undefined ? { totalCostUsd: result.costUsd } : {}),
     },
   });
-  // CREW-2958: a harness that answers with its own sign-out error exits 0; it did no work.
-  const signedOut = !end.interrupted && streamShowsSignedOut(id.streamPath);
   if (id.agentLog && agentLogKey) {
     const report = {
         ticketReference: attributedTicket,

@@ -125,6 +125,19 @@ export function extractGeminiResult(line: unknown): StreamResult | undefined {
   };
 }
 
+/**
+ * Gemini CLI 0.63 signed out (CREW-4040): exit 41 (its fatal authentication error), the
+ * reason on stderr only and nothing on stdout.
+ */
+export const GEMINI_AUTH_EXIT = 41;
+
+export function geminiWorked(events: unknown[]): boolean {
+  return events.some((ev) => {
+    const e = ev as GeminiLine | null;
+    return e?.type === 'tool_use' || (e?.type === 'message' && e.role === 'assistant');
+  });
+}
+
 export const geminiAdapter: HarnessAdapter = {
   harness: 'gemini',
   displayName: 'Gemini CLI',
@@ -163,6 +176,12 @@ export const geminiAdapter: HarnessAdapter = {
   runEnv: (spec, o) => ({ ...spec.env, ...(o?.code?.settingsFile ? { GEMINI_CLI_SYSTEM_SETTINGS_PATH: o.code.settingsFile } : {}) }),
 
   provider: () => 'google',
+
+  signOut: { detect: (_events, code) => code === GEMINI_AUTH_EXIT, worked: geminiWorked },
+  // No login subcommand: starting the CLI interactively asks for the sign-in method.
+  login: (spec, env) => ({ ...env, ...spec.env }.GEMINI_API_KEY
+    ? { command: spec.bin, args: [], known: false, interactive: false, hint: 'check the API key the toolchain uses (GEMINI_API_KEY) is valid and unrevoked' }
+    : { command: spec.bin, args: [], known: true, interactive: true, hint: 'run `gemini` on this Mac and choose a sign-in method' }),
 
   unsetEnv: BILLING_VARS_TO_UNSET,
   mapStreamLine: mapGeminiLine,

@@ -64,6 +64,8 @@ export function summarizeJobs(results: readonly JobResult[], o: { uninstall?: bo
 }
 
 export interface RunOutcomeInput {
+  /** CREW-4040: the run ended at its harness's sign-out result. */
+  signedOut?: boolean;
   role: string;
   route: string;
   /** The ticket the run worked, when it had one. */
@@ -83,6 +85,7 @@ export interface RunOutcomeInput {
 export function describeRunOutcome(o: RunOutcomeInput): string {
   const who = `${o.role}${o.ticket ? ` on ${o.ticket}` : ''}`;
   const status = `crew status ${o.route}`;
+  if (o.signedOut) return withFix(`${who}: run failed, its toolchain is signed out`, `\`${status}\``);
   if (o.run.killed) return withFix(`${who}: run stopped at its ${o.run.killed.limitMinutes} min limit`, `\`${status}\``);
   if (o.run.code !== 0) return withFix(`${who}: run failed (exit ${o.run.code})`, `\`${status}\` and the run's stream under the state directory`);
   if (o.run.handoffPending) return `${who}: finished; the hand-off write is pending and replays next cycle`;

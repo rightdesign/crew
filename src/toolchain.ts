@@ -117,7 +117,27 @@ export type McpRegistration =
   | { state: 'registered'; url: string }
   | { state: 'different'; detail: string };
 
+/** How to sign a toolchain's harness in (CREW-4040). */
+export interface LoginCommand {
+  command: string;
+  args: string[];
+  /** False when this is only a best guess: nothing to sign in to, or a login crew does not know. */
+  known: boolean;
+  interactive: boolean;
+  /** The one-line instruction a terminal user is given. */
+  hint: string;
+}
+
 export interface HarnessAdapter {
+  /** CREW-4040: what this harness's signed-out result looks like, and what a working one does. */
+  signOut: {
+    /** `events` is the run's parsed stdout; `code` its exit code, null when unknown. */
+    detect(events: unknown[], code: number | null): boolean;
+    /** The model did something, so the login works. */
+    worked(events: unknown[]): boolean;
+  };
+  /** `env` is the environment a run would inherit; the toolchain's own `env:` is on `spec`. */
+  login(spec: ToolchainSpec, env: NodeJS.ProcessEnv): LoginCommand;
   harness: string;
   displayName: string;
   /** The vendor whose models this harness runs natively (`anthropic`, `openai`, ...). */

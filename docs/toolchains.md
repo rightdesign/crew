@@ -347,3 +347,16 @@ Every run records which toolchain, harness and provider produced it, beside `mod
 - `crew logbook list` / `show` print harness and provider beside the model.
 
 Cost is recorded only when the harness reports one (null otherwise; crew carries no price tables), and cache-write tokens only where the harness's usage schema has them (Anthropic's).
+
+## When a toolchain is signed out
+
+A run that ends at its harness's sign-out result is recorded as failed, never as
+a success. The ship raises one `toolchain_signed_out` item per toolchain, listing
+the seats that use it, and does not start those seats while it is open. Seats and
+repositories on other toolchains keep working.
+
+Sign in with the command `crew toolchains login <name>` prints. The item clears on
+the first run or `crew selftest --toolchain <name>` that passes. The ship also
+repeats that self-test itself about every 15 minutes while the item is open, so a
+login made in a terminal is noticed without running anything.
+

@@ -137,6 +137,26 @@ export function extractCodexTurnTokens(line: unknown): number | undefined {
   return (l.usage.input_tokens ?? 0) + (l.usage.output_tokens ?? 0);
 }
 
+// ── Sign-out (CREW-4040) ────────────────────────────────────────────────────
+
+/** Codex 0.162 signed out: `turn.failed` carrying the API's 401 after its reconnect attempts. */
+const CODEX_SIGNED_OUT = /401 unauthorized|not logged in|refresh token|(log|sign) ?in again/i;
+
+/** Only the harness's own failed turn counts; a 401 a command printed is run content. */
+export function codexSignedOut(events: unknown[]): boolean {
+  return events.some((ev) => {
+    const e = ev as { type?: string; error?: { message?: string } } | null;
+    return e?.type === 'turn.failed' && CODEX_SIGNED_OUT.test(e.error?.message ?? '');
+  });
+}
+
+export function codexWorked(events: unknown[]): boolean {
+  return events.some((ev) => {
+    const e = ev as CodexLine | null;
+    return e?.type === 'turn.completed' || (e?.type === 'item.completed' && !!e.item?.type && e.item.type !== 'error');
+  });
+}
+
 // ── Pair + MCP in Codex's user config (§7, §8) ──────────────────────────────
 
 export function codexTable(url: string): string[] {
@@ -288,6 +308,10 @@ export const codexAdapter: HarnessAdapter = {
   },
 
   runEnv: (spec) => ({ ...spec.env }),
+  signOut: { detect: (events) => codexSignedOut(events), worked: codexWorked },
+  login: (spec, env) => ({ ...env, ...spec.env }.OPENAI_API_KEY
+    ? { command: spec.bin, args: [], known: false, interactive: false, hint: 'check the API key the toolchain uses (OPENAI_API_KEY) is valid and unrevoked' }
+    : { command: spec.bin, args: ['login'], known: true, interactive: true, hint: 'run `codex login` on this Mac' }),
   provider: (spec) => (selectsCustomModelProvider(spec.args) ? 'local' : 'openai'),
   unsetEnv: CODEX_BILLING_VARS_TO_UNSET,
   mapStreamLine: mapCodexLine,

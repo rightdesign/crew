@@ -35,6 +35,7 @@ import { checkTrackerInterface, readForRoute, type InterfaceState } from './trac
 import { refreshForRoute } from './interface-refresh.ts';
 import { refreshRepoRows } from './repo-refresh.ts';
 import { diskFullStop } from './sandbox-hygiene.ts';
+import { signOutStops, ticketSeatStop } from './toolchain-attention.ts';
 import { openShipAttention, clearShipAttention, raiseShipAttention, listTruncatedItem, listTruncatedKey, recheckBaseStops, recheckEnvironmentStops, checkRepoDisks, repoStopFor } from './ship-attention.ts';
 import { branchRenderer, existingBranchForTicket, locateBranchForTicket, worktreeForTicket } from './ticket-branch.ts';
 import { clearStaleIdleSeats, liveRuns } from './live-runs.ts';
@@ -369,7 +370,10 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   const itemStop = repoStopFor(openShipAttention(state), route);
   // CREW-3034: a full docker host stops every repo, not one.
   const diskStop = diskFullStop(state);
+  // CREW-4040: seats whose toolchain is signed out are not selected.
+  const signedOut = await signOutStops(state, ship, route);
   const selectionInput = {
+    ...(signedOut ? { seatStop: ticketSeatStop(route, signedOut) } : {}),
     repoStop: floorStop ? () => floorStop : diskStop ? () => diskStop : itemStop,
     workModes,
     tickets, comments, watermark, blocked,

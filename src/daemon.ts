@@ -107,7 +107,8 @@ import { withRepoMaps } from './repo-map.ts';
 import { DEFAULT_CONTRACT } from './contract.ts';
 import { settleRunEnd } from './live-runs.ts';
 import { reportedWorktree } from './ticket-branch.ts';
-import { SignedOutError, SIGNED_OUT_PAUSE_MS, streamShowsSignedOut, streamShowsRealTurn, signedOutKey, signedOutItem } from './signed-out.ts';
+import { SignedOutError, streamShowsSignedOut, streamShowsRealTurn, signedOutKey } from './signed-out.ts';
+import { raiseSignOut, recheckSignedOut } from './toolchain-attention.ts';
 import { Tracker, type Ticket, displayKey } from './tracker.ts';
 import { reconcileRouteShipName } from './ship-name.ts';
 import { resolveSeatKey, SEAT_KEY_ROLES } from './seat-keys.ts';
@@ -741,6 +742,9 @@ async function prepareRoutePass(o: RunOnePassOptions): Promise<{ ctx: RoleAgentC
   if (o.sandboxHygiene) {
     try { await o.sandboxHygiene(); } catch (e) { emit.warn(`sandbox hygiene failed: ${e instanceof Error ? e.message : String(e)}`); }
   }
+  // CREW-4040: before deciding, so a toolchain signed in since is selectable this pass.
+  try { await recheckSignedOut({ state: o.state, emit, ship: o.ship, route: o.route }); }
+  catch (e) { emit.warn(`could not recheck a signed-out toolchain: ${(e as Error).message}`, { step: 'select' }); }
   return { ctx };
 }
 
@@ -1025,10 +1029,9 @@ async function fillSlots(
         .catch(async (e) => {
           const message = (e as Error).message;
           if (e instanceof SignedOutError) {
-            // The credential cannot work, so a run per cycle would only burn the cycle: hold the role.
-            breaker.pause(role, SIGNED_OUT_PAUSE_MS);
+            // CREW-4040: the open item is what keeps the seats on this toolchain from starting again.
             ctx.emit.warn(`${role} paused: ${message}`, { step: 'agent', role });
-            await raiseShipAttention({ state, emit: ctx.emit, route: ctx.route, ship: o.ship }, signedOutItem(e.toolchain, e.mode, new Date().toISOString(), { route: ctx.route.route, role }));
+            await raiseSignOut({ state, emit: ctx.emit, route: ctx.route, ship: o.ship }, e.toolchain, e.hint, role);
             return;
           }
           if (e instanceof WorkspaceAllowanceExhausted) {
@@ -1511,7 +1514,7 @@ async function runRoleAgentLocked(
       if (plan.workspaceAuth && streamShowsAllowanceRefusal(plan.streamPath)) {
         throw new WorkspaceAllowanceExhausted('the inference endpoint refused the run: the workspace is past its AI allowance');
       }
-      await settleSignOut(plan, tracker, ctx.state, workingId, emit);
+      await settleSignOut(plan, tracker, ctx.state, workingId, emit, result.code);
       // CREW-3014: a clean run that moved nothing must not be started again at once.
       if (settleNoop) {
         try { await settleNoop(); } catch (e) { emit.warn(`could not settle a no-op run: ${(e as Error).message}`, { step: 'agent' }); }
@@ -1522,6 +1525,25 @@ async function runRoleAgentLocked(
       tracker, shipName: ship.name, route, role, memberId, ownTicketRecordId: workingId,
       stateDir: ship.stateDir, emit,
     });
+  }
+}
+
+/**
+ * `settleSignOut` for a one-shot `crew run`, raising the item where the daemon's
+ * own catch would (CREW-4040). Returns whether the run ended signed out.
+ */
+export async function settleCliSignOut(
+  o: { state: State; emit: Emitter; route: Route; ship: Ship }, plan: AgentPlan, tracker: Tracker,
+  role: RoleName, ticketId: string | null, code: number,
+): Promise<boolean> {
+  try {
+    await settleSignOut(plan, tracker, o.state, ticketId, o.emit, code);
+    return false;
+  } catch (e) {
+    if (!(e instanceof SignedOutError)) throw e;
+    o.emit.warn(`${role} paused: ${e.message}`, { step: 'agent', role });
+    await raiseSignOut(o, e.toolchain, e.hint, role);
+    return true;
   }
 }
 
@@ -1559,16 +1581,16 @@ async function buildEnvironment(route: Route, ship: Ship, ticket?: string | null
 /**
  * CREW-2958: a run whose stream ends at the harness's own sign-out error did no work. Release the
  * ticket hold this ship stamped (its status and assignee stay as they were, so the next run can
- * claim it), then throw so the role pauses and a `signed_out:<toolchain>` item is raised. A run
+ * claim it), then throw so a `toolchain_signed_out:<toolchain>` item is raised. A run
  * that produced a real turn clears the item for its toolchain instead.
  */
 export async function settleSignOut(
-  plan: AgentPlan, tracker: Tracker, state: State, ticketId: string | null, emit: Emitter,
+  plan: AgentPlan, tracker: Tracker, state: State, ticketId: string | null, emit: Emitter, code: number | null = null,
 ): Promise<void> {
   const toolchain = plan.toolchain;
   if (!toolchain) return;
-  if (!streamShowsSignedOut(plan.streamPath)) {
-    if (streamShowsRealTurn(plan.streamPath)) clearShipAttention(state, signedOutKey(toolchain));
+  if (!streamShowsSignedOut(plan.streamPath, plan.harness, code)) {
+    if (streamShowsRealTurn(plan.streamPath, plan.harness)) clearShipAttention(state, signedOutKey(toolchain));
     return;
   }
   if (ticketId) {
@@ -1582,5 +1604,5 @@ export async function settleSignOut(
       emit.warn(`could not release the ticket hold after a sign-out: ${(e as Error).message}`, { step: 'agent' });
     }
   }
-  throw new SignedOutError(toolchain, plan.authMode ?? 'login');
+  throw new SignedOutError(toolchain, plan.loginHint ?? 'sign the toolchain in again on this machine');
 }

@@ -26,8 +26,10 @@ The list is closed, but a later crew may add to it: **a client that meets an act
 ## `blocks`
 
 ```ts
-blocks?: { scope: 'ship' | 'route' | 'seat' | 'release'; route?: string; role?: string; repo?: string }
+blocks?: { scope: 'ship' | 'route' | 'seat' | 'release'; route?: string; role?: string; repo?: string; seats?: { route: string; role: string }[] }
 ```
+
+`seats` lists every seat stopped when one condition stops several; `route` and `role` are then set only if there is a single one.
 
 `ship`: this ship's work, or a service it runs, is stopped. `route`: tickets of the route are not worked (`repo` narrows it to one repository). `seat`: `role`'s seat takes no runs. `release`: releases are not running (for `repo`, when given). Absent when nothing is stopped.
 
@@ -71,8 +73,8 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `seat_forbidden` | `needs_admin` | `release` |
 | `seat_key_unreadable` | `none` | `seat`, or `release` for the release seat |
 | `seat_missing` | `pick_seat` | `seat`, or `release` for the release seat |
-| `signed_out` | `vendor_login` | `seat` |
 | `stalled` | `none` | |
+| `toolchain_signed_out` | `vendor_login` | `seat`, with every seat that uses the toolchain in `seats` |
 | `tracker_interface` | mapping changed: `reconnect`; crew too old, or override ignored: `none`; app too old, not conforming or undeclared: `needs_admin` | `route`; nothing for the undeclared and override notices |
 | `tracker_unreachable` | `none`; on `crew doctor`, `sign_in` for a refused key | `route` |
 | `tunnel_rejected` | `none` | |

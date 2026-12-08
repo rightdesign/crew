@@ -50,6 +50,8 @@ export interface SelectionInput {
   seats: Partial<Record<RoleName, string>>;
   /** Roles the operator has paused. */
   paused?: Set<RoleName>;
+  /** CREW-4040: why `role` cannot run (its toolchain is signed out), for a ticket's repository or, with none, by default. */
+  seatStop?: (role: RoleName, t?: Ticket) => string | null;
   /** This workspace's rules. Defaults to the documented default contract. */
   contract?: Contract;
   /**
@@ -363,6 +365,11 @@ export function triageRoleHasWork(i: SelectionInput): { hasWork: boolean; reason
 
 export function roleHasWork(role: RoleName, i: SelectionInput): { hasWork: boolean; reason: string } {
   if (i.paused?.has(role)) return { hasWork: false, reason: 'paused' };
+  if (i.seatStop && roleCandidates(role, i).length === 0) {
+    const stopped = i.seatStop(role) ??
+      allCandidates(role, i).map((t) => i.seatStop!(role, t)).find((why) => why !== null);
+    if (stopped) return { hasWork: false, reason: stopped };
+  }
   if (role === 'qa') return qaRoleHasWork(i);
   if (role === 'triage') return triageRoleHasWork(i);
   // `pair` is a live, human-driven session — it never runs unattended, so
@@ -403,6 +410,11 @@ function awaitingPerson(t: Ticket, me: string, i: SelectionInput): boolean {
 
 /** Every ticket `role` could actually start or resume right now. */
 export function roleCandidates(role: RoleName, i: SelectionInput): Ticket[] {
+  const all = allCandidates(role, i);
+  return i.seatStop ? all.filter((t) => i.seatStop!(role, t) === null) : all;
+}
+
+function allCandidates(role: RoleName, i: SelectionInput): Ticket[] {
   if (role === 'qa') return qaCandidates(i);
   if (role === 'triage') return triageSlice(i.tickets, i.seats.triage, i.workModes).filter((t) => !isHeld(t, i.holds));
   if (role === 'pair') return [];

@@ -16,16 +16,17 @@
  * failure classification is tested against a faked adapter stream.
  */
 
-import { SIGNED_OUT_PATTERN, signedOutMessage, authModeOf } from './signed-out.ts';
+import { SIGNED_OUT_PATTERN, signedOutMessage } from './signed-out.ts';
+import { withHint } from './remedy.ts';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrubbedEnv } from './agent.ts';
-import type { Ship } from './config.ts';
+import { DEFAULT_BASE_URL, type Route, type Ship } from './config.ts';
 import { pathFor } from './install.ts';
 import { describeClaudeAuth } from './adapters/claude.ts';
-import { keychainExitCode } from './seat-keys.ts';
+import { keychainExitCode, resolveSeatKey } from './seat-keys.ts';
 import { adapterFor, type ToolchainSpec } from './toolchain.ts';
 
 export const SELFTEST_TIMEOUT_MS = 120_000;
@@ -57,6 +58,8 @@ export interface SelftestResult {
   workspace?: string;
   /** Present on a failure. */
   failure?: SelftestFailure;
+  /** CREW-4040: the harness reported a sign-out itself, rather than `login-missing` being inferred. */
+  signedOut?: boolean;
   /** One line: what happened and what to do about it. */
   detail: string;
   tokens?: number;
@@ -183,10 +186,12 @@ const REFUSED = /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid (api )?key|key 
 const LOGIN = /not logged in|please run \/?login|\/login|log in|authentication|oauth|credential|api key|sign in/i;
 const MCP_GONE = /mcp[^\n]{0,60}(not (available|found|connected)|failed|unavailable)|no such tool|tool[^\n]{0,40}not (available|found)|unknown tool/i;
 
-/** The remedy line for each class; the app maps the same class to its own button. */
-export const REMEDY: Record<SelftestFailure, string> = {
+/**
+ * The remedy line for each class; the app maps the same class to its own button.
+ * `login-missing` has none here: it is the toolchain's `vendor_login` remedy (CREW-4040).
+ */
+export const REMEDY: Record<Exclude<SelftestFailure, 'login-missing'>, string> = {
   'binary-not-found': 'add the directory holding it to ship.extraPath in crew.yaml, then run `crew doctor`',
-  'login-missing': 'log in to the vendor CLI in a terminal on this machine, then re-run `crew selftest`',
   'mcp-unavailable': 'register the tracker MCP server (`crew doctor` shows how), then re-run `crew selftest`',
   'key-refused': 'the dev seat\'s key was refused — ask a workspace admin to mint a fresh one (`crew agents sync`)',
   'keychain-locked': 'unlock the OS keychain from a logged-in session (`security unlock-keychain`), then re-run',
@@ -200,14 +205,18 @@ export const REMEDY: Record<SelftestFailure, string> = {
  * a dead MCP both end in "no answer", and the login guess is the fallback for
  * a harness that simply exited without saying anything.
  */
-export function classify(spec: ToolchainSpec, run: SpawnedRun, seen: Seen): { failure: SelftestFailure; detail: string } {
+export function classify(spec: ToolchainSpec, run: SpawnedRun, seen: Seen): { failure: SelftestFailure; detail: string; signedOut?: boolean } {
   const bin = spec.launcher ?? spec.bin;
-  const fail = (failure: SelftestFailure, what: string) => ({ failure, detail: `${what} — ${REMEDY[failure]}` });
+  const fail = (failure: Exclude<SelftestFailure, 'login-missing'>, what: string) => ({ failure, detail: `${what} — ${REMEDY[failure]}` });
+  const adapter = adapterFor(spec.harness);
+  const hint = adapter.login(spec, process.env).hint;
+  const signedOut = { failure: 'login-missing' as const, signedOut: true, detail: signedOutMessage(spec.name, hint) };
   if (run.spawnError) {
     if (run.spawnError.code === 'ENOENT') return fail('binary-not-found', `\`${bin}\` is not on the scheduler PATH`);
     return fail('binary-not-found', `could not start \`${bin}\` (${run.spawnError.message})`);
   }
   if (run.timedOut) return fail('timeout', 'no answer within the time limit');
+  if (adapter.signOut.detect(parseLines(run.stdout), run.code)) return signedOut;
   const text = `${seen.toolOutput}\n${run.stderr}`;
   if (REFUSED.test(seen.toolOutput) || (seen.tools.some((t) => t.startsWith('mcp__')) && REFUSED.test(run.stderr))) {
     return fail('key-refused', 'the tracker returned 401/403 to the MCP call');
@@ -217,11 +226,10 @@ export function classify(spec: ToolchainSpec, run: SpawnedRun, seen: Seen): { fa
   }
   const answered = seen.texts.length > 0 || seen.finalText;
   // CREW-2958: the harness's own sign-out wording names the credential to renew, by auth mode.
-  if (SIGNED_OUT_PATTERN.test(`${run.stderr}\n${seen.finalText ?? ''}\n${seen.texts.join('\n')}`)) {
-    return { failure: 'login-missing', detail: signedOutMessage(spec.name, authModeOf(spec)) };
-  }
+  if (SIGNED_OUT_PATTERN.test(`${run.stderr}\n${seen.finalText ?? ''}\n${seen.texts.join('\n')}`)) return signedOut;
   if (!answered || LOGIN.test(run.stderr) || LOGIN.test(seen.finalText ?? '')) {
-    return fail('login-missing', `\`${bin}\` exited${run.code !== null ? ` (${run.code})` : ''} before answering; the vendor login is probably missing`);
+    const what = `\`${bin}\` exited${run.code !== null ? ` (${run.code})` : ''} before answering; the vendor login is probably missing`;
+    return { failure: 'login-missing', detail: withHint(what, { action: 'vendor_login', toolchain: spec.name, detail: hint }) };
   }
   return fail('wrong-answer', `the agent replied "${(seen.finalText ?? seen.texts.at(-1) ?? '').trim().slice(0, 80)}"`);
 }
@@ -243,7 +251,7 @@ export async function runSelftest(i: SelftestInput, deps: SelftestDeps = realDep
   const base = { toolchain: spec.name, harness: spec.harness, model: spec.model };
   const finish = (r: Omit<SelftestResult, 'toolchain' | 'harness' | 'model' | 'ms' | 'ranAt'>): SelftestResult =>
     ({ ...base, ...r, ms: now() - started, ranAt: new Date(started).toISOString() });
-  const failed = (failure: SelftestFailure, what: string) => finish({ ok: false, failure, detail: `${what} — ${REMEDY[failure]}` });
+  const failed = (failure: Exclude<SelftestFailure, 'login-missing'>, what: string) => finish({ ok: false, failure, detail: `${what} — ${REMEDY[failure]}` });
 
   if (!i.apiKey) {
     // Exit 36 is "User interaction is not allowed" (locked); any other read failure is not fixed by unlocking.
@@ -276,11 +284,56 @@ export async function runSelftest(i: SelftestInput, deps: SelftestDeps = realDep
       const auth = spec.harness === 'claude' ? ` on ${describeClaudeAuth(spec)}` : '';
       return finish({ ok: true, workspace: i.workspaceName, detail: `read workspace "${i.workspaceName}"${auth}`, ...usage });
     }
-    const { failure, detail } = classify(spec, run, seen);
-    return finish({ ok: false, failure, detail, ...usage });
+    return finish({ ok: false, ...classify(spec, run, seen), ...usage });
   } finally {
     try { rmSync(cwd, { recursive: true, force: true }); } catch { /* a tmp dir we cannot remove is the OS's to sweep */ }
   }
+}
+
+/**
+ * `runSelftest` for each of `chosen` against a connected route, as `crew selftest`
+ * and the sign-out recheck both run it. The tracker is asked for the workspace's
+ * name up front: it is the expected answer, and a 401/403 here is the "seat key
+ * refused" class without a launch.
+ */
+export async function selftestToolchains(ship: Ship, route: Route, chosen: ToolchainSpec[]): Promise<SelftestResult[]> {
+  const resolved = route.resolved;
+  if (!resolved) throw new Error(`route ${route.route} is not connected`);
+  const seatKey = await resolveSeatKey(route, 'dev');
+  const keychainDown = seatKey.kind === 'ship' && /keychain/i.test(seatKey.reason);
+  const apiKey = keychainDown ? undefined : seatKey.apiKey;
+  const baseUrl = route.baseUrl || DEFAULT_BASE_URL;
+  let workspaceName = '';
+  let upfront: Pick<SelftestResult, 'failure' | 'detail'> | undefined;
+  if (apiKey) {
+    try {
+      const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/workspaces/${resolved.workspaceId}`, {
+        headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': ship.userAgent },
+      });
+      if (res.status === 401 || res.status === 403) {
+        upfront = { failure: 'key-refused', detail: `the tracker returned ${res.status} to the dev seat's key — ${REMEDY['key-refused']}` };
+      } else if (!res.ok) {
+        upfront = { failure: 'wrong-answer', detail: `the tracker answered ${res.status} when asked for the workspace's name` };
+      } else {
+        workspaceName = ((await res.json()) as { name?: string }).name ?? '';
+        if (!workspaceName) upfront = { failure: 'wrong-answer', detail: 'the tracker returned a workspace with no name' };
+      }
+    } catch (e) {
+      upfront = { failure: 'wrong-answer', detail: `could not reach ${baseUrl}: ${(e as Error).message}` };
+    }
+  }
+  const results: SelftestResult[] = [];
+  for (const tc of chosen) {
+    const stub = { toolchain: tc.name, harness: tc.harness, model: tc.model, ms: 0, ranAt: new Date().toISOString() };
+    if (upfront) { results.push({ ...stub, ok: false, ...upfront }); continue; }
+    results.push(await runSelftest({
+      ship, toolchain: tc, baseUrl, workspaceId: resolved.workspaceId, apiKey,
+      // Only the seat's reason: runSelftest appends the remedy itself, as for every other class.
+      keyProblem: keychainDown && seatKey.kind === 'ship' ? seatKey.reason : undefined,
+      workspaceName,
+    }));
+  }
+  return results;
 }
 
 /** One human line per result. */

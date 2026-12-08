@@ -27,11 +27,15 @@ export interface Remedy {
   detail?: string;
 }
 
+export interface BlockedSeat { route: string; role: string }
+
 export interface Blocks {
   scope: 'ship' | 'route' | 'seat' | 'release';
   route?: string;
   role?: string;
   repo?: string;
+  /** CREW-4040: every seat stopped, when one condition stops several. */
+  seats?: BlockedSeat[];
 }
 
 /** The hint the command line prints after a message; empty when there is nothing to say. */

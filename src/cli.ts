@@ -28,7 +28,7 @@ import {
 } from './sandbox-image.ts';
 import { settleRepos, probePushAuth, toolChecks, isPrBased, mentionsNode, formatToolCheck, formatPushAuth, probeCredentialHelper, staleOwnLockClaim, formatStaleOwnLock, roleCapWarnings, managedRuntimeWarnings, managedGitIdentityWarnings, readGlobalGitIdentity, runtimeDirWarning, type PushAuthResult, type ToolCheck } from './doctor-checks.ts';
 import { describeClaudeAuth, inferenceBaseUrl } from './adapters/claude.ts';
-import { runSelftest, recordSelftest, readSelftest, formatResult, doctorSelftestLines, REMEDY, type SelftestResult } from './selftest.ts';
+import { selftestToolchains, recordSelftest, readSelftest, formatResult, doctorSelftestLines } from './selftest.ts';
 import { runSelfLaunchCheck } from './self-launch-check.ts';
 import { sleepSyncCheck } from './sleep-sync.ts';
 import { resolve, dirname, join, basename } from 'node:path';
@@ -238,8 +238,9 @@ import { reconcileHeldWorktrees, openShipAttention, raiseShipAttention, clearShi
 import {
   runDaemonLoop, runFleetPass, makeStaleChecker, SpawnBreaker,
   reloadSentinelFor, readReloadRequestedAt, noteDaemonStarted, readDaemonStarted, configChangedAfter,
-  noopSettlement, branchProgress,
+  noopSettlement, branchProgress, settleCliSignOut,
 } from './daemon.ts';
+import { applySelftestResults, loginDescription, recheckSignedOut } from './toolchain-attention.ts';
 import { noopBackedOff } from './noop-runs.ts';
 import { ControlAuth, controlSocketFor, crewJson, schedulerHandler, startControlServer } from './control-api.ts';
 import { runCrew } from './periscope-control.ts';
@@ -528,6 +529,7 @@ function usage(problem?: string, requested = false): never {
   crew doctor [route] [--fix] [--offline] [--verbose] [--json]   preflight: findings first, then a verdict; --verbose lists every check; --fix enables clean routes and offers crew install;
                                  --offline skips push probes; --json prints push-auth and tool checks only
   crew selftest [route] [--toolchain NAME] [--json]   launch each toolchain as a run would and prove it reaches the tracker
+  crew toolchains login <name> [--json]               how to sign a toolchain in again (prints, runs nothing)
   crew sample-ticket [route] [--remove] [--dry-run] [--json]   file one ticket on a throwaway repo that walks the dev, QA and release loop
   crew style-guide REPO [--route R] [--write [--dir PATH]]   print the repository's style guide document; --write puts the committed copy
                                  (docs.styleGuideCopy) and its image folder into the worktree you are in, or at --dir
@@ -656,7 +658,7 @@ const KNOWN_COMMANDS = new Set([
   'passenger-sync-daemon', 'periscope-proxy', 'intel', 'agents', 'connect', 'credential', 'provision', 'pool-member', 'deprovision', 'forge', 'daemon', 'deploy', 'disconnect', 'doctor', 'drop', 'inbox',
   'install', 'log', 'logbook', 'merge', 'passengers', 'pause', 'periscope', 'poll', 'ports', 'projects', 'reap', 'release', 'routes',
   'reload', 'repos', 'resume', 'rotate-passenger-url', 'run', 'sample-ticket', 'sandbox', 'selftest', 'shell-init', 'ship', 'skills', 'status', 'style-guide',
-  'sync', 'unassign', 'footprint', 'ask', 'uninstall', 'watch', 'whoami', 'worktree',
+  'sync', 'toolchains', 'unassign', 'footprint', 'ask', 'uninstall', 'watch', 'whoami', 'worktree',
 ]);
 if (!KNOWN_COMMANDS.has(command)) usage(`unknown command "${command}"`);
 // CREW-3446: `crew <command> --help` is a usage request, answered before the command
@@ -1031,6 +1033,8 @@ const named = worktreeArgs
 const fleetWide = command === 'inbox' || command === 'connect' || command === 'disconnect' || command === 'deprovision' || command === 'agents' || command === 'skills' || command === 'logbook' || command === 'repos' || command === 'ship' || command === 'projects' || command === 'routes' || command === 'periscope' || command === 'whoami' || command === 'sandbox' || releaseFleetWide ||
   // CREW-4266: `style-guide REPO` names a repository, not a route.
   command === 'style-guide' ||
+  // CREW-4040: a toolchain is the ship's, so neither command needs a route named.
+  command === 'toolchains' || (command === 'selftest' && value('toolchain') !== undefined && !named && cfg.routes.length > 1) ||
   // CREW-3875: the scheduler units are per ship and name no route, so a route given is ignored.
   command === 'install' || command === 'uninstall' ||
   command === 'pause' || command === 'resume' || command === 'reload' ||
@@ -3284,6 +3288,9 @@ switch (command) {
     if (!dryRun) {
       for (const r of fleetWide ? cfg.routes : [route]) {
         await reconcileRouteShipName({ route: r, ship: cfg.ship, configFile: cfg.configFile, emit: emit.forRoute(r.route) });
+        // CREW-4040: before deciding, so a toolchain signed in since is selectable this cycle.
+        try { await recheckSignedOut({ state, emit: emit.forRoute(r.route), ship: cfg.ship, route: r }); }
+        catch (e) { emit.warn(`could not recheck a signed-out toolchain: ${(e as Error).message}`, { step: 'select' }); }
       }
     }
 
@@ -3561,8 +3568,10 @@ switch (command) {
         const settleNoop = await cliNoopSettlement(fleetTracker, w.route, w.role, fleetWorkingId, runStart, fleetMemberId, state, wemit);
         const fleetRun = await spawnAgent(fleetPlan, wemit);
         const fleetHandoff = await guardRunHandoff(w.route, cfg.ship, fleetTracker, w.role, fleetWorkingId, wemit, runStart);
-        wemit.echo(describeRunOutcome({ role: w.role, route: w.route.route, ticket: fleetTicketHint, run: fleetRun, handoff: fleetHandoff }));
-        if (fleetPark) await settleCliPark(fleetTracker, w.route, w.role, fleetPark, fleetMemberId, runStart, state, wemit);
+        const signedOut = !fleetRun.killed && await settleCliSignOut({ state, emit: wemit, route: w.route, ship: cfg.ship }, fleetPlan, fleetTracker, w.role, fleetWorkingId ?? null, fleetRun.code);
+        wemit.echo(describeRunOutcome({ role: w.role, route: w.route.route, ticket: fleetTicketHint, run: fleetRun, handoff: fleetHandoff, signedOut }));
+        if (signedOut) { /* it did no work: nothing to count against the ticket */ }
+        else if (fleetPark) await settleCliPark(fleetTracker, w.route, w.role, fleetPark, fleetMemberId, runStart, state, wemit);
         else if (!fleetRun.killed) await settleNoop?.();
       } finally {
         dropLock();
@@ -3832,8 +3841,10 @@ switch (command) {
         const settleNoop = await cliNoopSettlement(tracker2, route, current, workingId, runStart, memberId, state, emit);
         const agentRun = await spawnAgent(plan, emit);
         const handoff = await guardRunHandoff(route, cfg.ship, tracker2, current, workingId, emit, runStart);
-        emit.echo(describeRunOutcome({ role: current, route: route.route, ticket: ticketHint, run: agentRun, handoff }));
-        if (park) await settleCliPark(tracker2, route, current, park, memberId, runStart, state, emit);
+        const signedOut = !agentRun.killed && await settleCliSignOut({ state, emit, route, ship: cfg.ship }, plan, tracker2, current, workingId ?? null, agentRun.code);
+        emit.echo(describeRunOutcome({ role: current, route: route.route, ticket: ticketHint, run: agentRun, handoff, signedOut }));
+        if (signedOut) { /* it did no work: nothing to count against the ticket */ }
+        else if (park) await settleCliPark(tracker2, route, current, park, memberId, runStart, state, emit);
         else if (!agentRun.killed) await settleNoop?.();
       } finally {
         dropLock();
@@ -7369,6 +7380,20 @@ switch (command) {
     break;
   }
 
+  case 'toolchains': {
+    // CREW-4040: how a client hosts a toolchain's login. Prints only; runs nothing.
+    const all = shipToolchains(cfg.ship);
+    const have = all.map((t) => t.name).join(', ');
+    if (positional[1] !== 'login') die('crew toolchains', `unknown subcommand "${positional[1] ?? ''}"`, '`crew toolchains login <name>`');
+    const tc = all.find((t) => t.name === positional[2]);
+    if (!tc) die('crew toolchains login', `no toolchain "${positional[2] ?? ''}" (have: ${have})`, 'name one of those');
+    const d = loginDescription(cfg.ship, tc!);
+    process.stdout.write(flag('json')
+      ? `${JSON.stringify(d, null, 2)}\n`
+      : `${tc!.name}: ${d.hint}\n  command: ${[d.command, ...d.args].join(' ')}${d.known ? '' : ' (best guess)'}\n`);
+    break;
+  }
+
   case 'selftest': {
     // CREW-2236: launch each configured toolchain the way a run would and ask it
     // to read the workspace's name through the tracker MCP tool. Writes nothing
@@ -7379,46 +7404,15 @@ switch (command) {
     if (chosen.length === 0) {
       die('crew selftest', `no toolchain "${wanted}" (have: ${all.map((t) => t.name).join(', ')})`, 'name one of those, or omit it to test them all');
     }
-    if (!route.resolved) {
-      die('crew selftest', `route ${route.route} is not connected`, '`crew connect`');
+    // With several routes and none named, any connected one serves: the check is of the toolchain.
+    const via = fleetWide ? cfg.routes.find((r) => r.resolved) ?? route : route;
+    if (!via.resolved) {
+      die('crew selftest', `route ${via.route} is not connected`, '`crew connect`');
     }
-    const seatKey = await resolveSeatKey(route, 'dev');
-    const keychainDown = seatKey.kind === 'ship' && /keychain/i.test(seatKey.reason);
-    const apiKey = keychainDown ? undefined : seatKey.apiKey;
-    const baseUrl = route.baseUrl || DEFAULT_BASE_URL;
-    // The tracker is asked for the name up front: it is the expected answer,
-    // and a 401/403 here is the "seat key refused" class without a launch.
-    let workspaceName = '';
-    let upfront: Pick<SelftestResult, 'failure' | 'detail'> | undefined;
-    if (apiKey) {
-      try {
-        const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/workspaces/${route.resolved.workspaceId}`, {
-          headers: { Authorization: `Bearer ${apiKey}`, 'User-Agent': cfg.ship.userAgent },
-        });
-        if (res.status === 401 || res.status === 403) {
-          upfront = { failure: 'key-refused', detail: `the tracker returned ${res.status} to the dev seat's key — ${REMEDY['key-refused']}` };
-        } else if (!res.ok) {
-          upfront = { failure: 'wrong-answer', detail: `the tracker answered ${res.status} when asked for the workspace's name` };
-        } else {
-          workspaceName = ((await res.json()) as { name?: string }).name ?? '';
-          if (!workspaceName) upfront = { failure: 'wrong-answer', detail: 'the tracker returned a workspace with no name' };
-        }
-      } catch (e) {
-        upfront = { failure: 'wrong-answer', detail: `could not reach ${baseUrl}: ${(e as Error).message}` };
-      }
-    }
-    const results: SelftestResult[] = [];
-    for (const tc of chosen) {
-      const stub = { toolchain: tc.name, harness: tc.harness, model: tc.model, ms: 0, ranAt: new Date().toISOString() };
-      if (upfront) { results.push({ ...stub, ok: false, ...upfront }); continue; }
-      results.push(await runSelftest({
-        ship: cfg.ship, toolchain: tc, baseUrl, workspaceId: route.resolved.workspaceId, apiKey,
-        // Only the seat's reason: runSelftest appends the remedy itself, as for every other class.
-        keyProblem: keychainDown && seatKey.kind === 'ship' ? seatKey.reason : undefined,
-        workspaceName,
-      }));
-    }
+    const results = await selftestToolchains(cfg.ship, via, chosen);
     recordSelftest(cfg.ship.stateDir, results);
+    // CREW-4040: a pass closes the toolchain's sign-out item; a sign-out opens it.
+    applySelftestResults(state, cfg.ship, results);
     process.stdout.write(flag('json') ? `${JSON.stringify(results, null, 2)}\n` : `${results.map(formatResult).join('\n')}\n`);
     if (results.some((r) => !r.ok)) process.exitCode = 1;
     break;
