@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.3] — 2026-12-08
+
+- CREW-4505 `crew connect` no longer prints the API key when the OS keychain refuses to store it.
+- `crew status` and `crew status --json` still report this ship's attention items for a route whose key or resolved ids are gone, exiting 0 and saying why the tracker was not read (CREW-4533).
+
 ## [0.189.2] — 2026-12-08
 
 - `crew toolchains login <name> --json` now reports `hostable` and `opensBrowser`, so a client can send Gemini's login to a terminal and avoid opening the sign-in page twice (CREW-4550).
