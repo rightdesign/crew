@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.187.2] — 2026-12-08
+
+- `crew reap` and `crew periscope up` no longer stop an unrelated program that happens to be listening on a ticket's port; `up` now says which process holds it (CREW-4432).
+
 ## [0.187.1] — 2026-12-08
 
 - CREW-4429 A conflict with a ticket released alongside it is now handed back with advice to merge the updated base, so the fixed branch merges cleanly next time; if that release never reached the base, the ticket stays verified and is retried.
