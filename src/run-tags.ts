@@ -20,6 +20,8 @@ export interface TaggedRef {
   route?: string;
   ticket?: string | null;
   ticketRecordId?: string | null;
+  /** The tag recorded with the run, used when the board is not read (CREW-4504). */
+  ticketTag?: string | null;
 }
 
 const slot = (route: string, key: string): string => `${route}\u0000${key}`;
@@ -27,11 +29,13 @@ const slot = (route: string, key: string): string => `${route}\u0000${key}`;
 /**
  * Looks every ref's ticket up once per route and returns `tagOf(route, key)`.
  * `sourceFor` returns the route's tracker, or undefined when it cannot be
- * built; a lookup that throws leaves that route's keys untagged.
+ * built. Without a board answer (no tracker, or a lookup that throws) the tag
+ * recorded with the run is used, then `local`, then the raw key.
  */
 export async function resolveRunTags(
   refs: TaggedRef[],
   sourceFor: (routeSlug: string) => TagSource | undefined,
+  local: (routeSlug: string, key: string) => string | undefined = () => undefined,
 ): Promise<(route: string | undefined, key: string | null | undefined) => string | null> {
   const byRoute = new Map<string, { ids: Set<string>; keys: Set<string> }>();
   for (const r of refs) {
@@ -42,6 +46,7 @@ export async function resolveRunTags(
     byRoute.set(r.route, want);
   }
   const tags = new Map<string, string>();
+  for (const r of refs) if (r.route && r.ticket && r.ticketTag) tags.set(slot(r.route, r.ticket), r.ticketTag);
   await Promise.all([...byRoute].map(async ([route, want]) => {
     const source = sourceFor(route);
     if (!source) return;
@@ -51,5 +56,5 @@ export async function resolveRunTags(
     ];
     for (const t of found) tags.set(slot(route, t.issue_id), displayKey(t));
   }));
-  return (route, key) => (key ? (route ? tags.get(slot(route, key)) : undefined) ?? key : null);
+  return (route, key) => (key ? (route ? tags.get(slot(route, key)) ?? local(route, key) : undefined) ?? key : null);
 }

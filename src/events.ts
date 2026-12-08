@@ -20,6 +20,8 @@ import {
   appendFileSync, mkdirSync, readFileSync, existsSync, statSync, renameSync, openSync, closeSync, rmSync,
 } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { routeSlug } from './config.ts';
+import { lookupTicketTag } from './ticket-tags.ts';
 
 /** Where a cycle is. Ordered as they occur, which is what a view renders as progress. */
 export const STEPS = [
@@ -47,6 +49,8 @@ export interface CrewEvent {
   role?: string;
   /** The human-facing key, e.g. ISSUE-326 — never the uuid. */
   ticket?: string;
+  /** That ticket's display tag, e.g. CREW-326, when this ship has seen one (CREW-4504). */
+  ticketTag?: string;
   /** Anything structured a view might want: ranks, counts, durations. */
   data?: Record<string, unknown>;
   /**
@@ -174,15 +178,20 @@ export class Emitter {
   }
 
   emit(message: string, extra: Partial<CrewEvent> = {}): CrewEvent {
+    const route = extra.route ?? this.opts.route;
+    // The event file sits in the state directory (`eventFileFor`), beside the recorded tags.
+    const ticketTag = extra.ticketTag
+      ?? (extra.ticket && this.opts.eventFile ? lookupTicketTag(dirname(this.opts.eventFile), routeSlug(route), extra.ticket) : undefined);
     const e: CrewEvent = {
       at: this.now().toISOString(),
       cycle: this.cycle,
-      route: extra.route ?? this.opts.route,
+      route,
       step: extra.step ?? this.step,
       level: extra.level ?? 'info',
       message,
       ...(extra.role ?? this.role ? { role: extra.role ?? this.role } : {}),
       ...(extra.ticket ? { ticket: extra.ticket } : {}),
+      ...(ticketTag ? { ticketTag } : {}),
       ...(extra.data ? { data: extra.data } : {}),
       ...(extra.routine ? { routine: true } : {}),
     };

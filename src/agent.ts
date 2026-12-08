@@ -7,6 +7,7 @@
  * without launching it.
  */
 
+import { runTicketTag } from './ticket-tags.ts';
 import type { Remedy } from './remedy.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync, createWriteStream, openSync, closeSync, readSync, renameSync, type WriteStream } from 'node:fs';
@@ -883,13 +884,13 @@ export function runIsAlive(sc: Pick<RunSidecar, 'pid' | 'spawnedAt'>): boolean {
 }
 
 /** Everything the finish path needs from a plan, so a reattached run can be reported without one. */
-type RunIdentity = Pick<RunSidecar, 'role' | 'route' | 'ticket' | 'model' | 'toolchain' | 'harness' | 'provider' | 'eventsPath' | 'agentLog' | 'promptVersion' | 'promptSha' | 'workspaceRunId' | 'agentLogRowId'> & {
+type RunIdentity = Pick<RunSidecar, 'role' | 'route' | 'ticket' | 'ticketTag' | 'model' | 'toolchain' | 'harness' | 'provider' | 'eventsPath' | 'agentLog' | 'promptVersion' | 'promptSha' | 'workspaceRunId' | 'agentLogRowId'> & {
   streamPath: string;
 };
 
 function identityOf(plan: AgentPlan, adapterHarness: string): RunIdentity {
   return {
-    role: plan.role, route: plan.route, ticket: plan.ticket ?? null, model: plan.model,
+    role: plan.role, route: plan.route, ticket: plan.ticket ?? null, ticketTag: plan.ticketTag ?? null, model: plan.model,
     toolchain: plan.toolchain ?? LEGACY_TOOLCHAIN_HARNESS, harness: adapterHarness,
     provider: plan.provider ?? LEGACY_TOOLCHAIN_PROVIDER,
     eventsPath: plan.eventsPath, streamPath: plan.streamPath,
@@ -1098,7 +1099,7 @@ class RunObserver {
           if (!this.muted) {
             this.eventsSink?.write(`${JSON.stringify({
               at: new Date().toISOString(), cycle: this.emitCycle, route: plan.route, step: 'agent', level: 'info',
-              message: `ticket: ${this.liveTicket ?? 'none'} → ${claimed}`, role: plan.role, ticket: claimed,
+              message: `ticket: ${this.liveTicket ?? 'none'} → ${claimed}`, role: plan.role, ticket: claimed, ...tagField(plan, claimed),
               data: { kind: 'ticket', from: this.liveTicket ?? null, to: claimed },
             })}\n`);
           }
@@ -1114,7 +1115,7 @@ class RunObserver {
         level: 'info' as const,
         message: ev.kind === 'tool' ? `${ev.tool ?? 'tool'}${ev.target ? ` ${ev.target}` : ''}` : ev.kind,
         role: plan.role,
-        ...(this.liveTicket ? { ticket: this.liveTicket } : {}),
+        ...(this.liveTicket ? { ticket: this.liveTicket, ...tagField(plan, this.liveTicket) } : {}),
         data: { kind: ev.kind, ...(ev.text ? { text: ev.text } : {}), ...(ev.tool ? { tool: ev.tool } : {}), ...(ev.target ? { target: ev.target } : {}), ...(ev.detail ? { detail: ev.detail } : {}), ...(ev.description ? { description: ev.description } : {}) },
       };
       if (!this.muted) this.eventsSink?.write(`${JSON.stringify(e)}\n`);
@@ -1167,6 +1168,12 @@ class RunObserver {
   }
 }
 
+/** `ticketTag` for a record naming `ticket`, or nothing when no tag is known for it (CREW-4504). */
+function tagField(id: RunIdentity, ticket: string | null | undefined): { ticketTag?: string } {
+  const ticketTag = runTicketTag(stateDirOfStream(id.streamPath), id.route, ticket, id);
+  return ticketTag ? { ticketTag } : {};
+}
+
 /**
  * Writes `<stream>.meta.json`. Called at spawn (`exitCode: null`), on a claim
  * and on close, so a run killed before `close` still names the ticket it was
@@ -1177,7 +1184,7 @@ function writeRunMeta(
 ): void {
   try {
     replaceRunFile(`${id.streamPath}.meta.json`, JSON.stringify({
-      route: id.route, role: id.role, hint: id.ticket, ticket: liveTicket ?? id.ticket,
+      route: id.route, role: id.role, hint: id.ticket, ticket: liveTicket ?? id.ticket, ...tagField(id, liveTicket ?? id.ticket),
       startedAt, model: id.model,
       toolchain: id.toolchain, harness: id.harness, provider: id.provider,
       exitCode: null,

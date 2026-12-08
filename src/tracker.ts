@@ -11,7 +11,8 @@
 import { hostname } from 'node:os';
 import { TablationApiError, TablationClient } from '@tablation/client';
 import type { Route, Ship } from './config.ts';
-import { ConfigError, resolveApiKey } from './config.ts';
+import { ConfigError, resolveApiKey, routeSlug } from './config.ts';
+import { rememberTicketTags } from './ticket-tags.ts';
 import { DEFAULT_CONTRACT, EVENT_LOG_MISSING, PERISCOPE_COLUMNS, closedStatuses, resolveContract, withReleasedToQaResolved, type Contract } from './contract.ts';
 import type { EpicRow } from './epics.ts';
 import type { MapRow } from './map-brief.ts';
@@ -590,6 +591,7 @@ export class Tracker {
         ...(filters ? { filters } : {}), limit: LIST_PAGE_SIZE, offset: page * LIST_PAGE_SIZE, sort: LIST_SORT,
       } as RecordListParams);
       out.push(...rows);
+      if (model === this.models.issues) this.rememberTags(rows as unknown as Ticket[]); // an Issues row is a Ticket; `T` cannot say so
       if (rows.length < LIST_PAGE_SIZE) return out;
     }
     this.noteTruncated(what, LIST_PAGE_SIZE * Tracker.maxPages);
@@ -644,6 +646,7 @@ export class Tracker {
         limit,
       });
       if (page.length >= limit) onTruncated?.(limit);
+      this.rememberTags(page);
       out.push(...page);
     }
     return out;
@@ -716,7 +719,14 @@ export class Tracker {
   }
 
   async ticket(id: string): Promise<Ticket> {
-    return this.client.records.get<Ticket>(this.models.issues, id);
+    const row = await this.client.records.get<Ticket>(this.models.issues, id);
+    this.rememberTags([row]);
+    return row;
+  }
+
+  /** Records tags locally for the readers that cannot ask the board (CREW-4504). */
+  private rememberTags(rows: Ticket[]): void {
+    if (this.stateDir) rememberTicketTags(this.stateDir, routeSlug(this.route.route), rows);
   }
 
   /**
@@ -1233,6 +1243,7 @@ export class Tracker {
         const rows = await this.client.records.list<Ticket>(this.models.issues, {
           filters, limit: pageSize, offset: page * pageSize,
         });
+        this.rememberTags(rows);
         out.push(...rows);
         if (rows.length < pageSize) break;
       }

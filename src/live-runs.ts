@@ -161,8 +161,8 @@ export function describeRun(
   return {
     role: run.role,
     seat: ownRoute ? seatIds[run.role] ?? null : null,
-    // CREW-3323: the display tag when the board knows one; `num` and matching stay on the key the run carries.
-    ticket: run.ticket ? o.tags?.get(run.ticket) ?? run.ticket : run.ticket,
+    // CREW-3323: the display tag when one is known; `num` and matching stay on the key the run carries.
+    ticket: run.ticket ? o.tags?.get(run.ticket) ?? run.ticketTag ?? run.ticket : run.ticket,
     ticketRecordId: run.ticketRecordId,
     repo: run.repo ?? null,
     worktree: target && run.ticket

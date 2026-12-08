@@ -107,6 +107,7 @@ import { notify, describeRelease, recoveredFailureHeadlines } from './notify.ts'
 import { applyFailureAlert, applyFailureRecovery } from './failure-alert.ts';
 import { describeRun, liveRuns, settleRunEnd } from './live-runs.ts';
 import { lastRunsBySeat } from './run-snapshot.ts';
+import { lookupTicketTag } from './ticket-tags.ts';
 import { resolveRunTags } from './run-tags.ts';
 
 /**
@@ -8031,7 +8032,7 @@ switch (command) {
       }
       return otherSources.get(slug);
     };
-    const resolvedTag = await resolveRunTags([...runs, ...lastRuns.values()], sourceFor);
+    const resolvedTag = await resolveRunTags([...runs, ...lastRuns.values()], sourceFor, (slug, key) => lookupTicketTag(cfg.ship.stateDir, slug, key));
     const tagOf = (route: string | undefined, k: string | null | undefined): string | null => resolvedTag(route, k);
     const periscopes = await periscopesForStatus(cfg.ship.stateDir);
     // CREW-3248: a run's preview is its ticket's periscope, when that one is serving.

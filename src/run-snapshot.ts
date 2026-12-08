@@ -76,6 +76,8 @@ export type RunOutcome = 'ok' | 'failed' | 'interrupted';
 
 export interface LastRun {
   ticket: string | null;
+  /** The tag recorded with `ticket`, when there was one (CREW-4504). */
+  ticketTag?: string | null;
   startedAt: string | null;
   /** When the run's meta sidecar was written on close. */
   finishedAt: string;
@@ -86,7 +88,7 @@ export interface LastRun {
 }
 
 interface FinishedMeta {
-  route?: string; role?: RoleName; ticket?: string | null; startedAt?: string;
+  route?: string; role?: RoleName; ticket?: string | null; ticketTag?: string | null; startedAt?: string;
   exitCode?: number | null; interrupted?: string; running?: boolean;
 }
 
@@ -121,7 +123,7 @@ export function lastRunsBySeat(stateDir: string): Map<string, LastRun> {
     const have = out.get(key);
     if (have && have.finishedAt >= finishedAt) continue;
     out.set(key, {
-      ticket: meta.ticket ?? null, startedAt: meta.startedAt ?? null, finishedAt,
+      ticket: meta.ticket ?? null, ticketTag: meta.ticketTag ?? null, startedAt: meta.startedAt ?? null, finishedAt,
       outcome: outcomeOf(meta), exitCode: meta.exitCode ?? null, route: meta.route, role: meta.role,
     });
   }
