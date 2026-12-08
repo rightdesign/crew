@@ -122,7 +122,7 @@ At the start of each cycle of a route (not on `--dry-run`), crew repairs its own
 | The cached list of the tracker's repositories is out of date | the list is rewritten |
 | A repository's release lock row is missing (found by the release) | the row is created |
 
-A person's choice is never made for them: two rows that could be the same seat, or an operator row that carries another email address, raise a `pick_seat` item instead. A repair is tried once per occurrence. A failed one raises an item ([`self_repair_failed`](/remedies), or the condition's own item) and is not tried again until the condition changes or `crew connect` succeeds for the route; a tracker that could not be reached is not counted as a try.
+A person's choice is never made for them: two rows that could be the same seat, or an operator row that carries another email address, raise a `pick_seat` item instead. A repair is tried once per occurrence. A failed one raises an item ([`self_repair_failed`](/remedies), or the condition's own item) and is not tried again until the condition changes or `crew connect` succeeds for the route; a tracker that could not be reached is not counted as a try. A refused agent key is also asked for again once the tracker would allow it.
 
 Each repair is one event with `data.event: "self_repair"` (`route`, `repaired`, `cause`). `crew status --json` lists the last seven days' repairs, newest first, as `ship.repairs` (`at`, `route`, `what`, `cause`).
 

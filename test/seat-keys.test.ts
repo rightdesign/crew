@@ -90,7 +90,8 @@ test('a refused (403) mint is reported once, stores nothing, and does not throw'
     getStore: () => store,
     fetchImpl: async () => new Response('no', { status: 403, statusText: 'Forbidden' }),
   });
-  assert.deepEqual(out.map((o) => [o.role, o.action]), [['dev', 'forbidden']]);
+  assert.equal(out.find((o) => o.role === 'dev')?.action, 'forbidden');
+  assert.ok(out.every((o) => o.action === 'forbidden' || o.action === 'no_agent'));
   assert.equal(store.data.size, 0);
 });
 
@@ -138,18 +139,19 @@ test('the release seat falls back to the ship key when unlinked, unkeyed or the 
   assert.equal(noAgent.find((o) => o.role === 'release')?.action, 'no_agent');
 });
 
-test('CREW-1797: a member key\'s seat-identity reasons name the admin step, an admin key\'s keep the old wording', async () => {
+test('CREW-1797: a member key\'s seat-identity reasons never send them to an admin (CREW-4041)', async () => {
   const store = memoryStore();
   const member = route({});
   member.resolved!.role = 'WORKSPACE_USER';
   const noRow = await resolveSeatKey(member, 'dev', () => store);
   assert.equal(noRow.kind, 'ship');
-  assert.match((noRow as { reason: string }).reason, /a workspace admin's `crew agents sync` creates the persona rows; run it here afterwards/);
+  assert.match((noRow as { reason: string }).reason, /no linked Agents row \(run `crew agents sync`\)/);
+  assert.doesNotMatch((noRow as { reason: string }).reason, /admin|capability/);
 
   const linked = route();
   linked.resolved!.role = 'WORKSPACE_USER';
   const noKey = await resolveSeatKey(linked, 'dev', () => store);
-  assert.match((noKey as { reason: string }).reason, /needs the "Mint agent keys" capability/);
+  assert.doesNotMatch((noKey as { reason: string }).reason, /admin|capability/);
 
   const admin = route();
   admin.resolved!.role = 'WORKSPACE_ADMIN';
@@ -188,16 +190,19 @@ test('a failing keychain probe mints nothing', async () => {
   assert.ok(out.every((o) => o.action === 'failed' && !/sk_x|-w/.test(o.detail ?? '')));
 });
 
-test('a 403 from the mint endpoint is one forbidden outcome, with no further mints and nothing stored (CREW-1802)', async () => {
+test('a 403 from the mint endpoint is a forbidden outcome per seat, with nothing stored (CREW-1802, CREW-4041)', async () => {
   const store = memoryStore();
   let calls = 0;
   const out = await mintMissingSeatKeys(route(), {
     getStore: () => store,
     fetchImpl: async () => { calls++; return new Response('{}', { status: 403 }); },
   });
-  assert.equal(calls, 1);
-  assert.deepEqual(out.map((o) => o.action), ['forbidden']);
-  assert.match(describeMintOutcome(out[0]!), /does not grant "Mint agent keys"/);
+  assert.equal(calls, out.filter((o) => o.action === 'forbidden').length, 'refusals are per agent, so every linked seat is tried');
+  assert.ok(calls > 1);
+  assert.ok(out.every((o) => o.action === 'no_agent' || (o.action === 'forbidden' && o.legacy)), JSON.stringify(out));
+  const line = describeMintOutcome(out.find((o) => o.action === 'forbidden')!);
+  assert.match(line, /"Mint agent keys" capability/);
+  assert.doesNotMatch(line, /admin/);
   assert.equal(store.data.size, 0);
 });
 
@@ -215,12 +220,12 @@ test('a member key that is granted the capability mints and stores every seat ke
   assert.equal((await resolveSeatKey(r, 'qa', () => store)).kind, 'agent');
 });
 
-test('a non-admin seat with no key is told to run sync and which capability it needs (CREW-1802)', async () => {
+test('a non-admin seat with no key is told to run sync (CREW-1802)', async () => {
   const r = route();
   r.resolved!.role = 'WORKSPACE_USER';
   const id = await resolveSeatKey(r, 'dev', () => memoryStore());
   assert.equal(id.kind, 'ship');
-  if (id.kind === 'ship') assert.match(id.reason, /crew agents sync.*Mint agent keys/);
+  if (id.kind === 'ship') assert.match(id.reason, /crew agents sync/);
 });
 
 test('revokeSeatKeys deletes each stored key server-side and clears it, then a sync mints fresh ones (CREW-1802)', async () => {

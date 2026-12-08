@@ -7,7 +7,7 @@
 import { get, type AuthOptions, type Discovered } from './connect.ts';
 import { PERSONA_NAME, isAdminRole } from './agents.ts';
 import { ROLE_NAMES } from './config.ts';
-import type { StepFailure } from './connect-attention.ts';
+import { CREW_WRITE_FAILURE, type StepFailure } from './connect-attention.ts';
 
 /**
  * `info` (CREW-3452) is neither a grant nor a miss: a fact worth stating that
@@ -20,7 +20,7 @@ export interface CapabilityItem {
   key: 'crew-table' | 'ships-table' | 'repos-table' | 'mint-agent-keys' | 'sync-personas';
   label: string;
   status: CapabilityStatus;
-  /** What to ask a workspace admin for; set when `status` is `missing`. */
+  /** What is needed; set when `status` is `missing`. */
   askFor?: string;
   /** Why it was skipped (no such table, or the probe itself failed), or the sentence an `info` item carries. */
   note?: string;
@@ -47,7 +47,7 @@ const LANE_ROLES = ROLE_NAMES.filter((r) => r !== 'pair');
  * A member cannot write the workspace-level Agents table, and does not need to:
  * running on the rows the workspace already defines is the normal member setup,
  * so that is reported as `info`. Only a lane role with no Agents row at all is a
- * real blocker, because an admin has to run the sync once to create it.
+ * real blocker: the tracker app does not carry it.
  */
 async function memberPersonaItem(o: AuthOptions, found: Discovered): Promise<CapabilityItem> {
   const key = 'sync-personas';
@@ -57,7 +57,7 @@ async function memberPersonaItem(o: AuthOptions, found: Discovered): Promise<Cap
     const rows = await get<Array<{ name?: string }>>(o, `/data-models/${model.id}/records?limit=200`);
     const absent = LANE_ROLES.filter((r) => !rows.some((row) => row.name === PERSONA_NAME[r]));
     if (absent.length > 0) {
-      return { key, label, status: 'missing', askFor: `one \`crew agents sync\` run (no Agents row for ${absent.map((r) => PERSONA_NAME[r]).join(', ')})` };
+      return { key, label, status: 'missing', askFor: `an update of the tracker app (no Agents row for ${absent.map((r) => PERSONA_NAME[r]).join(', ')})` };
     }
     return { key, label, status: 'info', note: "this ship uses the workspace's personas and skills as they are" };
   } catch {
@@ -68,7 +68,7 @@ async function memberPersonaItem(o: AuthOptions, found: Discovered): Promise<Cap
 /**
  * Checks the fixed list against the project `found` resolved. Never throws: an
  * answer that can't be read is `skipped` with a note, not a miss, because a
- * false "ask an admin" is worse than the one refused write it replaces.
+ * false miss is worse than the one refused write it replaces.
  */
 export async function checkCapabilities(o: AuthOptions, found: Discovered): Promise<CapabilityItem[]> {
   const admin = isAdminRole(found.role);
@@ -86,11 +86,13 @@ export async function checkCapabilities(o: AuthOptions, found: Discovered): Prom
     table('repos-table', 'create Repos rows', 'Repos', found.reposModelId, 'WRITE access on the Repos table'),
     projectCapabilities(o, found.projectId),
   ]);
-  const mint: CapabilityItem = admin || caps?.MINT_AGENT_KEYS
-    ? { key: 'mint-agent-keys', label: 'mint agent keys', status: 'ok' }
-    : caps
-      ? { key: 'mint-agent-keys', label: 'mint agent keys', status: 'missing', askFor: 'the "Mint agent keys" capability' }
-      : { key: 'mint-agent-keys', label: 'mint agent keys', status: 'skipped', note: 'could not read capabilities' };
+  // Write access to the seats table is enough to issue its agents' keys
+  // (TABL-4036). A tracker that predates that refuses the request, and the
+  // refusal is what reports it.
+  const mintAs = { key: 'mint-agent-keys' as const, label: 'mint agent keys' };
+  const mint: CapabilityItem = admin || caps?.MINT_AGENT_KEYS || crew.status === 'ok'
+    ? { ...mintAs, status: 'ok' }
+    : { ...mintAs, status: 'skipped', note: crew.status === 'missing' ? 'needs write access to the Crew table' : 'could not read access' };
   const sync: CapabilityItem = admin
     ? { key: 'sync-personas', label: 'sync personas and skills', status: 'ok' }
     : await memberPersonaItem(o, found);
@@ -98,16 +100,16 @@ export async function checkCapabilities(o: AuthOptions, found: Discovered): Prom
 }
 
 /**
- * The attention item a miss stands for (CREW-4039). Only what no sync or
- * capability grant can settle is one: no write access to a table crew writes,
- * and an app without its agent rows. A key that may not be issued is reported
- * when issuing it is refused, since write access now allows it (TABL-4036).
+ * The attention item a miss stands for (CREW-4039): no write access to a table
+ * crew writes, or an app without its agent rows. A key that may not be issued
+ * is reported when issuing it is refused.
  */
 export function capabilityStep(i: CapabilityItem): StepFailure | undefined {
-  if (i.status !== 'missing' || i.key === 'mint-agent-keys') return undefined;
+  if (i.status !== 'missing') return undefined;
   if (i.key === 'sync-personas') {
-    return { step: 'personas', message: 'the workspace is missing agent rows this ship needs', action: 'needs_admin', detail: 'update the tracker app so it carries the agent rows', blocks: 'route' };
+    return { step: 'personas', message: 'the workspace is missing agent rows this ship needs', action: 'needs_admin', detail: i.askFor ?? 'update the tracker app so it carries the agent rows', blocks: 'route' };
   }
+  if (i.key === 'crew-table') return CREW_WRITE_FAILURE;
   return {
     step: `capability:${i.key}`, message: `this key cannot ${i.label}`, action: 'needs_admin', detail: `give your account ${i.askFor ?? 'write access'}`,
     ...(i.key === 'repos-table' ? {} : { blocks: 'route' as const }),
@@ -116,7 +118,7 @@ export function capabilityStep(i: CapabilityItem): StepFailure | undefined {
 
 /** The stored form of a miss, repeated by `crew doctor`. */
 export function missLine(i: CapabilityItem): string {
-  return `${i.label} — ask a workspace admin for ${i.askFor ?? 'access'}`;
+  return `${i.label} — needs ${i.askFor ?? 'access'}`;
 }
 
 export function describeCapability(i: CapabilityItem): string {

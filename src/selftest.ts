@@ -193,7 +193,7 @@ const MCP_GONE = /mcp[^\n]{0,60}(not (available|found|connected)|failed|unavaila
 export const REMEDY: Record<Exclude<SelftestFailure, 'login-missing'>, string> = {
   'binary-not-found': 'add the directory holding it to ship.extraPath in crew.yaml, then run `crew doctor`',
   'mcp-unavailable': 'register the tracker MCP server (`crew doctor` shows how), then re-run `crew selftest`',
-  'key-refused': 'the dev seat\'s key was refused — ask a workspace admin to mint a fresh one (`crew agents sync`)',
+  'key-refused': 'the dev seat\'s key was refused — mint a fresh one (`crew agents sync --revoke-seat-keys`, then sync again)',
   'keychain-locked': 'unlock the OS keychain from a logged-in session (`security unlock-keychain`), then re-run',
   'keychain-error': 'run `security find-generic-password -s com.tablation.cli -g` by hand, and check `security list-keychains -d user` and `security default-keychain -d user`',
   timeout: 'the harness did not answer in time — run it by hand to see where it stalls',

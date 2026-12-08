@@ -73,7 +73,8 @@ the Agents table; `crew skills sync [route]` is the same create/update/
 diverged sync narrowed to skills alone, for when you've only touched
 `skills/`. `crew connect` runs this same sync (then the seat key mint) at the
 end for an admin key, so a fresh workspace needs no second command; a member
-key links seats to the existing rows and is told an admin has to run it once.
+key links seats to the rows the tracker app carries and issues their keys,
+writing no persona or skill.
 `--no-agents-sync` skips it, and `--json` adds `agents_synced` and `seat_key`
 events on stdout. Example use — a Pair session invoked via an Epic's
 `grill_link` looks up the `Grill-Me` skill through the Tablation MCP tool
@@ -183,11 +184,12 @@ a route has `enabled: true`.
 
 Right after the project resolves, `crew connect` prints a capability checklist
 for the signed-in member (write the Crew and Ships tables, create Repos rows,
-mint agent keys, sync personas and skills): `ok`, or `missing — ask a workspace
-admin for <capability>`. A member key never syncs personas and skills, and does
-not need to: when the workspace's Agents rows exist that line is `info` (the ship
-uses them as they are), not a miss; only a lane role with no Agents row asks an
-admin to run `crew agents sync` once. With `--json` it is one `capabilities` event on stdout.
+mint agent keys, sync personas and skills): `ok`, or `missing — needs <what>`.
+Write access to the project is all a member needs: with write access to the Crew
+table they can issue the seats' keys. A member key never syncs personas and
+skills, and does not need to: when the workspace's Agents rows exist that line is
+`info` (the ship uses them as they are), not a miss; only a lane role with no
+Agents row is a miss, resolved by updating the tracker app. With `--json` it is one `capabilities` event on stdout.
 Connect carries on for whatever is allowed; misses are stored in the route's
 resolved state and `crew doctor` repeats them until a re-connect finds the grant
 in place.

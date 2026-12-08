@@ -25,8 +25,8 @@ import {
   type InterfaceState,
 } from './tracker-interface-read.ts';
 import { ensureLockRows, releaseLockScope, type LockProvisionClient } from './board-lock.ts';
-import { PERSONA_NAME, isAdminRole } from './agents.ts';
-import { stepWrite, writeRemedy, type ConnectSteps, type StepFailure } from './connect-attention.ts';
+import { PERSONA_NAME, isAdminRole, personaRow } from './agents.ts';
+import { stepWrite, failedWrite, refusesWrites, CREW_WRITE_FAILURE, type ConnectSteps, type StepFailure } from './connect-attention.ts';
 import { DEFAULT_BASE_URL, type RoleName } from './config.ts';
 import { planNameSync } from './ship-name.ts';
 
@@ -1027,10 +1027,10 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
   if (out.models.crew) {
     try {
       const agentsModel = await get<{ id: string }>(o, `/data-models/agents?workspaceId=${ws.id}`);
-      const agentRows = await get<Array<{ id: string; name?: string | null }>>(
+      const agentRows = await get<Array<{ id: string; name?: string | null; project_id?: string | null }>>(
         o, `/data-models/${agentsModel.id}/records?limit=200`,
       );
-      agentIdFor = (role) => agentRows.find((r) => r.name === PERSONA_NAME[role])?.id;
+      agentIdFor = (role) => personaRow(agentRows, PERSONA_NAME[role], out.projectId)?.id;
       agentsGap = (role) => `the Agents table has no "${PERSONA_NAME[role]}" row`;
     } catch {
       // No Agents table yet, or unreadable: seats cannot be matched by
@@ -1039,6 +1039,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
   }
 
   if (out.models.crew) {
+    const crewFailure = crewWriteFailure(o, out.models.crew);
     const rows = await get<Array<{ id: string; name?: string | null; email?: string | null; ship_id?: string | null; user_id?: string | null; agent_id?: string | null }>>(
       o, `/data-models/${out.models.crew}/records?limit=200`,
     );
@@ -1086,7 +1087,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
           // Dry run against an existing Ships row: preview what a real run does.
           if (shipRowId) {
             await stepWrite(o.steps, { step: `seat:${role}`, message: `the ${role} seat's Crew row was not claimed for this ship`, role, blocks: 'seat' },
-              () => patch(o, `/data-models/${out.models.crew}/records/${id}`, { ship_id: shipRowId }));
+              () => patch(o, `/data-models/${out.models.crew}/records/${id}`, { ship_id: shipRowId }), crewFailure);
             provisioning.push(`claimed existing Crew row for the ${role} seat`);
           }
         }
@@ -1102,7 +1103,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
               name: `${PERSONA_NAME[role]} agent`,
               ship_id: shipRowId,
               agent_id: agentId,
-            }));
+            }), crewFailure);
           id = created.id;
           seatAction = 'created';
           provisioning.push(`created Crew row for the ${role} seat`);
@@ -1119,9 +1120,10 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
         (out.seatRows ??= []).push({ role, id, action: seatAction, ...(rowShip ? { shipId: rowShip } : {}) });
         if (pick.via === 'stored') (out.notes ??= []).push(`${role} seat kept by its stored id; it is not linked to its Agent yet, and crew links it on its next cycle`);
       } else if (!agentId) {
-        problem(`${role} seat: ${agentsGap(role)}, so no Crew row can be matched or created for it (seats are never matched by name) — run \`crew agents sync\`, then connect again`, {
+        const admin = isAdminRole(out.role);
+        problem(`${role} seat: ${agentsGap(role)}, so no Crew row can be matched or created for it (seats are never matched by name)${admin ? ' — run `crew agents sync`, then connect again' : ''}`, {
           step: `seat:${role}`, role, blocks: 'seat',
-          ...(isAdminRole(out.role) ? { action: 'reconnect' as const } : { action: 'needs_admin' as const, detail: 'update the tracker app so it carries the agent rows' }),
+          ...(admin ? { action: 'reconnect' as const } : { action: 'needs_admin' as const, detail: `update the tracker app so it carries the "${PERSONA_NAME[role]}" agent` }),
         });
       } else problem(`no Crew row on this ship is linked to the ${PERSONA_NAME[role]} agent for the ${role} seat — link one, or omit that role`, { step: `seat:${role}`, action: 'pick_seat', role, blocks: 'seat' });
     }
@@ -1160,7 +1162,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
           () => post<{ id: string }>(o, `/data-models/${out.models.crew}/records`, {
             name: 'Release agent',
             ship_id: shipRowId,
-          }));
+          }), crewFailure);
         out.releaseSeat = created.id;
         out.releaseSeatAction = 'created';
         provisioning.push('created Crew row for the release seat');
@@ -1244,6 +1246,19 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
   return out;
 }
 
+/** How a failed Crew write is reported: as the table's own step when this key may not write it. */
+function crewWriteFailure(o: AuthOptions, crewModelId: string) {
+  return async (e: unknown, f: Omit<StepFailure, 'action' | 'detail'>): Promise<StepFailure> => {
+    if ((e as { status?: unknown } | null)?.status === 403) {
+      try {
+        const { access } = await get<{ access?: string }>(o, `/data-models/${crewModelId}/access`);
+        if (refusesWrites(access)) return CREW_WRITE_FAILURE;
+      } catch { /* unknown: report the write itself */ }
+    }
+    return failedWrite(e, f);
+  };
+}
+
 /**
  * Writes this key's identity onto an existing Crew row (`user_id`, and `email`
  * when blank) so UI comments from the operator resolve to them (CREW-1798).
@@ -1268,11 +1283,11 @@ export async function linkOperatorRow(
     found.operatorLinked = true;
     found.provisioning.push(`linked Crew row "${name}" to your account`);
   } catch (e) {
-    o.steps?.fail({ step: 'operator_link', message: `the Crew row "${name}" was not linked to your account`, ...writeRemedy(e) });
+    o.steps?.fail(await crewWriteFailure(o, found.crewModelId)(e, { step: 'operator_link', message: `the Crew row "${name}" was not linked to your account` }));
     if (!(e instanceof ConnectHttpError) || e.status !== 403) throw e;
     found.operatorUnlinked = true;
     found.provisioning.push(
-      `could not link your Crew row (no write access) — ask a workspace admin to set user_id on "${name}"`,
+      `could not link your Crew row (no write access): "${name}"`,
     );
   }
 }
@@ -1301,9 +1316,9 @@ export async function createOperatorRow(o: AuthOptions & { dryRun?: boolean; ste
     found.candidates.push({ id: created.id, name, email: found.meEmail, user_id: found.meId, detail: found.meEmail });
     found.provisioning.push(`created Crew row "${name}" for you`);
   } catch (e) {
-    o.steps?.fail({ step: 'operator_row', message: 'your Crew row was not created', ...writeRemedy(e) });
+    o.steps?.fail(await crewWriteFailure(o, found.crewModelId)(e, { step: 'operator_row', message: 'your Crew row was not created' }));
     if (!(e instanceof ConnectHttpError) || e.status !== 403) throw e;
-    found.provisioning.push('could not create your Crew row (no write access) — ask a workspace admin to add one with your user_id');
+    found.provisioning.push('could not create your Crew row (no write access on the Crew table)');
   }
 }
 

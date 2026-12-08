@@ -118,14 +118,31 @@ export function writeRemedy(e: unknown): { action: RemedyAction; detail?: string
   return { action: 'reconnect' };
 }
 
+/**
+ * No write access to the Crew table (CREW-4041). Every Crew write refused for
+ * it reports this one step, so the route carries one item naming the table. A
+ * refusal of a write the key's table access allows keeps its own step.
+ */
+export const CREW_WRITE_FAILURE: StepFailure = {
+  step: 'capability:crew-table', message: 'this key cannot write the Crew table',
+  action: 'needs_admin', detail: 'give your account WRITE access on the Crew table', blocks: 'route',
+};
+
+/** Whether a `/data-models/<id>/access` answer is one that refuses record writes; an unknown answer does not. */
+export const refusesWrites = (access: string | undefined): boolean => access === 'NONE' || access === 'READ';
+
+export const failedWrite = (e: unknown, f: Omit<StepFailure, 'action' | 'detail'>): StepFailure =>
+  ({ ...f, message: `${f.message} (${(e as Error).message})`, ...writeRemedy(e) });
+
 /** Runs a write connect cannot carry on without: records the step, then throws as before. */
 export async function stepWrite<T>(
   steps: ConnectSteps | undefined, failure: Omit<StepFailure, 'action' | 'detail'>, write: () => Promise<T>,
+  report: (e: unknown, failure: Omit<StepFailure, 'action' | 'detail'>) => StepFailure | Promise<StepFailure> = failedWrite,
 ): Promise<T> {
   try {
     return await write();
   } catch (e) {
-    steps?.fail({ ...failure, message: `${failure.message} (${(e as Error).message})`, ...writeRemedy(e) });
+    steps?.fail(await report(e, failure));
     throw e;
   }
 }

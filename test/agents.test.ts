@@ -917,7 +917,7 @@ test('CREW-1797: a read-only sync of a never-synced workspace reports each missi
 
   const result = await syncPersonas(makeRoute(undefined, SEATS), { readOnly: true });
   assert.ok(result.outcomes.every((o) => o.action === 'missing'));
-  assert.match(describeSyncOutcome(result.outcomes[0]!), /no Agents row in this workspace — writes as the ship until a workspace admin runs `crew agents sync`/);
+  assert.match(describeSyncOutcome(result.outcomes[0]!), /no Agents row in this workspace — writes as the ship until the tracker app carries one/);
   assert.ok(result.crewLinks.filter((o) => o.role !== 'pair').every((o) => o.action === 'no_agents_row'));
   assert.deepEqual(calls.filter((c) => !c.key.startsWith('GET')), []);
 });
@@ -935,7 +935,7 @@ test('CREW-1797: a read-only sync whose Crew table lacks the Agent field (POST 4
 
   const result = await syncPersonas(makeRoute(undefined, SEATS, promptsDir), { readOnly: true });
   assert.ok(result.crewLinks.filter((o) => o.role !== 'pair').every((o) => o.action === 'no_agent_field'));
-  assert.match(describeCrewLink(result.crewLinks[0]!), /Crew table has no Agent field yet — a workspace admin's `crew agents sync` adds it/);
+  assert.match(describeCrewLink(result.crewLinks[0]!), /Crew table has no Agent field — the tracker app has to be updated/);
 });
 
 test('CREW-1797: a read-only sync with a release seat but no Release agent row reports it instead of creating one', async (t) => {

@@ -74,7 +74,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `sandbox_build_failed` | `none` | `route` (repo) when there is no image yet; nothing while the previous image runs |
 | `sandbox_cache` | `none` | |
 | `sandbox_leak` | `none` | |
-| `self_repair_failed` | `reconnect` when crew's own repair failed; `sign_in` on a 401; `needs_admin` on a 403; `pick_seat` when a person has to choose a row | |
+| `self_repair_failed` | `reconnect` when crew's own repair failed; `sign_in` on a 401; `needs_admin` on a 403 (a refused agent key names the capability or what the tracker app lacks); `pick_seat` when a person has to choose a row. A Crew write refused for want of table access is the route's `connect_incomplete` item naming the Crew table instead | |
 | `seat_cannot_write` | `needs_admin` | `seat`, or `release` for the release seat |
 | `seat_forbidden` | `needs_admin` | `release` |
 | `seat_key_unreadable` | `none` | `seat`, or `release` for the release seat |

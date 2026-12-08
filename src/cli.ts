@@ -165,9 +165,9 @@ import {
   type SessionStore,
 } from '@tablation/client';
 import { getSessionStore, describeKeyStore, describeSecretStore } from './secret-store.ts';
-import { mintMissingSeatKeys, describeMintOutcome, type MintOutcome, revokeSeatKeys, describeRevokeOutcome, canMintAgentKeys, withFoundSeats, resolveSeatKey, resolveReleaseKey, SEAT_KEY_ROLES } from './seat-keys.ts';
+import { mintMissingSeatKeys, describeMintOutcome, type MintOutcome, revokeSeatKeys, describeRevokeOutcome, canMintAgentKeys, mintRefusalDetail, withFoundSeats, resolveSeatKey, resolveReleaseKey, SEAT_KEY_ROLES } from './seat-keys.ts';
 import { checkCapabilities, describeCapability, missLine, capabilityStep } from './capability-check.ts';
-import { ConnectSteps } from './connect-attention.ts';
+import { ConnectSteps, CREW_WRITE_FAILURE } from './connect-attention.ts';
 import { routeAvatarFailures } from './persona-avatars.ts';
 import { syncPersonas, fetchKeyRole, isAdminRole, isForbidden, personaDefaultPrompt, describeSyncOutcome, describeCrewLink, AgentsSyncError, fetchPersonaPrompt, personaPromptOptions, fetchSeatPersona, resolveAgentId, currentPersonaPrompt, PERSONA_NAME } from './agents.ts';
 import { runAgentsSync } from './agents-sync-run.ts';
@@ -4429,8 +4429,9 @@ switch (command) {
     } else {
       // CREW-1603: each seat persona now linked to an Agents row gets its own
       // agent API key, minted once with the ship key and kept in the keychain.
-      // CREW-1802: minting is gated by the server (an admin, or the "Mint agent
-      // keys" capability), so a member key attempts it and reads a 403.
+      // CREW-1802: minting is gated by the server (an admin, write access to the
+      // project's seats table, or the "Mint agent keys" capability), so a
+      // member key attempts it and reads a 403.
       for (const o of await mintMissingSeatKeys(target, { userAgent: cfg.ship.userAgent, dryRun, shipName: cfg.ship.name })) {
         process.stdout.write(`${describeMintOutcome(o)}\n`);
       }
@@ -5316,8 +5317,8 @@ switch (command) {
       const route = `${found.workspaceSlug}/${found.projectSlug ?? found.projectId}`;
       const resolvedPath = resolvedPathFor(cfg.ship.stateDir, route);
       // CREW-2240: report what this key may do before provisioning, so a
-      // member learns what to ask an admin for now rather than from a refused
-      // write later. Provisioning below carries on for whatever is allowed.
+      // member learns what they lack now rather than from a refused write
+      // later. Provisioning below carries on for whatever is allowed.
       const capabilities = await checkCapabilities(authOpts, found);
       if (flag('json')) {
         process.stdout.write(`${JSON.stringify({ event: 'capabilities', route, items: capabilities })}\n`);
@@ -5610,10 +5611,13 @@ switch (command) {
       let avatarsTried = false;
       const seatSteps = (minted: MintOutcome[], reads: Awaited<ReturnType<typeof probeSeatReads>>): void => {
         seatsChecked = true;
+        // Without write access to the Crew table a refusal is expected, and that table's own item says so.
+        const refused = capabilities.some((i) => i.key === 'crew-table' && i.status === 'missing') ? [] : minted.filter((m) => m.action === 'forbidden');
+        if (refused.length > 0) {
+          steps.fail({ step: 'seat_keys', message: 'agent keys could not be issued for this ship', action: 'needs_admin', detail: mintRefusalDetail(refused) });
+        }
         for (const m of minted) {
-          if (m.action === 'forbidden') {
-            steps.fail({ step: 'seat_keys', message: 'agent keys could not be issued for this ship', action: 'needs_admin', detail: "give your account write access to the project's seats table" });
-          } else if (m.action === 'failed') {
+          if (m.action === 'failed') {
             steps.fail({ step: `seat_key:${m.role}`, message: `no agent key for the ${m.role} seat (${m.detail ?? 'unknown error'})`, action: 'reconnect', role: m.role });
           }
         }
@@ -5858,8 +5862,8 @@ switch (command) {
       }
       // CREW-2241: a fresh workspace has no Agents rows until `agents sync`
       // runs, so an admin's connect does it now (the same sync, then the seat
-      // key mint). A member's key links this ship's seats to whatever rows
-      // exist and is told what an admin still has to do.
+      // key mint). A member's key links this ship's seats to the rows the
+      // tracker app carries and issues their keys (CREW-4041).
       if (!dryRun && !flag('no-agents-sync')) {
         const skip = (why: string) => {
           emit.warn(`agents sync: skipped (${why})`);
@@ -5896,13 +5900,19 @@ switch (command) {
             for (const role of Object.keys(run.avatarFailures)) {
               steps.fail({ step: `persona_avatar:${role}`, message: `the ${role} agent's picture was not uploaded`, action: 'reconnect' });
             }
+            const links = run.personaResult.crewLinks;
+            if (links.some((l) => l.action === 'no_crew_write')) steps.fail(CREW_WRITE_FAILURE);
+            if (links.some((l) => l.action === 'no_agent_field')) {
+              steps.fail({ step: 'agent_field', message: 'the Crew table has no Agent field, so seats cannot be linked to their agents', action: 'needs_admin', detail: 'update the tracker app so its Crew table has the Agent field', blocks: 'route' });
+            }
             if (run.readOnly) {
-              const missing = run.personaResult.outcomes.some((p) => p.action === 'missing');
-              if (missing) {
-                emit.warn("A workspace admin has to open the Crew app or run `crew agents sync` once before this ship's seats can run.");
-                steps.fail({ step: 'personas', message: 'the workspace is missing agent rows this ship needs', action: 'needs_admin', detail: 'update the tracker app so it carries the agent rows', blocks: 'route' });
+              // `pair` is a person's session and optional: its absence stops nothing.
+              const missing = run.personaResult.outcomes.filter((p) => p.action === 'missing' && p.role !== 'pair').map((p) => `"${PERSONA_NAME[p.role]}"`);
+              if (missing.length > 0) {
+                emit.warn(`The tracker app carries no agent row for ${missing.join(', ')}; those seats cannot run until it does.`);
+                steps.fail({ step: 'personas', message: 'the workspace is missing agent rows this ship needs', action: 'needs_admin', detail: `update the tracker app so it carries the agent rows (no ${missing.join(', ')})`, blocks: 'route' });
               }
-              else emit.note("Seats are linked to the workspace's existing personas.");
+              else if (!links.some((l) => l.action === 'no_crew_write' || l.action === 'no_agent_field')) emit.note("Seats are linked to the workspace's existing personas.");
             }
             connectEvents.emit('agents_synced', run.readOnly ? 'agents linked (read-only key)' : 'agents synced', {
               route, admin: !run.readOnly, personas: run.personaResult.outcomes,
@@ -5918,7 +5928,7 @@ switch (command) {
           skip(`"${route}" is not in crew.yaml yet; add the block above, then run \`crew agents sync\``);
         }
       }
-      if (!seatsChecked) for (const s of ['seat_keys', 'seat_key', 'seat_read']) steps.hold(s);
+      if (!seatsChecked) for (const s of ['seat_keys', 'seat_key', 'seat_read', 'agent_field']) steps.hold(s);
       if (!avatarsTried) for (const s of ['persona_avatar', 'skill_fields']) steps.hold(s);
       if (flag('no-agents-sync')) steps.hold('agents_sync');
       if (flag('no-mcp')) steps.hold('mcp');

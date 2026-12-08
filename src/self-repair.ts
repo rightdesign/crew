@@ -16,14 +16,17 @@
  */
 
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { PERSONA_NAME, RELEASE_AGENT_NAME } from './agents.ts';
-import { connectIncompleteKey } from './connect-attention.ts';
-import { ROLE_NAMES, resolveApiKey, resolvedPathFor, type ResolvedIds, type Route, type Ship } from './config.ts';
+import { PERSONA_NAME, RELEASE_AGENT_NAME, isAdminRole, personaRow } from './agents.ts';
+import { CREW_WRITE_FAILURE, connectIncompleteItem, connectIncompleteKey, refusesWrites } from './connect-attention.ts';
+import { ROLE_NAMES, resolveApiKey, resolvedPathFor, splitRoute, type ResolvedIds, type RoleName, type Route, type Ship } from './config.ts';
+import { hostFromUrl } from '@tablation/client';
 import type { Emitter } from './events.ts';
 import { refreshable, refreshInterfaceSnapshot } from './interface-refresh.ts';
 import { ensureMachineId, matchShipRows } from './machine-id.ts';
 import { isTransientError } from './outage.ts';
 import type { Remedy } from './remedy.ts';
+import { SEAT_KEY_ROLES, mayMintFor, mintMissingSeatKeys, mintRefusalDetail, seatAgentId, seatKeySlug, type MintOutcome } from './seat-keys.ts';
+import { getSessionStore } from './secret-store.ts';
 import { clearShipAttention, raiseShipAttention, type ShipAttentionItem } from './ship-attention.ts';
 import { ensureShipSshKeypair } from './ssh-keys.ts';
 import type { SelfRepair, State } from './state.ts';
@@ -115,6 +118,10 @@ export interface RepairSpec {
   run: () => Promise<void>;
   /** The item's text when the attempt fails; null when another item already reports the condition. */
   failure: string | null;
+  /** The item a failure raises, when it is not the usual one for `failure`. */
+  failureItem?: (e: unknown) => ShipAttentionItem | undefined;
+  /** Other connect steps the failure's item also covers. */
+  covers?: string[];
 }
 
 /** Runs one repair, at most once per occurrence. True when the condition was repaired. */
@@ -128,15 +135,19 @@ export async function attemptRepair(o: RepairContext, spec: RepairSpec): Promise
     if (unreached(e)) return false;
     o.state.repairFailures().persist({ ...o.state.repairFailures().previous(), [key]: spec.signature });
     o.emit.warn(`could not repair ${spec.what}: ${(e as Error).message}`, { step: 'sweep' });
-    // The cycle's item takes over from the one connect left for the same thing.
-    if (spec.failure) clearShipAttention(o.state, connectIncompleteKey(route, spec.condition));
-    if (spec.failure) await raiseShipAttention(o, selfRepairItem(route, spec.condition, spec.failure, remedyFor(route, e)));
+    // The cycle's item takes over from the ones connect left for the same thing.
+    if (spec.failure) for (const step of [spec.condition, ...(spec.covers ?? [])]) clearShipAttention(o.state, connectIncompleteKey(route, step));
+    if (spec.failure) await raiseShipAttention(o, spec.failureItem?.(e) ?? selfRepairItem(route, spec.condition, spec.failure, remedyFor(route, e)));
     return false;
   }
   settleCondition(o.state, route, spec.condition);
   recordRepair(o, { route, what: spec.what, cause: spec.cause });
   return true;
 }
+
+/** The route's one item naming the table, for a Crew write this key may not make at all (CREW-4041). */
+const crewRefused = (route: string) => (e: unknown): ShipAttentionItem | undefined =>
+  (e as { crewTable?: boolean } | null)?.crewTable ? connectIncompleteItem(route, CREW_WRITE_FAILURE) : undefined;
 
 /** A condition only a person can settle: nothing is attempted. */
 async function needsChoice(o: RepairContext, condition: string, role: string, message: string): Promise<void> {
@@ -257,6 +268,20 @@ const request = async (o: RepairContext, path: string, body: Record<string, unkn
   if (!res.ok) throw Object.assign(new Error(`PATCH ${path} -> ${res.status}`), { status: res.status });
 };
 
+/** This key's access to the Crew table, or undefined when it cannot be read. */
+async function crewAccess(o: RepairContext): Promise<string | undefined> {
+  try { return (await getterFor(o.route, o.ship)<{ access?: string }>(`/data-models/${o.route.resolved!.models.crew}/access`)).access; } catch { return undefined; }
+}
+
+async function writeCrewRow(o: RepairContext, rowId: string, body: Record<string, unknown>): Promise<void> {
+  try {
+    await request(o, `/data-models/${o.route.resolved!.models.crew}/records/${rowId}`, body);
+  } catch (e) {
+    if (statusOf(e) === 403 && refusesWrites(await crewAccess(o))) throw Object.assign(e as Error, { crewTable: true });
+    throw e;
+  }
+}
+
 function machineIdOf(ship: Ship): string | undefined {
   try { return ensureMachineId(ship.stateDir); } catch { return undefined; }
 }
@@ -274,7 +299,7 @@ function myRow(o: RowRepairInput): { row: ShipRow; claims?: string } | undefined
   return { row, ...(machineId && 'machine_id' in row ? { claims: machineId } : {}) };
 }
 
-type AgentRows = Array<{ id: string; name?: string | null }>;
+type AgentRows = Array<{ id: string; name?: string | null; project_id?: string | null; updated_at?: string }>;
 
 /** The workspace's Agents rows, read at most once and only when a repair needs them; undefined when unreadable. */
 function agentsReader(o: RepairContext): () => Promise<AgentRows | undefined> {
@@ -298,7 +323,7 @@ async function repairSeatLinks(o: RowRepairInput, agents: () => Promise<AgentRow
     // No `agent_id` key at all is a Crew table without the field: schema, not a link.
     if (!row || !('agent_id' in row) || row.agent_id) { settleCondition(o.state, o.route.route, condition); continue; }
     if (row.ship_id && row.ship_id !== shipId) continue;
-    const agentId = (await agents())?.find((a) => a.name === PERSONA_NAME[role])?.id;
+    const agentId = personaRow((await agents()) ?? [], PERSONA_NAME[role], resolved.projectId)?.id;
     if (!agentId) continue;
     const rivals = o.crewRows.filter((c) => c.id !== row.id && c.agent_id === agentId && (c.ship_id ?? null) === (row.ship_id ?? null));
     if (rivals.length > 0) {
@@ -309,8 +334,9 @@ async function repairSeatLinks(o: RowRepairInput, agents: () => Promise<AgentRow
       condition, signature: `${row.id}>${agentId}`,
       what: `the ${role} seat’s link to its agent`, cause: 'its Crew row referenced no Agents row',
       failure: `the ${role} seat is not linked to its agent and the link could not be written`,
+      failureItem: crewRefused(o.route.route),
       run: async () => {
-        await request(o, `/data-models/${resolved.models.crew}/records/${row.id}`, { agent_id: agentId });
+        await writeCrewRow(o, row.id, { agent_id: agentId });
         row.agent_id = agentId;
       },
     });
@@ -332,7 +358,7 @@ async function repairReleaseSeat(o: RowRepairInput, agents: () => Promise<AgentR
   if (mine.length === 0) { settleCondition(o.state, o.route.route, condition); return; }
   const agentRows = await agents();
   if (!agentRows) return;
-  const releaseAgent = agentRows.find((a) => a.name === RELEASE_AGENT_NAME)?.id;
+  const releaseAgent = personaRow(agentRows, RELEASE_AGENT_NAME, resolved.projectId)?.id;
   const linked = releaseAgent ? mine.filter((c) => c.agent_id === releaseAgent) : [];
   const candidates = linked.length ? linked : mine.filter((c) => !c.agent_id && !c.user_id && c.name === RELEASE_AGENT_NAME);
   if (candidates.length === 0) { settleCondition(o.state, o.route.route, condition); return; }
@@ -350,6 +376,148 @@ async function repairReleaseSeat(o: RowRepairInput, agents: () => Promise<AgentR
       if (t.holds) t.holds = t.holds.filter((h) => h.id !== id);
     }),
   });
+}
+
+/** The release seat's Crew row references no Agents row, and the tracker app has one for it. */
+async function repairReleaseLink(o: RowRepairInput, agents: () => Promise<AgentRows | undefined>, shipId: string | undefined): Promise<void> {
+  const resolved = o.route.resolved!;
+  const condition = 'seat_link:release';
+  const row = o.crewRows.find((c) => c.id === resolved.releaseSeat);
+  if (!row || !('agent_id' in row) || row.agent_id) { settleCondition(o.state, o.route.route, condition); return; }
+  if (row.ship_id && row.ship_id !== shipId) return;
+  const agentId = personaRow((await agents()) ?? [], RELEASE_AGENT_NAME, resolved.projectId)?.id;
+  if (!agentId) return;
+  await attemptRepair(o, {
+    condition, signature: `${row.id}>${agentId}`,
+    what: 'the release seat’s link to its agent', cause: 'its Crew row referenced no Agents row',
+    failure: 'the release seat is not linked to its agent and the link could not be written',
+    failureItem: crewRefused(o.route.route),
+    run: async () => {
+      await writeCrewRow(o, row.id, { agent_id: agentId });
+      row.agent_id = agentId;
+    },
+  });
+}
+
+/** Whether the key store holds this agent's key for the route. Throws when the store is unreadable. */
+async function holdsSeatKey(route: Route, agentId: string): Promise<boolean> {
+  const [workspaceSlug] = splitRoute(route.route);
+  return !!(await getSessionStore().get(hostFromUrl(route.baseUrl), seatKeySlug(workspaceSlug, agentId)))?.apiKey;
+}
+
+/** `crew connect`'s step for one seat whose key could not be issued. */
+const seatKeyStep = (role: RoleName | 'release'): string => `seat_key:${role}`;
+
+/**
+ * A seat that holds its key loses connect's item for it, whoever issued the
+ * key. The key store is read only for a seat with such an item open.
+ */
+async function settleSeatKeySteps(o: RowRepairInput): Promise<void> {
+  const resolved = o.route.resolved!;
+  const open = new Set(o.state.shipAttention().previous().map((i) => i.key));
+  for (const role of [...SEAT_KEY_ROLES, 'release' as const]) {
+    const key = connectIncompleteKey(o.route.route, seatKeyStep(role));
+    if (!open.has(key)) continue;
+    const agentId = role === 'release' ? resolved.releaseAgentId : seatAgentId(o.route, role);
+    if (agentId && await holdsSeatKey(o.route, agentId)) clearShipAttention(o.state, key);
+  }
+}
+
+/**
+ * CREW-4041: a member's ship needs no `crew agents sync` by anyone else. Each
+ * seat linked to its role's agent is stored as that seat's persona and gets its
+ * key. Only for a member's key: an admin's connect and sync do this themselves.
+ */
+async function repairSeatKeys(o: RowRepairInput, agents: () => Promise<AgentRows | undefined>, shipId: string | undefined): Promise<void> {
+  const resolved = o.route.resolved!;
+  const route = o.route.route;
+  const condition = 'seat_keys';
+  if (isAdminRole(resolved.role) || !existsSync(resolvedPathFor(o.ship.stateDir, route))) return;
+
+  const personas: NonNullable<ResolvedIds['agentPersonas']> = {};
+  let releaseAgentId: string | undefined;
+  const wanted: Array<{ role: RoleName | 'release'; agentId: string }> = [];
+  const seats = [
+    ...SEAT_KEY_ROLES.map((role) => ({ role: role as RoleName | 'release', seatId: resolved.seats[role], stored: resolved.agentPersonas?.[role]?.agentId, name: PERSONA_NAME[role] })),
+    { role: 'release' as const, seatId: resolved.releaseSeat, stored: resolved.releaseAgentId, name: RELEASE_AGENT_NAME },
+  ];
+  for (const seat of seats) {
+    const row = seat.seatId ? o.crewRows.find((c) => c.id === seat.seatId) : undefined;
+    if (!row || (row.ship_id && row.ship_id !== shipId)) continue;
+    let agentId = seat.stored;
+    if (row.agent_id && row.agent_id !== seat.stored) {
+      // Only an agent of the seat's own role is adopted.
+      const agent = (await agents())?.find((a) => a.id === row.agent_id && a.name === seat.name);
+      if (agent) {
+        agentId = agent.id;
+        if (seat.role === 'release') releaseAgentId = agent.id;
+        else personas[seat.role] = { agentId: agent.id, lastSyncedUpdatedAt: agent.updated_at ?? '' };
+      }
+    }
+    if (agentId) wanted.push({ role: seat.role, agentId });
+  }
+
+  const held = (agentId: string): Promise<boolean> => holdsSeatKey(o.route, agentId);
+  const missing: typeof wanted = [];
+  try {
+    for (const w of wanted) if (!(await held(w.agentId))) missing.push(w);
+  } catch {
+    return; // an unreadable key store has its own item (CREW-2785)
+  }
+  const adopted = Object.keys(personas).length > 0 || !!releaseAgentId;
+  if (!adopted && missing.length === 0) {
+    settleCondition(o.state, route, condition);
+    if (wanted.length > 0) clearShipAttention(o.state, connectIncompleteKey(route, condition));
+    return;
+  }
+
+  // An agent the tracker would now issue for is a new occurrence, so a refusal
+  // that has since been lifted (capability granted, app updated) is retried.
+  const signature = (await Promise.all(missing.map(async (m) =>
+    `${m.role}:${m.agentId}${(await mayMintFor(o.route, m.agentId, { userAgent: o.ship.userAgent })) ? '+' : ''}`))).join(' ');
+  let refused: MintOutcome[] = [];
+  let crewWritable = true;
+  await attemptRepair(o, {
+    condition, signature,
+    what: 'the seats’ agent keys', cause: missing.length ? 'seats of this ship had no key' : 'their agents were not stored',
+    failure: 'agent keys could not be issued for this ship',
+    covers: missing.map((m) => seatKeyStep(m.role)),
+    failureItem: () => {
+      if (refused.length === 0) return undefined;
+      if (!crewWritable) return connectIncompleteItem(route, CREW_WRITE_FAILURE);
+      return selfRepairItem(route, condition, 'agent keys could not be issued for this ship', { action: 'needs_admin', route, detail: mintRefusalDetail(refused) });
+    },
+    run: async () => {
+      patchResolved(o, (t) => {
+        if (Object.keys(personas).length) t.agentPersonas = { ...t.agentPersonas, ...personas };
+        if (releaseAgentId) t.releaseAgentId = releaseAgentId;
+      });
+      if (missing.length === 0) return;
+      const outcomes = await mintMissingSeatKeys(o.route, { userAgent: o.ship.userAgent, shipName: o.ship.name });
+      // Before anything is judged: an unreached tracker is not an attempt, whatever else it answered.
+      const unanswered = outcomes.find((m) => m.transient);
+      if (unanswered) throw Object.assign(new Error(`${unanswered.role}: ${unanswered.detail}`), { status: 503 });
+      refused = outcomes.filter((m) => m.action === 'forbidden');
+      if (refused.length > 0) {
+        crewWritable = !refusesWrites(await crewAccess(o));
+        throw Object.assign(new Error('the tracker refused to issue them'), { status: 403 });
+      }
+      const failed = outcomes.find((m) => m.action === 'failed');
+      if (failed) throw new Error(`${failed.role}: ${failed.detail ?? 'unknown error'}`);
+      // A store that accepts a key and does not keep it would be minted for on every cycle.
+      for (const m of missing) if (!(await held(m.agentId))) throw new Error(`the ${m.role} key was issued and not kept by the key store`);
+    },
+  });
+}
+
+/** Write access to the Crew table came back: drop its item and let the refused repairs run again. */
+async function settleCrewWrite(o: RowRepairInput): Promise<void> {
+  const key = connectIncompleteKey(o.route.route, CREW_WRITE_FAILURE.step);
+  if (!o.state.shipAttention().previous().some((i) => i.key === key)) return;
+  const access = await crewAccess(o);
+  if (access !== 'WRITE' && access !== 'DELETE') return;
+  clearShipAttention(o.state, key);
+  clearSelfRepairs(o.state, o.route.route);
 }
 
 /** The operator's Crew row carries no `user_id`, so their comments read as nobody's. */
@@ -373,9 +541,10 @@ async function repairOperatorLink(o: RowRepairInput): Promise<void> {
     condition, signature: `${row.id}>${me.id}`,
     what: 'the operator’s Crew row', cause: 'it was not linked to their account',
     failure: 'the operator’s Crew row is not linked to their account and the link could not be written',
+    failureItem: crewRefused(o.route.route),
     run: async () => {
       const body = { user_id: me.id!, ...(!row.email && me.email ? { email: me.email } : {}) };
-      await request(o, `/data-models/${resolved.models.crew}/records/${row.id}`, body);
+      await writeCrewRow(o, row.id, body);
       Object.assign(row, body);
     },
   });
@@ -434,8 +603,12 @@ export async function repairRows(o: RowRepairInput): Promise<void> {
   const agents = agentsReader(o);
   const mine = myRow(o);
   const steps = [
+    () => settleCrewWrite(o),
     () => repairSeatLinks(o, agents, mine?.row.id),
     () => repairReleaseSeat(o, agents, mine?.row.id),
+    () => repairReleaseLink(o, agents, mine?.row.id),
+    () => repairSeatKeys(o, agents, mine?.row.id),
+    () => settleSeatKeySteps(o),
     () => repairOperatorLink(o),
     () => repairShipKey(o, mine),
     async () => settleConnectSteps(o, mine),

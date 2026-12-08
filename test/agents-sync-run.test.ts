@@ -48,7 +48,7 @@ test('CREW-2241: a member key syncs read-only: reports missing rows, writes no w
   assert.equal(run.readOnly, true);
   assert.equal(run.skillResult, undefined);
   assert.ok(run.personaResult.outcomes.every((o) => o.action === 'missing'));
-  assert.ok(said.some((l) => /not a workspace admin/.test(l)));
+  assert.ok(said.some((l) => /used as the workspace has them/.test(l)));
   assert.equal(calls.filter((c) => !c.startsWith('GET')).length, 0);
   // The resolved file records what was (not) linked, merged rather than replaced.
   assert.ok(existsSync(resolvedPathFor(stateDir, 'issues/test')));

@@ -40,7 +40,7 @@ export interface AgentsSyncRunResult {
  * minting is deliberately not here (`connect` and `agents sync` each own it).
  *
  * CREW-1797: the persona/skill rows are a workspace admin's. A non-admin key
- * links this ship's seats to whatever rows exist and writes nothing else; a
+ * links this ship's seats to whatever rows exist, writes no persona or skill; a
  * 403 from any admin-only write is reported the same way instead of thrown.
  * An unreadable role keeps today's behavior (attempt, let the 403 decide).
  */
@@ -107,7 +107,7 @@ export async function runAgentsSync(target: Route, o: AgentsSyncRunOptions): Pro
     }
   }
   if (readOnly) {
-    o.say("personas and skills: not synced (this key is not a workspace admin; the workspace's rows are used as they are)");
+    o.say("personas and skills: used as the workspace has them");
   }
   const diverged = personaResult.outcomes.some((p) => p.action === 'diverged')
     || (skillResult?.outcomes.some((s) => s.action === 'diverged') ?? false);

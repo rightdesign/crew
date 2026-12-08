@@ -438,7 +438,7 @@ export type PersonaSyncAction = 'created' | 'updated' | 'unchanged' | 'diverged'
   /** CREW-1797, read-only sync only: the workspace has no row for this persona, and this key may not create one. */
   | 'missing';
 
-/** Whether a `/auth/me` role is one that may write the workspace-level Agents / Agent Skills tables and mint agent keys. An unknown role counts as admin: that is today's behaviour, and the 403 backstop catches the rest. */
+/** Whether a `/auth/me` role is one that may write the workspace-level Agents / Agent Skills tables. An unknown role counts as admin: that is today's behaviour, and the 403 backstop catches the rest. */
 export function isAdminRole(role: string | undefined): boolean {
   return role === undefined || role === 'WORKSPACE_ADMIN' || role === 'PLATFORM_ADMIN';
 }
@@ -460,6 +460,18 @@ export async function fetchKeyRole(route: Route, userAgent?: string): Promise<st
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The Agents row for `name`: this project's own when the workspace has one per
+ * project, else one that belongs to no project, else the first. The tracker
+ * lets a member issue keys only for their own project's agents (TABL-4036).
+ */
+export function personaRow<T extends { name?: string | null; project_id?: string | null }>(
+  rows: readonly T[], name: string, projectId: string | undefined,
+): T | undefined {
+  const named = rows.filter((r) => r.name === name);
+  return named.find((r) => !!projectId && r.project_id === projectId) ?? named.find((r) => !r.project_id) ?? named[0];
 }
 
 /** True for the 403 a key without write access to a model gets back. */
@@ -520,6 +532,8 @@ export type CrewLinkAction = 'linked' | 'already_linked' | 'no_seat' | 'persona_
   | 'no_agent_field'
   /** CREW-1797: no Agents row exists for this role to link (read-only sync). */
   | 'no_agents_row'
+  /** CREW-4041: this key may not write the Crew table, so the link was not stored. */
+  | 'no_crew_write'
   /** CREW-3389: the configured seat's Crew row no longer exists (deleted in the UI), so there is nothing to link. */
   | 'seat_missing';
 
@@ -614,7 +628,7 @@ export async function syncPersonas(
   for (const role of ROLE_NAMES) {
     const name = PERSONA_NAME[role];
     const defaultPrompt = personaDefaultPrompt(route.promptsDir, role);
-    const row = rows.find((r) => r.name === name);
+    const row = personaRow(rows, name, route.resolved.projectId);
 
     if (opts.readOnly) {
       // CREW-1797: this key may not write the workspace-level Agents table.
@@ -769,7 +783,7 @@ export async function syncPersonas(
   if (hasChatColumn && !opts.dryRun && !opts.readOnly) {
     for (const role of ROLE_NAMES) {
       const want = chatDeclared[role];
-      const row = rows.find((r) => r.name === PERSONA_NAME[role]);
+      const row = personaRow(rows, PERSONA_NAME[role], route.resolved.projectId);
       const entry = agentPersonas[role];
       // Only a row crew did not just create, and only while the flag was never set: an admin's choice, off included, stays.
       if (want === undefined || !row || !entry || entry.agentId !== row.id || (row.chat_enabled ?? null) !== null) continue;
@@ -810,9 +824,9 @@ async function linkReleaseSeat(
   const seatId = route.resolved!.releaseSeat;
   if (!seatId) return {};
   const rows = await client.records.list<AgentRow>(agentsModel.id, { limit: 200 });
-  let agentId = rows.find((r) => r.name === RELEASE_AGENT_NAME)?.id;
+  let agentId = personaRow(rows, RELEASE_AGENT_NAME, route.resolved!.projectId)?.id;
   if (!agentId) {
-    if (readOnly) return { note: `Release: no "${RELEASE_AGENT_NAME}" Agents row in this workspace — writes as the ship until a workspace admin runs \`crew agents sync\`` };
+    if (readOnly) return { note: `Release: no "${RELEASE_AGENT_NAME}" Agents row in this workspace — releases write as the ship` };
     try {
       agentId = (await client.records.create<AgentRow>(agentsModel.id, {
         name: RELEASE_AGENT_NAME, prompt: RELEASE_AGENT_PROMPT, ...promptSourceFields(agentsModel, RELEASE_AGENT_PROMPT),
@@ -833,7 +847,14 @@ async function linkReleaseSeat(
   }
   const seatRow = await getSeatRow(client, crewModelId, seatId);
   if (!seatRow) return { note: `Release: ${SEAT_MISSING_NOTE}` };
-  if (seatRow[CREW_AGENT_COLUMN] !== agentId) await client.records.update<CrewRow>(crewModelId, seatId, { [columnName]: agentId });
+  if (seatRow[CREW_AGENT_COLUMN] !== agentId) {
+    try {
+      await client.records.update<CrewRow>(crewModelId, seatId, { [columnName]: agentId });
+    } catch (e) {
+      if (!isForbidden(e)) throw e;
+      return { note: `Release: ${NO_CREW_WRITE_NOTE}` };
+    }
+  }
   return { agentId };
 }
 
@@ -854,7 +875,8 @@ async function getSeatRow(client: TablationClient, crewModelId: string, seatId: 
 }
 
 const NO_WRITE_NOTE = 'this key has no write access to the Agents table';
-const CREW_FIELD_MISSING_NOTE = "Crew table has no Agent field yet — a workspace admin's `crew agents sync` adds it";
+const CREW_FIELD_MISSING_NOTE = 'Crew table has no Agent field — the tracker app has to be updated';
+const NO_CREW_WRITE_NOTE = 'this key has no write access to the Crew table, so the seat is not linked';
 
 /** The Crew table lacks its `Agent` field and this key may not add it (CREW-1797): a reported state, not a failure. */
 class CrewAgentFieldMissing extends Error {}
@@ -911,7 +933,13 @@ async function linkCrewSeats(
     if (!seatRow) { outcomes.push({ role, action: 'seat_missing' }); continue; }
     if (seatRow[CREW_AGENT_COLUMN] === agentId) { outcomes.push({ role, action: 'already_linked' }); continue; }
 
-    await client.records.update<CrewRow>(crewModelId, seatId, { [columnName]: agentId });
+    try {
+      await client.records.update<CrewRow>(crewModelId, seatId, { [columnName]: agentId });
+    } catch (e) {
+      if (!isForbidden(e)) throw e;
+      outcomes.push({ role, action: 'no_crew_write' });
+      continue;
+    }
     outcomes.push({ role, action: 'linked' });
   }
   return outcomes;
@@ -977,7 +1005,7 @@ export function describeSyncOutcome(o: PersonaSyncOutcome): string {
     case 'diverged': return `${label}: HAS LOCAL EDITS — crew's default is newer but was NOT applied; review ${o.agentId} in the app before syncing again`;
     case 'overridden': return `${label}: override in place — prompt not synced (clear "Customize prompt" on the Agents row to resume)`;
     case 'adopted': return `${label}: using the workspace's existing Agents row (${o.agentId})`;
-    case 'missing': return `${label}: no Agents row in this workspace — writes as the ship until a workspace admin runs \`crew agents sync\``;
+    case 'missing': return `${label}: no Agents row in this workspace — writes as the ship until the tracker app carries one`;
     case 'forced': return `${label}: --force overwrote local edits (previous prompt was: ${JSON.stringify(o.previousPrompt ?? '')})`;
   }
 }
@@ -990,7 +1018,8 @@ export function describeCrewLink(o: CrewLinkOutcome): string {
     case 'already_linked': return `${label}: Crew row already references its Agents row`;
     case 'no_seat': return `${label}: no seat configured for this role — skipped linking`;
     case 'no_agent_field': return `${label}: ${CREW_FIELD_MISSING_NOTE}`;
-    case 'no_agents_row': return `${label}: no Agents row to link yet — a workspace admin's \`crew agents sync\` creates it; crew links this seat on its next cycle after that`;
+    case 'no_agents_row': return `${label}: no Agents row to link yet — crew links this seat on its next cycle once the tracker app carries it`;
+    case 'no_crew_write': return `${label}: ${NO_CREW_WRITE_NOTE}`;
     case 'seat_missing': return `${label}: ${SEAT_MISSING_NOTE}`;
     case 'persona_diverged': return `${label}: persona has local edits and was not synced this pass — skipped linking until it's resolved`;
   }

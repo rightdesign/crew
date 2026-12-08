@@ -9,35 +9,27 @@
  * seat persona, keeps it in the OS keychain beside the ship key, and resolves
  * it per role.
  *
- * Minting happens only in `crew connect` / `crew agents sync`
- * (`mintMissingSeatKeys`), never inside a polling cycle: the raw key is shown
- * once, so a box with no keychain would mint a fresh one on every pass. The
- * daemon only reads (`resolveSeatKey`), and a seat with no stored key falls
- * back to the ship key with a warning, never a failed cycle.
+ * Minting (`mintMissingSeatKeys`) happens in `crew connect`, `crew agents
+ * sync` and, for a member's key, the cycle's self-repair (CREW-4041). The raw
+ * key is shown once, so the store is probed before any mint and the repair is
+ * attempted once per occurrence: a box with no keychain never mints on every
+ * pass. A seat with no stored key falls back to the ship key with a warning,
+ * never a failed cycle.
  */
 
 import { hostFromUrl, type SessionStore, type StoredSession } from '@tablation/client';
+import { isTransientError } from './outage.ts';
 import { getSessionStore } from './secret-store.ts';
 import { ROLE_NAMES, resolveApiKey, splitRoute, type RoleName, type Route } from './config.ts';
 
 /** `pair` stays on the ship key: a Pair session is a person's, and must keep writing as `user`. */
 export const SEAT_KEY_ROLES: readonly RoleName[] = ROLE_NAMES.filter((r) => r !== 'pair');
 
-/**
- * CREW-1797: the persona/skill rows and seat keys belong to a workspace admin,
- * so a non-admin key's doctor hints must not tell it to run what only an admin
- * can finish. An unrecorded role is treated as admin (the old wording).
- */
+/** CREW-1797: only an admin's `crew agents sync` can create a missing Agents row. An unrecorded role is treated as admin. */
 function keyIsAdmin(route: Route): boolean {
   const role = route.resolved?.role;
   return role === undefined || role === 'WORKSPACE_ADMIN' || role === 'PLATFORM_ADMIN';
 }
-
-const MEMBER_NO_ROW = "has no linked Agents row — a workspace admin's `crew agents sync` creates the persona rows; run it here afterwards to link this ship's seats";
-// CREW-1802: the server decides who may mint (an admin, or a project role with
-// the "Mint agent keys" capability, TABL-1801), so a non-admin is pointed at sync.
-const MEMBER_NO_KEY = 'no agent key for this seat — run `crew agents sync` (needs the "Mint agent keys" capability on your role)';
-const FORBIDDEN_LINE = 'seat keys: not minted — your role does not grant "Mint agent keys"; ask a workspace admin to add it to your project role (or run sync with an admin key)';
 
 /** What the keychain holds for a seat: the ship-login session shape plus the server id of the key, so this ship can revoke it. */
 type SeatSession = StoredSession & { keyId?: string };
@@ -97,11 +89,11 @@ export async function resolveReleaseKey(
 ): Promise<SeatIdentity> {
   const ship = (reason: string): SeatIdentity => ({ kind: 'ship', apiKey: resolveApiKey(route), reason });
   const agentId = route.resolved?.releaseAgentId;
-  if (!agentId) return ship(keyIsAdmin(route) ? 'release seat has no linked Agents row (run `crew agents sync`)' : `release seat ${MEMBER_NO_ROW}`);
+  if (!agentId) return ship(keyIsAdmin(route) ? 'release seat has no linked Agents row (run `crew agents sync`)' : 'release seat has no linked Agents row');
   try {
     const session = await getStore().get(hostFromUrl(route.baseUrl), slugFor(route, agentId));
     if (session?.apiKey) return { kind: 'agent', apiKey: session.apiKey, agentId };
-    return ship(keyIsAdmin(route) ? 'no agent key stored for the release seat (run `crew agents sync`)' : MEMBER_NO_KEY);
+    return ship('no agent key stored for the release seat (run `crew agents sync`)');
   } catch (e) {
     // CREW-2785: a store that cannot be read is not "no key stored" — the caller refuses the run.
     const reason = describeReadError(e);
@@ -123,11 +115,11 @@ export async function resolveSeatKey(
   const ship = (reason: string): SeatIdentity => ({ kind: 'ship', apiKey: resolveApiKey(route), reason });
   if (!SEAT_KEY_ROLES.includes(role)) return ship(`${role} always writes as the ship`);
   const agentId = seatAgentId(route, role);
-  if (!agentId) return ship(keyIsAdmin(route) ? 'seat has no linked Agents row (run `crew agents sync`)' : `seat ${MEMBER_NO_ROW}`);
+  if (!agentId) return ship('seat has no linked Agents row (run `crew agents sync`)');
   try {
     const session = await getStore().get(hostFromUrl(route.baseUrl), slugFor(route, agentId));
     if (session?.apiKey) return { kind: 'agent', apiKey: session.apiKey, agentId };
-    return ship(keyIsAdmin(route) ? 'no agent key stored for this seat (run `crew agents sync`)' : MEMBER_NO_KEY);
+    return ship('no agent key stored for this seat (run `crew agents sync`)');
   } catch (e) {
     // CREW-2785: a store that cannot be read is not "no key stored" — the caller refuses the run.
     const reason = describeReadError(e);
@@ -189,6 +181,22 @@ export interface MintOutcome {
   role: RoleName | 'release';
   action: 'minted' | 'already_stored' | 'no_agent' | 'failed' | 'forbidden';
   detail?: string;
+  /** `forbidden` only (CREW-4041): the tracker predates seat-table issuing (TABL-4036), so only the capability allows it. */
+  legacy?: boolean;
+  /** `failed` only: the tracker was not reached (network, 429, 502-504), so the same request may well work later. */
+  transient?: boolean;
+}
+
+/**
+ * What to pass on when the tracker refused to issue a key. A tracker with
+ * TABL-4036 names the seats table in its refusal; given write access to the
+ * Crew table, what is left is an app whose agents or seats table it cannot tie
+ * to this project.
+ */
+export function mintRefusalDetail(refused: readonly MintOutcome[]): string {
+  return refused.some((r) => r.legacy)
+    ? 'give your account the "Mint agent keys" capability on a project role'
+    : `update the tracker app so its ${refused.map((r) => r.role).join(', ')} agents belong to this project and its Crew table is declared as the seats table`;
 }
 
 /**
@@ -251,12 +259,15 @@ export async function mintMissingSeatKeys(
         body: JSON.stringify({ name: `crew ${o.shipName ?? 'ship'} ${role}`, ...(actorRecordId ? { actorRecordId } : {}) }),
       });
       if (res.status === 403) {
-        // The capability is the caller's, not the seat's: every remaining mint
-        // would be refused the same way, so stop and report once per run.
-        out.push({ role, action: 'forbidden' });
-        break;
+        // Per agent, not per caller (TABL-4036): the other seats may still be allowed.
+        const why = await res.text().catch(() => '');
+        out.push({ role, action: 'forbidden', ...(/seats table/i.test(why) ? {} : { legacy: true }) });
+        continue;
       }
-      if (!res.ok) { out.push({ role, action: 'failed', detail: `${res.status} ${res.statusText}` }); continue; }
+      if (!res.ok) {
+        out.push({ role, action: 'failed', detail: `${res.status} ${res.statusText}`, ...([429, 502, 503, 504].includes(res.status) ? { transient: true } : {}) });
+        continue;
+      }
       const body = (await res.json()) as { key?: string; id?: string };
       if (!body.key) { out.push({ role, action: 'failed', detail: 'response carried no key' }); continue; }
       try {
@@ -292,7 +303,11 @@ export async function mintMissingSeatKeys(
       out.push({ role, action: 'minted' });
     } catch (e) {
       // Redacted: a network/keychain error message can carry argv or key material.
-      out.push({ role, action: 'failed', detail: /Command failed|security|sk_|-w /i.test((e as Error).message) ? describeStoreError(e) : (e as Error).message });
+      out.push({
+        role, action: 'failed',
+        detail: /Command failed|security|sk_|-w /i.test((e as Error).message) ? describeStoreError(e) : (e as Error).message,
+        ...(isTransientError(e) ? { transient: true } : {}),
+      });
     }
   }
   return out;
@@ -303,7 +318,7 @@ export function describeMintOutcome(o: MintOutcome): string {
     case 'minted': return `${o.role}: agent key minted${o.detail ? ` (${o.detail})` : ''}`;
     case 'already_stored': return `${o.role}: agent key already stored`;
     case 'no_agent': return `${o.role}: no linked Agents row — writes as the ship until \`crew agents sync\` links one`;
-    case 'forbidden': return FORBIDDEN_LINE;
+    case 'forbidden': return `${o.role}: agent key not issued, the tracker refused it (${mintRefusalDetail([o])}) — writes as the ship`;
     case 'failed': return `${o.role}: could not mint an agent key (${o.detail ?? 'unknown'}) — writes as the ship`;
   }
 }
@@ -405,19 +420,15 @@ export function describeRevokeOutcome(o: RevokeOutcome): string {
 }
 
 /**
- * Whether the ship key may mint agent keys: `GET .../api-keys` on a linked seat's
- * agent answers 200 to an admin or a capability holder and 403 to anyone else
- * (there is no dry-run mint). `undefined` when no seat is linked or the answer
- * is neither.
+ * Whether the ship key may mint a key for this agent: `GET .../api-keys` is
+ * guarded like the mint itself, answering 200 or 403 (there is no dry-run
+ * mint). `undefined` when the answer is neither.
  */
-export async function canMintAgentKeys(
-  route: Route,
-  o: { userAgent?: string; fetchImpl?: typeof fetch } = {},
+export async function mayMintFor(
+  route: Route, agentId: string, o: { userAgent?: string; fetchImpl?: typeof fetch } = {},
 ): Promise<boolean | undefined> {
   const resolved = route.resolved;
   if (!resolved) return undefined;
-  const agentId = seatAgentId(route, 'dev') ?? SEAT_KEY_ROLES.map((r) => seatAgentId(route, r)).find(Boolean);
-  if (!agentId) return undefined;
   try {
     const res = await (o.fetchImpl ?? fetch)(`${route.baseUrl.replace(/\/+$/, '')}/api/workspaces/${resolved.workspaceId}/agents/${agentId}/api-keys`, {
       headers: { Authorization: `Bearer ${resolveApiKey(route)}`, 'User-Agent': o.userAgent ?? 'Mozilla/5.0 TablationCrewAgent/1.0' },
@@ -425,4 +436,13 @@ export async function canMintAgentKeys(
     if (res.ok) return true;
     return res.status === 403 ? false : undefined;
   } catch { return undefined; }
+}
+
+/** `mayMintFor` on a linked seat's agent; `undefined` when no seat is linked. */
+export async function canMintAgentKeys(
+  route: Route,
+  o: { userAgent?: string; fetchImpl?: typeof fetch } = {},
+): Promise<boolean | undefined> {
+  const agentId = seatAgentId(route, 'dev') ?? SEAT_KEY_ROLES.map((r) => seatAgentId(route, r)).find(Boolean);
+  return agentId ? mayMintFor(route, agentId, o) : undefined;
 }

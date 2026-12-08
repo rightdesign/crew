@@ -308,8 +308,8 @@ account (name, email, `user_id`), so a fresh workspace needs no hand-made
 Crew row before you connect; on a terminal with several candidate rows it asks,
 and offers "create a new row" as the last choice. A workspace that refuses the
 write (no WRITE on the Crew table) is reported, connect still completes, and
-`crew doctor` keeps flagging the missing `user_id` until a workspace admin sets
-it or you re-run `crew connect`. `--dry-run` says what it would link or create.
+`crew doctor` keeps flagging the missing `user_id` until you have that access
+and re-run `crew connect`. `--dry-run` says what it would link or create.
 
 `connect` also records you, by identity, as the owner of this ship's row in the
 Ships table, when that table has an `owner_id` column (a workspace that has not
@@ -381,14 +381,19 @@ are left alone, and a row a workspace admin edited by hand is reported
 `diverged` rather than overwritten. `crew skills sync my-workspace/
 my-product` does the skills half alone, if you only touched `skills/`.
 
-The persona and skill rows, and the seat keys below, belong to a **workspace
-admin**: only an admin key writes the `Agents` / `Agent Skills` tables or mints
-agent keys. A member's `crew agents sync` therefore does the one part a member
-can: it links this ship's seats (and the release seat) to whichever persona rows
-already exist, prints that personas, skills and seat keys were not synced, and
-exits 0. A missing row, or a Crew table with no `Agent` field yet, is reported
-(the seat keeps writing as the ship) and fixed by an admin's sync; run yours
-again afterwards to link. `crew doctor` prints the key's role (`api key role:`).
+The persona and skill rows belong to a **workspace admin**; running a ship does
+not. Write access to the tracker's project is enough. A member's `crew connect`
+or `crew agents sync` links this ship's seats (and the release seat) to the
+persona rows the tracker app carries, issues their keys, writes no persona or
+skill, and exits 0. A member's ship also repairs this during its cycle: a seat
+with no link or no key gets one without anyone running a command. Where the
+workspace has a persona row per project, the ship takes its own project's.
+
+Two things need someone else, and each is raised as one attention item saying
+what to pass on: your role has no write access to a table crew writes (the item
+names it), or the tracker app is older than crew needs (a persona row or the
+Crew table's `Agent` field is missing). With no `Release agent` row, releases
+simply write as the ship. `crew doctor` prints the key's role (`api key role:`).
 
 ### 3.6 Register the Tablation MCP server
 
@@ -572,9 +577,9 @@ log records `actor_kind: agent` and table rules can tell a seat from a person.
 The ship key stays for connect, admin commands and Pair sessions. A seat with no
 stored key (an older install, a refused mint, no keychain) still runs as the
 ship, with a warning line on the run log naming why. `crew doctor` prints the
-identity each seat will write as. Minting needs an unlocked login keychain (run from the console session, or `security unlock-keychain` first over SSH): the keychain is probed before any key is minted, and a key that cannot be stored is revoked rather than left live. Seat keys are minted by whoever runs `crew agents sync` on that ship, with either a workspace admin key or a project role that grants the "Mint agent keys" capability; the server decides, and a refused mint is reported once ("your role does not grant Mint agent keys") with the seats staying on the ship key. Each ship holds its own keys, and `crew agents sync --revoke-seat-keys` revokes them server-side and clears the keychain so the next sync mints fresh ones. `crew doctor` prints `can mint agent keys: yes/no`. The agent's workspace membership needs a role
-on the project, assigned once by a workspace admin the same way as for a
-human member.
+identity each seat will write as. Minting needs an unlocked login keychain (run from the console session, or `security unlock-keychain` first over SSH): the keychain is probed before any key is minted, and a key that cannot be stored is revoked rather than left live. Seat keys are minted by that ship's `crew connect`, `crew agents sync` or (with a member's key) its cycle. The server decides who may: a workspace admin, a member with write access to the project's seats table, or a role with the "Mint agent keys" capability. A tracker too old for the second rule refuses the request; that is raised once, naming the capability, and the seats stay on the ship key until a cycle finds the tracker would now allow it. Each ship holds its own keys, and `crew agents sync --revoke-seat-keys` revokes them server-side and clears the keychain so the next sync mints fresh ones. `crew doctor` prints `can mint agent keys: yes/no`. The agent's workspace membership needs a role
+on the project; the tracker gives it the project's default agent role when the
+key is issued.
 
 ### 3.12 A headless Linux host in one run
 
@@ -941,7 +946,7 @@ is stored in plaintext there.
   | `binary-not-found` | The agent binary is not on the scheduler's `PATH` | Add its directory to `ship.extraPath` in `crew.yaml`, then `crew doctor` |
   | `login-missing` | The vendor CLI is not signed in | Sign it in with the command `crew toolchains login <name>` prints, then re-run `crew selftest --toolchain <name>`. If the machine bills through Vertex or an API key, set those variables under the toolchain's `env:` instead (see [Running on Vertex or an API key](toolchains.md#running-on-vertex-or-an-api-key)) |
   | `mcp-unavailable` | The tracker MCP tool was not available to the agent | Register the Tablation MCP server (`crew doctor` shows how), then re-run |
-  | `key-refused` | The dev seat's key was refused | Ask a workspace admin to mint a fresh one with `crew agents sync` |
+  | `key-refused` | The dev seat's key was refused | Mint a fresh one: `crew agents sync --revoke-seat-keys`, then `crew agents sync` |
   | `keychain-locked` | The OS keychain is locked | Unlock it from a logged-in session (`security unlock-keychain`), then re-run |
   | `keychain-error` | Reading the seat key from the OS keychain failed for a reason other than a lock (the detail names the `security` exit code) | Run `security find-generic-password -s com.tablation.cli -g` by hand, and check `security list-keychains -d user` and `security default-keychain -d user` |
   | `keychain-error` (detail names `JSON Parse`) | The stored seat key could not be parsed. A hex `password:` line from `security find-generic-password -s com.tablation.cli -g` means the value holds non-ASCII text, for example a ship name with a typographic apostrophe | Update crew; the fixed `@tablation/client` reads the stored value as it is, so nothing is re-minted |
