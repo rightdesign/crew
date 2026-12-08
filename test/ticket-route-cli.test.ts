@@ -479,3 +479,18 @@ test("drop leaves another ticket's branch when {slug} comes before the number", 
     assert.equal(existsSync(other), true);
   } finally { await s.stop(); }
 });
+
+// CREW-4382: a board that does not answer is a message, not a stack trace.
+test('a ticket command with no route names the board it could not ask', async () => {
+  const s = await ship([[], [{ id: 't1', issue_id: 'ISSUE-12' }]]);
+  try {
+    await s.trackers[0]!.stop();
+    for (const cmd of [['footprint', '12', '--dry-run'], ['unassign', '12', '--dry-run'], ['ask', '12', '--question', 'Which way?', '--dry-run']]) {
+      const r = await s.run(...cmd);
+      assert.equal(r.code, 2, `${cmd.join(' ')}: ${r.out}`);
+      assert.match(r.out, /could not ask the board of r0\/issues/, cmd.join(' '));
+      assert.match(r.out, /ROUTE 12/, cmd.join(' '));
+      assert.doesNotMatch(r.out, /^\s+at /m, cmd.join(' '));
+    }
+  } finally { await s.trackers[1]!.stop(); }
+});

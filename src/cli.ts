@@ -8,6 +8,7 @@
  */
 
 import { doctorBaseReport } from './doctor-repo.ts';
+import { openDoctorTracker, trackerUnreachable } from './doctor-tracker.ts';
 import { ciProviderFor, ciRemoteOf, isQueryableCiProvider, describeCiFailure } from './ci-provider.ts';
 import { periscopeSummary, previewHostProblem, previewHostFinding, routePeriscopeProblems, duplicateLivePeriscopes, type PeriscopeProblem } from './periscopes.ts';
 import { prepareDropFile, readPointedAt } from './periscope-pointed.ts';
@@ -143,7 +144,7 @@ import { probeSeatWrites, seatCannotWriteMessage, SEAT_NO_WRITE_REMEDY, probeSea
 import { StaleWriteError } from '@tablation/client';
 import { releaseLockScope, type CreatingLockResult } from './board-lock.ts';
 import { releaserFor, nonReleaserNote, missingReleaserWarning } from './release-ship.ts';
-import { validateContract, DEFAULT_CONTRACT, EVENT_LOG_STATUS_UNTRACKED } from './contract.ts';
+import { validateContract, DEFAULT_CONTRACT, resolveContract, EVENT_LOG_STATUS_UNTRACKED } from './contract.ts';
 import { OVERRIDE_IGNORED_MESSAGE, UNDECLARED_MESSAGE, readForRoute, interfaceReport } from './tracker-interface-read.ts';
 import { versionLabel } from './tracker-interface.ts';
 import { startWatch } from './watch.ts';
@@ -2100,17 +2101,15 @@ async function routeForTicket(command: string, arg: string, anyStatus = false): 
     const tr = new Tracker(cand, cfg.ship);
     tried = triedSpellings(arg, tr.contract.columns);
     let hit: Ticket | undefined;
+    // CREW-4382: a board that does not answer is a message, whichever way it is asked.
+    const ask = async <T>(read: Promise<T>): Promise<T> =>
+      read.catch((e: unknown) => die(command, `could not ask the board of ${cand.route} (${(e as Error).message})`, nameRoute));
     if (anyStatus) {
-      let found: Awaited<ReturnType<typeof boardTicket>>;
-      try {
-        found = await boardTicket(tr, arg);
-      } catch (e) {
-        die(command, `could not ask the board of ${cand.route} (${(e as Error).message})`, nameRoute);
-      }
+      const found = await ask(boardTicket(tr, arg));
       if (found.ambiguous) die(command, found.ambiguous, FULL_TAG_HINT);
       hit = found.ticket;
     } else {
-      hit = namedTicket(command, arg, await tr.openTickets(), tr.contract);
+      hit = namedTicket(command, arg, await ask(tr.openTickets()), tr.contract);
     }
     looked.push({
       route: cand.route,
@@ -7899,6 +7898,9 @@ switch (command) {
       // to ship state — the text report raises `hook_missing`, this only reads.
       const problems: DoctorProblem[] = [];
       let passed = 0;
+      // CREW-4382: with no tracker to read, say so once and keep to the local checks.
+      const reach = await openDoctorTracker(route, () => new Tracker(route, cfg.ship), flag('offline') ? undefined : (t) => t.crewRows());
+      if (reach.problem) problems.push(reach.problem);
       for (const c of [route]) {
         const { settled: repos, errors } = await settleRepos(reposOf(c), (t) => t.name, (t) => resolveOneRepo(c, t));
         for (const e of errors) {
@@ -7932,7 +7934,7 @@ switch (command) {
           passed += f.passed;
         }
       }
-      if (!flag('offline')) {
+      if (!flag('offline') && reach.tracker) {
         for (const p of await probeSeatReads(route, { userAgent: cfg.ship.userAgent })) {
           if (p.state === 'forbidden') {
             problems.push({ severity: 'blocker', kind: 'seat_cannot_read_issues', route: route.route, message: `${p.role} agent key refused on ${p.tables.filter((t) => t.state === 'forbidden').map((t) => t.table).join(', ')} (403)`, remedy: describeSeatForbidden(p.role, p.tables).replace(/^.*?— /, '') });
@@ -7945,7 +7947,7 @@ switch (command) {
           } else if (w.state === 'ok') passed++;
         }
       }
-      if (!flag('offline')) {
+      if (!flag('offline') && reach.tracker) {
         const np = noProjectsFinding(route.route, (await new Tracker(route, cfg.ship).projectRows().catch(() => [null])).length);
         if (np) problems.push(np); else passed++;
         problems.push(...await unworkedProjectNotices(new Tracker(route, cfg.ship), route.route));
@@ -7997,9 +7999,9 @@ switch (command) {
       if (jsonStale) problems.push({ severity: 'attention', kind: 'connect_snapshot_stale', route: route.route, message: jsonStale, remedy: `crew connect ${route.route} && crew reload` });
       if (cfg.routes.some((x) => x.route === route.route && x.enabled && x.hostPeriscopes)) {
         const { settled } = await settleRepos(reposOf(route), (t) => t.name, (t) => resolveOneRepo(route, t));
-        const tablePresent = flag('offline') ? undefined : (await new Tracker(route, cfg.ship).periscopesStatus().catch(() => ({ present: true }))).present;
+        const tablePresent = flag('offline') || !reach.tracker ? undefined : (await new Tracker(route, cfg.ship).periscopesStatus().catch(() => ({ present: true }))).present;
         problems.push(...routePeriscopeProblems({ route: route.route, hosts: true, repos: settled.map((r) => ({ name: r.name, hasPreviewHook: !!r.config.hooks.preview })), tablePresent, snapshotStale: !!jsonDiff && isStale(jsonDiff) }));
-        if (!flag('offline')) problems.push(...await duplicateLivePeriscopeProblems(route, cfg.ship));
+        if (!flag('offline') && reach.tracker) problems.push(...await duplicateLivePeriscopeProblems(route, cfg.ship));
       }
       // CREW-3332: git on the scheduler PATH that cannot run (the text report's `git:` line says the same).
       const jsonGit = findOnPath('git', doctorSchedulerPath) ? probeGit({ ...process.env, PATH: doctorSchedulerPath }) : undefined;
@@ -8143,7 +8145,13 @@ switch (command) {
 
     // Does this machine have a row on the board, and which seats are its own?
     // Matched by name, per Brad's call: it is what an operator recognises.
-    const tracker = new Tracker(route, cfg.ship);
+    const reach = await openDoctorTracker(route, () => new Tracker(route, cfg.ship), (t) => t.crewRows());
+    const tracker = reach.tracker;
+    const reportTrackerProblem = (p: DoctorProblem) => {
+      R.line(`tracker:           BLOCKER ${p.message} — ${p.remedy}\n`);
+      process.exitCode = 1;
+    };
+    if (reach.problem) reportTrackerProblem(reach.problem);
 
     // EPIC-053 §4: the version the server sees against the workspace's floor.
     {
@@ -8165,7 +8173,7 @@ switch (command) {
     for (const l of interfaceReport(await readForRoute(route, cfg.ship), { storedMappingKey: route.resolved?.trackerInterface?.mappingKey, contractAuthored: route.contractAuthored, stored: route.resolved })) {
       R.line(`${l.line.startsWith('  ') ? '' : `${l.problem ? 'WARN ' : ''}`}${l.line}\n`);
     }
-    const contractProblems = validateContract(tracker.contract);
+    const contractProblems = validateContract(tracker?.contract ?? resolveContract(route.contract));
     R.line(
       contractProblems.length
         ? `contract:          ${contractProblems.length} problem(s)\n` +
@@ -8224,7 +8232,7 @@ switch (command) {
       if (config.release.ship) {
         R.line(`                   release.ship ${config.release.ship}${config.release.ship === cfg.ship.name ? ' (this ship)' : ''}\n`);
       } else {
-        const warn = missingReleaserWarning(r.name, config.release, await tracker.shipRows().catch(() => []));
+        const warn = missingReleaserWarning(r.name, config.release, (await tracker?.shipRows().catch(() => [])) ?? []);
         if (warn) R.line(`                   WARNING ${warn}\n`);
       }
       // CREW-3470: can the crew read this repository's CI runs? Only for a provider it can query.
@@ -8246,7 +8254,7 @@ switch (command) {
       }
       // CREW-2412: a stale claim by this ship's own dead process.
       const scope = releaseLockScope(route.route, r.name);
-      const lock = await tracker.lockState(scope).catch(() => undefined);
+      const lock = await tracker?.lockState(scope).catch(() => undefined);
       if (lock?.holder && staleOwnLockClaim(lock.holder, cfg.ship.name)) {
         R.line(`                   ${formatStaleOwnLock(scope, lock.holder)}`);
       }
@@ -8254,220 +8262,224 @@ switch (command) {
 
     R.repo = undefined;
 
-    // Authorship columns (CREW-1371). A missing one is not a fault — the write
-    // just leaves it empty — so this reports it without gating `--fix`.
-    const missingAuthorship = await tracker.missingAuthorshipColumns();
-    R.line(
-      missingAuthorship.length === 0
-        ? `authorship:       ${tracker.contract.columns.author}, ${tracker.contract.columns.operator}, ${tracker.contract.columns.ship} present\n`
-        : `authorship:       missing ${missingAuthorship.join(', ')} — update the Issues template\n`,
-    );
-    // ISSUE-2791: forge host / ship kind / relay URL columns. Absent reads as
-    // the default, so this reports without gating `--fix`.
-    const missingRuntime = await tracker.missingRuntimeColumns();
-    R.line(
-      missingRuntime.length === 0
-        ? 'runtime columns: forge_host, kind, instance_class, relay_url present\n'
-        : `runtime columns: missing ${missingRuntime.join(', ')} — read as their defaults; update the Issues template\n`,
-    );
-    // CREW-3255: the optional branch/pull request link columns, and whether a
-    // forge token exists for discovery to use. Notes only.
-    {
-      const have = await tracker.linkColumns();
-      const lines = linkDoctorLines(have, reposOf(route).map((t) => ({ name: t.name, host: t.forgeHost })), cfg.ship.forges, cfg.ship.stateDir);
-      R.line(`${lines.join('\n')}\n`);
-    }
-    // CREW-1811: informational only — without the column the tracker has no
-    // public intake form and nothing to guard against.
-    R.line(
-      await tracker.hasPublicReplyColumn()
-        ? `public replies:  Comments.${tracker.contract.comments.publicReply} present — public reporters are labelled in the digest\n`
-        : `public replies:  Comments.${tracker.contract.comments.publicReply} absent — no public intake form, nothing to guard\n`,
-    );
-    // CREW-3258: informational only — a table without the column has not adopted the marking.
-    R.line(
-      await tracker.hasCrewAssistedColumn()
-        ? `crew assisted:   Issues.${tracker.contract.columns.crewAssisted} present — Dev/QA runs mark the ticket\n`
-        : `crew assisted:   Issues.${tracker.contract.columns.crewAssisted} absent — tickets are not marked; update the Issues template to adopt it\n`,
-    );
-    // EPIC-077: the optional Periscopes table. Absent is a legitimate shape;
-    // a present table missing a column the crew writes is named by column.
-    const periscopes = await tracker.periscopesStatus();
-    // CREW-3274: the periscopes and release-seat lines below read the connect
-    // snapshot. Compare it with the workspace once, so a snapshot that predates
-    // a table is reported as old rather than the workspace as lacking it.
-    const snapDiff = await snapshotDiffFor(route);
-    const snapStale = !!snapDiff && isStale(snapDiff);
-    const offlineNote = flag('offline') ? ' (from the last connect; not checked against the workspace under --offline)' : '';
-    if (flag('verbose')) R.line(`connect snapshot: taken ${snapshotAge(route.resolved?.connectedAt)} ago${offlineNote}\n`);
-    if (snapDiff && snapStale) R.line(`connect snapshot: WARN ${staleSnapshotMessage(route.route, snapDiff)}\n`);
-    // CREW-2857: what hosting needs on a route that opted in. A missing table is a
-    // blocker for hosting only; the rest of the crew carries on, so no exit code.
-    if (cfg.routes.some((x) => x.route === route.route && x.enabled && x.hostPeriscopes)) {
-      const { settled } = await settleRepos(reposOf(route), (t) => t.name, (t) => resolveOneRepo(route, t));
-      for (const f of routePeriscopeProblems({
-        route: route.route, hosts: true, tablePresent: flag('offline') ? undefined : periscopes.present, snapshotStale: snapStale,
-        repos: settled.map((r) => ({ name: r.name, hasPreviewHook: !!r.config.hooks.preview })),
-      })) {
-        R.line(`periscopes:      ${f.severity.toUpperCase()} ${f.message}\n`);
-      }
-      if (!flag('offline')) {
-        for (const f of await duplicateLivePeriscopeProblems(route, cfg.ship)) {
-          R.line(`periscopes:      ${f.severity.toUpperCase()} ${f.message}\n`);
+    if (tracker) try {
+        // Authorship columns (CREW-1371). A missing one is not a fault — the write
+        // just leaves it empty — so this reports it without gating `--fix`.
+        const missingAuthorship = await tracker.missingAuthorshipColumns();
+        R.line(
+          missingAuthorship.length === 0
+            ? `authorship:       ${tracker.contract.columns.author}, ${tracker.contract.columns.operator}, ${tracker.contract.columns.ship} present\n`
+            : `authorship:       missing ${missingAuthorship.join(', ')} — update the Issues template\n`,
+        );
+        // ISSUE-2791: forge host / ship kind / relay URL columns. Absent reads as
+        // the default, so this reports without gating `--fix`.
+        const missingRuntime = await tracker.missingRuntimeColumns();
+        R.line(
+          missingRuntime.length === 0
+            ? 'runtime columns: forge_host, kind, instance_class, relay_url present\n'
+            : `runtime columns: missing ${missingRuntime.join(', ')} — read as their defaults; update the Issues template\n`,
+        );
+        // CREW-3255: the optional branch/pull request link columns, and whether a
+        // forge token exists for discovery to use. Notes only.
+        {
+          const have = await tracker.linkColumns();
+          const lines = linkDoctorLines(have, reposOf(route).map((t) => ({ name: t.name, host: t.forgeHost })), cfg.ship.forges, cfg.ship.stateDir);
+          R.line(`${lines.join('\n')}\n`);
         }
-      }
-    }
-    R.line(
-      snapStale && snapDiff!.added.includes('Periscopes')
-        ? 'periscopes:      Periscopes table is in the workspace but not in the connect snapshot — see the connect snapshot line above\n'
-        : !periscopes.present
-        ? `periscopes:      ${flag('offline') ? `no Periscopes table in the snapshot${offlineNote}` : 'Periscopes table absent — this workspace cannot host periscopes'}\n`
-        : periscopes.missing.length === 0
-          ? `periscopes:      Periscopes table present (${periscopes.modelId})\n`
-          : `periscopes:      Periscopes table present (${periscopes.modelId}) but missing ${periscopes.missing.join(', ')} — update the Issues template\n`,
-    );
-    // Release seat (CREW-1371 D5). Absent is not a fault: release comments are
-    // credited to the dev seat instead, which is what they were before.
-    R.line(
-      route.resolved?.releaseSeat
-        ? 'release seat:    this ship has its own Release Crew row\n'
-        : snapDiff?.releaseSeatNew
-          ? 'release seat:    the workspace has this ship\'s Release row but the connect snapshot does not — see the connect snapshot line above\n'
-        : flag('offline')
-          ? `release seat:    none in the snapshot${offlineNote}\n`
-        : 'release seat:    none — release comments are credited to the dev seat; run `crew connect` once the Crew table has this ship\'s row\n',
-    );
+        // CREW-1811: informational only — without the column the tracker has no
+        // public intake form and nothing to guard against.
+        R.line(
+          await tracker.hasPublicReplyColumn()
+            ? `public replies:  Comments.${tracker.contract.comments.publicReply} present — public reporters are labelled in the digest\n`
+            : `public replies:  Comments.${tracker.contract.comments.publicReply} absent — no public intake form, nothing to guard\n`,
+        );
+        // CREW-3258: informational only — a table without the column has not adopted the marking.
+        R.line(
+          await tracker.hasCrewAssistedColumn()
+            ? `crew assisted:   Issues.${tracker.contract.columns.crewAssisted} present — Dev/QA runs mark the ticket\n`
+            : `crew assisted:   Issues.${tracker.contract.columns.crewAssisted} absent — tickets are not marked; update the Issues template to adopt it\n`,
+        );
+        // EPIC-077: the optional Periscopes table. Absent is a legitimate shape;
+        // a present table missing a column the crew writes is named by column.
+        const periscopes = await tracker.periscopesStatus();
+        // CREW-3274: the periscopes and release-seat lines below read the connect
+        // snapshot. Compare it with the workspace once, so a snapshot that predates
+        // a table is reported as old rather than the workspace as lacking it.
+        const snapDiff = await snapshotDiffFor(route);
+        const snapStale = !!snapDiff && isStale(snapDiff);
+        const offlineNote = flag('offline') ? ' (from the last connect; not checked against the workspace under --offline)' : '';
+        if (flag('verbose')) R.line(`connect snapshot: taken ${snapshotAge(route.resolved?.connectedAt)} ago${offlineNote}\n`);
+        if (snapDiff && snapStale) R.line(`connect snapshot: WARN ${staleSnapshotMessage(route.route, snapDiff)}\n`);
+        // CREW-2857: what hosting needs on a route that opted in. A missing table is a
+        // blocker for hosting only; the rest of the crew carries on, so no exit code.
+        if (cfg.routes.some((x) => x.route === route.route && x.enabled && x.hostPeriscopes)) {
+          const { settled } = await settleRepos(reposOf(route), (t) => t.name, (t) => resolveOneRepo(route, t));
+          for (const f of routePeriscopeProblems({
+            route: route.route, hosts: true, tablePresent: flag('offline') ? undefined : periscopes.present, snapshotStale: snapStale,
+            repos: settled.map((r) => ({ name: r.name, hasPreviewHook: !!r.config.hooks.preview })),
+          })) {
+            R.line(`periscopes:      ${f.severity.toUpperCase()} ${f.message}\n`);
+          }
+          if (!flag('offline')) {
+            for (const f of await duplicateLivePeriscopeProblems(route, cfg.ship)) {
+              R.line(`periscopes:      ${f.severity.toUpperCase()} ${f.message}\n`);
+            }
+          }
+        }
+        R.line(
+          snapStale && snapDiff!.added.includes('Periscopes')
+            ? 'periscopes:      Periscopes table is in the workspace but not in the connect snapshot — see the connect snapshot line above\n'
+            : !periscopes.present
+            ? `periscopes:      ${flag('offline') ? `no Periscopes table in the snapshot${offlineNote}` : 'Periscopes table absent — this workspace cannot host periscopes'}\n`
+            : periscopes.missing.length === 0
+              ? `periscopes:      Periscopes table present (${periscopes.modelId})\n`
+              : `periscopes:      Periscopes table present (${periscopes.modelId}) but missing ${periscopes.missing.join(', ')} — update the Issues template\n`,
+        );
+        // Release seat (CREW-1371 D5). Absent is not a fault: release comments are
+        // credited to the dev seat instead, which is what they were before.
+        R.line(
+          route.resolved?.releaseSeat
+            ? 'release seat:    this ship has its own Release Crew row\n'
+            : snapDiff?.releaseSeatNew
+              ? 'release seat:    the workspace has this ship\'s Release row but the connect snapshot does not — see the connect snapshot line above\n'
+            : flag('offline')
+              ? `release seat:    none in the snapshot${offlineNote}\n`
+            : 'release seat:    none — release comments are credited to the dev seat; run `crew connect` once the Crew table has this ship\'s row\n',
+        );
 
-    // CREW-1797: the key's role decides which hints below make sense. A
-    // route connected before it was recorded asks `/auth/me` once.
-    const keyRole = route.resolved?.role ?? await fetchKeyRole(route, cfg.ship.userAgent);
-    const roleRoute: Route = route.resolved && keyRole ? { ...route, resolved: { ...route.resolved, role: keyRole } } : route;
-    R.line(`api key role:     ${keyRole ?? 'unknown'}\n`);
-    // CREW-2240: what the last `crew connect` found this key may not do.
-    for (const m of route.resolved?.capabilityMisses ?? []) R.line(`capability:       MISSING ${m} (re-run \`crew connect\` once granted)\n`);
-    const canMint = await canMintAgentKeys(roleRoute, { userAgent: cfg.ship.userAgent });
-    R.line(`can mint agent keys: ${canMint === undefined ? 'unknown' : canMint ? 'yes' : 'no'}\n`);
+        // CREW-1797: the key's role decides which hints below make sense. A
+        // route connected before it was recorded asks `/auth/me` once.
+        const keyRole = route.resolved?.role ?? await fetchKeyRole(route, cfg.ship.userAgent);
+        const roleRoute: Route = route.resolved && keyRole ? { ...route, resolved: { ...route.resolved, role: keyRole } } : route;
+        R.line(`api key role:     ${keyRole ?? 'unknown'}\n`);
+        // CREW-2240: what the last `crew connect` found this key may not do.
+        for (const m of route.resolved?.capabilityMisses ?? []) R.line(`capability:       MISSING ${m} (re-run \`crew connect\` once granted)\n`);
+        const canMint = await canMintAgentKeys(roleRoute, { userAgent: cfg.ship.userAgent });
+        R.line(`can mint agent keys: ${canMint === undefined ? 'unknown' : canMint ? 'yes' : 'no'}\n`);
 
-    // CREW-1603: which principal each seat will write as.
-    for (const role of SEAT_KEY_ROLES) {
-      if (!route.resolved?.seats[role]) continue;
-      const id = await resolveSeatKey(roleRoute, role);
-      R.line(
-        `seat identity:    ${role} writes as ${id.kind === 'agent' ? `its own agent (${id.agentId})` : `the ship (${id.reason})`}\n`,
-      );
-    }
+        // CREW-1603: which principal each seat will write as.
+        for (const role of SEAT_KEY_ROLES) {
+          if (!route.resolved?.seats[role]) continue;
+          const id = await resolveSeatKey(roleRoute, role);
+          R.line(
+            `seat identity:    ${role} writes as ${id.kind === 'agent' ? `its own agent (${id.agentId})` : `the ship (${id.reason})`}\n`,
+          );
+        }
 
-    if (route.resolved?.releaseSeat) {
-      const id = await resolveReleaseKey(roleRoute);
-      R.line(
-        `seat identity:    release writes as ${id.kind === 'agent' ? `its own agent (${id.agentId})` : `the ship (${id.reason})`}\n`,
-      );
-    }
+        if (route.resolved?.releaseSeat) {
+          const id = await resolveReleaseKey(roleRoute);
+          R.line(
+            `seat identity:    release writes as ${id.kind === 'agent' ? `its own agent (${id.agentId})` : `the ship (${id.reason})`}\n`,
+          );
+        }
 
-    // CREW-2549: a stored key proves nothing about what it may read. A seat
-    // minted into a project with no default agent role authenticates and then
-    // 403s on Issues, which only the release phase used to find out.
-    if (!flag('offline')) {
-      for (const p of await probeSeatReads(roleRoute, { userAgent: cfg.ship.userAgent })) {
-        if (p.state === 'forbidden') {
-          R.line(`${describeSeatForbidden(p.role, p.tables)}\n`);
-          process.exitCode = 1;
+        // CREW-2549: a stored key proves nothing about what it may read. A seat
+        // minted into a project with no default agent role authenticates and then
+        // 403s on Issues, which only the release phase used to find out.
+        if (!flag('offline')) {
+          for (const p of await probeSeatReads(roleRoute, { userAgent: cfg.ship.userAgent })) {
+            if (p.state === 'forbidden') {
+              R.line(`${describeSeatForbidden(p.role, p.tables)}\n`);
+              process.exitCode = 1;
+            } else {
+              R.line(p.state === 'ok' ? `${describeSeatTables(p.role, p.tables)}\n` : `seat read:        ${p.role} could not be checked (${p.detail})\n`);
+            }
+          }
+          for (const w of await probeSeatWrites(roleRoute, { userAgent: cfg.ship.userAgent })) {
+            if (w.state === 'forbidden') {
+              R.line(`seat write:       ERROR ${seatCannotWriteMessage(w.role, w.tables)} (READ only) — ${SEAT_NO_WRITE_REMEDY}\n`);
+              process.exitCode = 1;
+            } else if (w.state === 'ok') R.line(`seat write:       ${w.role}: ok\n`);
+          }
+        }
+
+        if (!flag('offline')) {
+          // CREW-3359: a read that fails is the seat probes' to report, not a missing project.
+          const projectRows = await tracker.projectRows().catch(() => undefined);
+          const np = projectRows ? noProjectsFinding(route.route, projectRows.length) : null;
+          if (np) R.line(`projects:         WARN ${np.message} — ${np.remedy}\n`);
+          for (const n of await unworkedProjectNotices(tracker, route.route)) R.line(`projects:         NOTE ${n.message} — ${n.remedy}\n`);
+        }
+
+        const [ships, crewRows] = await Promise.all([tracker.shipRows(), tracker.crewRows()]);
+        if (ships.length === 0) {
+          R.line('ship record:       this workspace has no Ships table (fine)\n');
         } else {
-          R.line(p.state === 'ok' ? `${describeSeatTables(p.role, p.tables)}\n` : `seat read:        ${p.role} could not be checked (${p.detail})\n`);
+          const matched = matchShipRows(ships, cfg.ship.name, doctorMachineId(cfg.ship.stateDir));
+          const mine = matched.rows;
+          R.line(
+            matched.hasColumn
+              ? `ship row:          ${mine.length === 1 ? `matched by ${matched.by === 'machine_id' ? 'machine id' : 'name'}` : 'not matched'}\n`
+              : 'ship row:          matched by name only — the Ships table has no machine_id column (update the Issues template)\n',
+          );
+          if (mine.length === 0) {
+            R.line(
+              `ship record:       NO row named "${cfg.ship.name}" — ` +
+                `have: ${ships.map((s2) => s2.name).join(', ')}\n`,
+            );
+          } else if (mine.length > 1) {
+            // A name is only an identity while it is unique; say so rather than
+            // silently picking one.
+            R.line(`ship record:       ${mine.length} rows named "${cfg.ship.name}" — ambiguous\n`);
+          } else {
+            const row = mine[0]!;
+            const seats = crewRows.filter((c) => (c as { ship_id?: string }).ship_id === row.id);
+            const declared = row.platform;
+            R.line(
+              `ship record:       ${row.name} (${declared ?? 'no platform'})` +
+                `${declared && declared !== host ? ` — MISMATCH, this host is ${host}` : ''}\n` +
+                `crew manifest:     ${seats.length ? seats.map((c) => c.name).join(', ') : 'none'}\n`,
+            );
+            for (const w of managedRuntimeWarnings(row.kind, cfg.ship)) R.line(`managed runtime:  WARN ${w}\n`);
+            for (const w of managedGitIdentityWarnings(row.kind, readGlobalGitIdentity())) R.line(`managed git:      WARN ${w}\n`);
+          }
         }
-      }
-      for (const w of await probeSeatWrites(roleRoute, { userAgent: cfg.ship.userAgent })) {
-        if (w.state === 'forbidden') {
-          R.line(`seat write:       ERROR ${seatCannotWriteMessage(w.role, w.tables)} (READ only) — ${SEAT_NO_WRITE_REMEDY}\n`);
-          process.exitCode = 1;
-        } else if (w.state === 'ok') R.line(`seat write:       ${w.role}: ok\n`);
-      }
-    }
 
-    if (!flag('offline')) {
-      // CREW-3359: a read that fails is the seat probes' to report, not a missing project.
-      const projectRows = await tracker.projectRows().catch(() => undefined);
-      const np = projectRows ? noProjectsFinding(route.route, projectRows.length) : null;
-      if (np) R.line(`projects:         WARN ${np.message} — ${np.remedy}\n`);
-      for (const n of await unworkedProjectNotices(tracker, route.route)) R.line(`projects:         NOTE ${n.message} — ${n.remedy}\n`);
-    }
+        // CREW-1390: the operator comments from the app, where a comment carries only
+        // the server-stamped identity — so it is attributed only if the operator's
+        // Crew row links to it (`user_id`). Without that, their answer reads "(no
+        // identity)" and a seat refuses to act on it.
+        {
+          const op = route.resolved?.operator;
+          const row = op ? crewRows.find((c) => c.id === op) : undefined;
+          if (!op) {
+            R.line('operator identity: no operator on this route — run `crew connect`\n');
+          } else if (!row) {
+            R.line(`operator identity: ERROR operator ${op} is not a row of the Crew table\n`);
+            process.exitCode = 1;
+          } else if (!row.user_id) {
+            R.line(
+              `operator identity: ERROR Crew row "${row.name ?? op}" has no user_id — their UI comments will read ` +
+                '"(no identity)"; re-run `crew connect` to link it\n',
+            );
+            process.exitCode = 1;
+          } else {
+            const resolves = memberByIdentity(buildRoster(configuredMembers(route), crewRows), row.user_id);
+            R.line(
+              resolves
+                ? `operator identity: comments from ${row.name ?? op} resolve to ${crewLabel(resolves)}\n`
+                : `operator identity: ERROR user_id ${row.user_id} does not resolve through the roster\n`,
+            );
+            if (!resolves) process.exitCode = 1;
+          }
+        }
 
-    const [ships, crewRows] = await Promise.all([tracker.shipRows(), tracker.crewRows()]);
-    if (ships.length === 0) {
-      R.line('ship record:       this workspace has no Ships table (fine)\n');
-    } else {
-      const matched = matchShipRows(ships, cfg.ship.name, doctorMachineId(cfg.ship.stateDir));
-      const mine = matched.rows;
-      R.line(
-        matched.hasColumn
-          ? `ship row:          ${mine.length === 1 ? `matched by ${matched.by === 'machine_id' ? 'machine id' : 'name'}` : 'not matched'}\n`
-          : 'ship row:          matched by name only — the Ships table has no machine_id column (update the Issues template)\n',
-      );
-      if (mine.length === 0) {
-        R.line(
-          `ship record:       NO row named "${cfg.ship.name}" — ` +
-            `have: ${ships.map((s2) => s2.name).join(', ')}\n`,
-        );
-      } else if (mine.length > 1) {
-        // A name is only an identity while it is unique; say so rather than
-        // silently picking one.
-        R.line(`ship record:       ${mine.length} rows named "${cfg.ship.name}" — ambiguous\n`);
-      } else {
-        const row = mine[0]!;
-        const seats = crewRows.filter((c) => (c as { ship_id?: string }).ship_id === row.id);
-        const declared = row.platform;
-        R.line(
-          `ship record:       ${row.name} (${declared ?? 'no platform'})` +
-            `${declared && declared !== host ? ` — MISMATCH, this host is ${host}` : ''}\n` +
-            `crew manifest:     ${seats.length ? seats.map((c) => c.name).join(', ') : 'none'}\n`,
-        );
-        for (const w of managedRuntimeWarnings(row.kind, cfg.ship)) R.line(`managed runtime:  WARN ${w}\n`);
-        for (const w of managedGitIdentityWarnings(row.kind, readGlobalGitIdentity())) R.line(`managed git:      WARN ${w}\n`);
-      }
-    }
-
-    // CREW-1390: the operator comments from the app, where a comment carries only
-    // the server-stamped identity — so it is attributed only if the operator's
-    // Crew row links to it (`user_id`). Without that, their answer reads "(no
-    // identity)" and a seat refuses to act on it.
-    {
-      const op = route.resolved?.operator;
-      const row = op ? crewRows.find((c) => c.id === op) : undefined;
-      if (!op) {
-        R.line('operator identity: no operator on this route — run `crew connect`\n');
-      } else if (!row) {
-        R.line(`operator identity: ERROR operator ${op} is not a row of the Crew table\n`);
-        process.exitCode = 1;
-      } else if (!row.user_id) {
-        R.line(
-          `operator identity: ERROR Crew row "${row.name ?? op}" has no user_id — their UI comments will read ` +
-            '"(no identity)"; re-run `crew connect` to link it\n',
-        );
-        process.exitCode = 1;
-      } else {
-        const resolves = memberByIdentity(buildRoster(configuredMembers(route), crewRows), row.user_id);
-        R.line(
-          resolves
-            ? `operator identity: comments from ${row.name ?? op} resolve to ${crewLabel(resolves)}\n`
-            : `operator identity: ERROR user_id ${row.user_id} does not resolve through the roster\n`,
-        );
-        if (!resolves) process.exitCode = 1;
-      }
-    }
-
-    // CREW-1389: in-flight tickets with no ship hold, or held by a ship that has gone quiet.
-    if (ships.length > 0) {
-      try {
-        const humanHolds = new Set(holdIds(buildRoster(configuredMembers(route), crewRows)));
-        const warnings = holdWarnings(await tracker.openTickets(), ships, tracker.contract, humanHolds);
-        R.line(
-          warnings.length === 0
-            ? 'ship holds:       every in-flight ticket is held by a live ship\n'
-            : warnings.map((w) => `ship holds:       WARNING ${w}\n`).join(''),
-        );
-      } catch (e) {
-        R.line(`ship holds:       could not check — ${(e as Error).message}\n`);
-      }
+        // CREW-1389: in-flight tickets with no ship hold, or held by a ship that has gone quiet.
+        if (ships.length > 0) {
+          try {
+            const humanHolds = new Set(holdIds(buildRoster(configuredMembers(route), crewRows)));
+            const warnings = holdWarnings(await tracker.openTickets(), ships, tracker.contract, humanHolds);
+            R.line(
+              warnings.length === 0
+                ? 'ship holds:       every in-flight ticket is held by a live ship\n'
+                : warnings.map((w) => `ship holds:       WARNING ${w}\n`).join(''),
+            );
+          } catch (e) {
+            R.line(`ship holds:       could not check — ${(e as Error).message}\n`);
+          }
+        }
+    } catch (e) {
+      reportTrackerProblem(trackerUnreachable(route, e));
     }
 
     // The daemon runs under launchd/systemd with `pathFor(ship)`, not this
@@ -8571,7 +8583,7 @@ switch (command) {
     // CREW-1515: a seat whose persona names a vendor no toolchain on this ship
     // serves runs the default toolchain with a warning; say so here, up front.
     const shipVendors = new Set(shipToolchains(cfg.ship).map(toolchainVendor));
-    if (route.apiKey && route.resolved) {
+    if (route.apiKey && route.resolved && tracker) {
       let flagged = 0;
       for (const role of ROLE_NAMES) {
         const persona = await fetchSeatPersona(route, role, { userAgent: cfg.ship.userAgent });
