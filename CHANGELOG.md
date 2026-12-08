@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.188.0] — 2026-12-08
+
+- A ship whose setup hook keeps failing now stands down from the release lock for a growing interval and raises an attention item, so another ship can release (CREW-4447).
+- A release no longer builds every branch one at a time when the failure is the machine's: the base is re-checked first, and the search for a fix to a failing base takes far fewer runs (CREW-4447).
+
 ## [0.187.4] — 2026-12-08
 
 - `crew install`, `uninstall` and `disconnect --reset` no longer touch scheduler jobs when run under another HOME or against a different config than the installed jobs use, and an installed job now runs the config it was installed with (CREW-4438).
