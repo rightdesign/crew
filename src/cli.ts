@@ -2115,6 +2115,14 @@ async function periscopeTicket(tr: Tracker, arg: string): Promise<Ticket | undef
 }
 
 /**
+ * CREW-4437: the `.catch` of a ticket command's tracker request. A board that
+ * does not answer, or refuses, is a message naming it, not a stack trace.
+ */
+function boardFailed(command: string, routeName: string, what: 'ask' | 'write to' = 'ask', fix = `\`crew doctor ${routeName}\``) {
+  return (e: unknown): never => die(command, `could not ${what} the board of ${routeName} (${describeCause(e)})`, fix);
+}
+
+/**
  * CREW-4270: the route of a ticket command that named none: the one enabled
  * route whose board has the ticket. `anyStatus` looks at closed and draft
  * tickets too (`drop`), and then every board must answer: the one that cannot
@@ -2130,14 +2138,13 @@ async function routeForTicket(command: string, arg: string, anyStatus = false): 
     tried = triedSpellings(arg, tr.contract.columns);
     let hit: Ticket | undefined;
     // CREW-4382: a board that does not answer is a message, whichever way it is asked.
-    const ask = async <T>(read: Promise<T>): Promise<T> =>
-      read.catch((e: unknown) => die(command, `could not ask the board of ${cand.route} (${(e as Error).message})`, nameRoute));
+    const failed = boardFailed(command, cand.route, 'ask', nameRoute);
     if (anyStatus) {
-      const found = await ask(boardTicket(tr, arg));
+      const found = await boardTicket(tr, arg).catch(failed);
       if (found.ambiguous) die(command, found.ambiguous, FULL_TAG_HINT);
       hit = found.ticket;
     } else {
-      hit = namedTicket(command, arg, await ask(tr.openTickets()), tr.contract);
+      hit = namedTicket(command, arg, await tr.openTickets().catch(failed), tr.contract);
     }
     looked.push({
       route: cand.route,
@@ -6480,7 +6487,9 @@ switch (command) {
       // on purpose; read the drafts too so its worktree is recognized here. Both
       // together, so a draft sharing the number makes it ambiguous (CREW-4374).
       triedWt = triedSpellings(rawWt!, tr.contract.columns);
-      const hit = namedTicket('crew worktree', rawWt!, [...await tr.openTickets(), ...await tr.draftTickets()], tr.contract);
+      const failed = boardFailed('crew worktree', cand.route, 'ask', candidatesWt.length > 1 ? `\`crew worktree ROUTE ${rawWt}\`` : undefined);
+      const rowsWt = [...await tr.openTickets().catch(failed), ...await tr.draftTickets().catch(failed)];
+      const hit = namedTicket('crew worktree', rawWt!, rowsWt, tr.contract);
       if (hit) hitsWt.set(cand.route, hit);
       lookedWt.push({
         route: cand.route,
@@ -6971,7 +6980,8 @@ switch (command) {
     if (!named && cfg.routes.length > 1) route = await routeForTicket('crew unassign', rawUnassign!);
     const tracker3 = new Tracker(route, cfg.ship);
     const c = tracker3.contract;
-    const ticket = namedTicket('crew unassign', rawUnassign!, await tracker3.openTickets(), c);
+    const openU = await tracker3.openTickets().catch(boardFailed('crew unassign', route.route));
+    const ticket = namedTicket('crew unassign', rawUnassign!, openU, c);
     if (!ticket) {
       die('crew unassign', `no open ticket matching ${triedSpellings(rawUnassign!, c.columns)} on ${route.route} (already resolved, or not this route's)`, FULL_TAG_HINT);
     }
@@ -6992,7 +7002,7 @@ switch (command) {
       if (e instanceof StaleWriteError) {
         die('crew unassign', `${label} changed on the board since it was read`, `\`crew unassign ${label}\` again`);
       }
-      throw e;
+      boardFailed('crew unassign', route.route, 'write to')(e);
     }
     break;
   }
@@ -7017,14 +7027,14 @@ switch (command) {
       answersA.push({ label: raw.slice(0, at).trim(), detail: raw.slice(at + 2).trim() });
     });
     // CREW-3922: a file connected before the app declared the part has no ids; ask the app before saying no.
-    if (!new Tracker(route, cfg.ship).questionsPart()) await refreshSnapshotFor(route, cfg.ship, !dryRun);
+    if (!new Tracker(route, cfg.ship).questionsPart()) await refreshSnapshotFor(route, cfg.ship, !dryRun).catch(boardFailed('crew ask', route.route));
     const trA = new Tracker(route, cfg.ship);
     const partA = trA.questionsPart();
     if (!partA) {
       process.stdout.write('no questions part: this app does not map one, so nothing was written — post the comment as usual\n');
       break;
     }
-    const openA = await trA.openTickets();
+    const openA = await trA.openTickets().catch(boardFailed('crew ask', route.route));
     const ticketA = namedTicket('crew ask', rawA, openA, trA.contract);
     if (!ticketA) { die('crew ask', `no open ticket matching ${triedSpellings(rawA, trA.contract.columns)} on ${route.route}`, FULL_TAG_HINT); }
     const seatsA = route.resolved?.seats ?? {};
@@ -7040,7 +7050,7 @@ switch (command) {
       emit.emit(`would withdraw this seat's open questions on ${displayKey(ticketA)}, then ask one with ${answersA.length} proposed answer(s)`);
       break;
     }
-    const doneA = await askQuestion(trA, partA, trA.contract, reqA);
+    const doneA = await askQuestion(trA, partA, trA.contract, reqA).catch(boardFailed('crew ask', route.route, 'write to'));
     process.stdout.write(`asked on ${displayKey(ticketA)}: question ${doneA.questionId} with ${doneA.answerIds.length} answer(s)${doneA.withdrawn.length ? `, withdrew ${doneA.withdrawn.length} earlier` : ''}\n`);
     break;
   }
@@ -7057,18 +7067,18 @@ switch (command) {
     if (!named && cfg.routes.length > 1) route = await routeForTicket('crew footprint', rawF);
     const trF = new Tracker(route, cfg.ship);
     const cF = trF.contract;
-    const openF = await trF.openTickets();
+    const openF = await trF.openTickets().catch(boardFailed('crew footprint', route.route));
     const ticketF = namedTicket('crew footprint', rawF, openF, cF);
     if (!ticketF) { die('crew footprint', `no open ticket matching ${triedSpellings(rawF, cF.columns)} on ${route.route}`, FULL_TAG_HINT); }
-    let evF = await readFootprintEvents(trF);
+    let evF = await readFootprintEvents(trF).catch(boardFailed('crew footprint', route.route));
     if (!evF.declared.has(ticketF.id)) {
       const listed = countedPaths(args.slice(at + 1));
       if (dryRun) { emit.emit(`would record a footprint of ${listed.length} file(s) on ${displayKey(ticketF)}`); break; }
       const seatF = route.resolved?.seats.dev ?? route.resolved?.operator ?? '';
       await trF.postEvent(
         ticketF.id, `footprint: ${listed.length ? listed.join(', ') : 'none given'}`, seatF, FOOTPRINT_DECLARED_EVENT, { paths: listed },
-      );
-      evF = await readFootprintEvents(trF);
+      ).catch(boardFailed('crew footprint', route.route, 'write to'));
+      evF = await readFootprintEvents(trF).catch(boardFailed('crew footprint', route.route));
       // A read that does not see the write yet must not read as "declared nothing".
       if (!evF.declared.has(ticketF.id)) evF.declared.set(ticketF.id, { paths: listed, at: new Date().toISOString() });
     }

@@ -494,3 +494,52 @@ test('a ticket command with no route names the board it could not ask', async ()
     }
   } finally { await s.trackers[1]!.stop(); }
 });
+
+// CREW-4437: the same for a named or only route, and for `worktree` looking across routes.
+const UNREACHABLE: string[][] = [
+  ['footprint', '12', '--dry-run'],
+  ['ask', '12', '--question', 'Which way?', '--dry-run'],
+  ['unassign', '12', '--dry-run'],
+  ['worktree', '12', '--dry-run'],
+];
+
+for (const [name, boards, route] of [['the only route', 1, []], ['a named route', 2, ['r0/issues']]] as const) {
+  test(`a ticket command on ${name} says which board it could not ask`, async () => {
+    const s = await ship(Array.from({ length: boards }, () => []));
+    try {
+      await s.trackers[0]!.stop();
+      for (const [command, ...rest] of UNREACHABLE) {
+        const r = await s.run(command!, ...route, ...rest);
+        assert.equal(r.code, 2, `${command}: ${r.out}`);
+        assert.match(r.out, new RegExp(`crew ${command}: could not ask the board of r0/issues`));
+        assert.match(r.out, /crew doctor r0\/issues/, command);
+        assert.doesNotMatch(r.out, /^\s+at /m, command);
+      }
+    } finally { await Promise.all(s.trackers.slice(1).map((t) => t.stop())); }
+  });
+}
+
+test('worktree with no route names the board it could not ask', async () => {
+  const s = await ship([[], [{ id: 't1', issue_id: 'ISSUE-12' }]]);
+  try {
+    await s.trackers[0]!.stop();
+    const r = await s.run('worktree', '12', '--dry-run');
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /could not ask the board of r0\/issues/);
+    assert.match(r.out, /crew worktree ROUTE 12/);
+    assert.doesNotMatch(r.out, /^\s+at /m);
+  } finally { await s.trackers[1]!.stop(); }
+});
+
+test('a write the board refuses is a message too', async () => {
+  const s = await ship([[TAGGED]]);
+  try {
+    s.trackers[0]!.refuse('i', 'PATCH').refuse('q', 'POST');
+    for (const cmd of [['unassign', '12'], ['ask', '12', '--question', 'Which way?']]) {
+      const r = await s.run(...cmd);
+      assert.equal(r.code, 2, `${cmd.join(' ')}: ${r.out}`);
+      assert.match(r.out, /could not write to the board of r0\/issues/, cmd.join(' '));
+      assert.doesNotMatch(r.out, /^\s+at /m, cmd.join(' '));
+    }
+  } finally { await s.stop(); }
+});
