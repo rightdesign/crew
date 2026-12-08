@@ -506,14 +506,37 @@ export function findKeyInRange(cwd: string, key: string | string[], range: strin
   return keyCommitsInRange(cwd, key, range)[0] ?? null;
 }
 
-/** Every commit in `range` naming `key`, newest first. Same matching as `findKeyInRange`. */
-export function keyCommitsInRange(cwd: string, key: string | string[], range: string): string[] {
+/** Any of `key`, bounded as `findKeyInRange` describes. Valid both for git's `--extended-regexp` and `RegExp`. */
+function keyPattern(key: string | string[]): string {
   const keys = Array.isArray(key) ? key : [key];
   const escaped = keys.map((k) => k.replace(/[.[\]{}()*+?^$|\\]/g, '\\$&'));
-  const pattern = `(^|[^0-9A-Za-z_-])(${escaped.join('|')})([^0-9]|$)`;
+  return `(^|[^0-9A-Za-z_-])(${escaped.join('|')})([^0-9]|$)`;
+}
+
+/** Every commit in `range` naming `key`, newest first. Same matching as `findKeyInRange`. */
+export function keyCommitsInRange(cwd: string, key: string | string[], range: string): string[] {
+  const pattern = keyPattern(key);
   const out = gitOk(cwd, ['log', range, '--format=%H %s', '--extended-regexp', `--grep=${pattern}`]);
   if (!out) return [];
   return out.split('\n').map((l) => l.split(' ')[0]!).filter(Boolean);
+}
+
+/**
+ * The newest commit in `range` that carries `key`'s work, as opposed to one
+ * that merely mentions it (CREW-4472): the key is in its subject, in a
+ * `Changelog:` line, or on a `Closes <key>.` line of its own, which is what the
+ * release squash writes. "Follow-up in TABL-12" in another ticket's body is
+ * none of these. Use this where being wrong destroys something.
+ */
+export function findCarryingCommit(cwd: string, key: string | string[], range: string): string | null {
+  const named = new RegExp(keyPattern(key));
+  const closes = new RegExp(`^Closes (${(Array.isArray(key) ? key : [key]).join('|')})\\.?$`);
+  for (const sha of keyCommitsInRange(cwd, key, range)) {
+    const [subject = '', ...body] = (gitOk(cwd, ['show', '-s', '--format=%s%n%b', sha]) ?? '').split('\n');
+    if (named.test(subject)) return sha;
+    if (body.map((l) => l.trim()).some((l) => closes.test(l) || (l.startsWith('Changelog:') && named.test(l)))) return sha;
+  }
+  return null;
 }
 
 /** The stable patch-id of a diff between two refs, or null when it is empty or unreadable. */

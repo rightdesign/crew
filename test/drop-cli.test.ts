@@ -15,8 +15,11 @@ const git = (cwd: string, ...args: string[]) =>
 const BRANCH = 'tabl-12';
 const TICKET = { id: 't0', issue_id: 'ISSUE-900', issue_tag: 'TABL-12', status: 'closed_deployed' };
 
-/** A ship whose ticket has a worktree and a pushed branch, and whose base carries one commit saying `subject`. */
-async function drop(subject: string, arg = 'TABL-12', { offline = false } = {}) {
+/**
+ * A ship whose ticket has a worktree and a pushed branch with work of its own, and whose base carries one
+ * commit saying `message`. `after` then changes the origin, as a forge or another ship would.
+ */
+async function drop(message: string, arg = 'TABL-12', { offline = false, after = (_origin: string) => {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'crew-drop-'));
   mkdirSync(join(home, 'state'));
   writeFileSync(join(home, '.env'), 'KEY=k\n');
@@ -24,11 +27,13 @@ async function drop(subject: string, arg = 'TABL-12', { offline = false } = {}) 
   mkdirSync(origin);
   git(origin, 'init', '-q', '-b', 'main');
   git(origin, 'commit', '-q', '--allow-empty', '-m', 'init');
-  git(origin, 'commit', '-q', '--allow-empty', '-m', subject);
+  git(origin, 'commit', '-q', '--allow-empty', '-m', message);
   const repo = join(home, 'repo');
   git(home, 'clone', '-q', origin, repo);
   git(repo, 'worktree', 'add', '-q', '-b', BRANCH, join(home, `repo-${BRANCH}`));
+  git(join(home, `repo-${BRANCH}`), 'commit', '-q', '--allow-empty', '-m', 'wip');
   git(repo, 'push', '-q', 'origin', BRANCH);
+  after(origin);
   // CREW-4448: the symbol service folder of the ticket (keyed by its `issue_id` number) and of ticket 12.
   const intel = (n: string) => join(home, 'state', 'intel', 'r0', 'issues', n);
   for (const n of ['900', '12']) mkdirSync(intel(n), { recursive: true });
@@ -83,7 +88,42 @@ for (const name of ['TABL-12', 'ISSUE-900']) {
 test('drop keeps the pushed branch when the base names neither, however close', async () => {
   const r = await drop('TABL-120 and ISSUE-12 are other tickets');
   assert.equal(r.kept, true, r.out);
-  assert.match(r.out, /nothing on origin\/main names TABL-12 yet/);
+  assert.match(r.out, /no commit on origin\/main carries TABL-12 yet/);
+});
+
+// CREW-4472: a commit that only mentions the ticket does not carry its work.
+for (const mention of ['follow-up in TABL-12', 'Noticed while verifying ISSUE-900.', 'This closes TABL-12 off from nothing']) {
+  test(`drop keeps the pushed branch when a commit body only says "${mention}"`, async () => {
+    const r = await drop(`Other work\n\n${mention}`);
+    assert.equal(r.kept, true, r.out);
+  });
+}
+
+for (const line of ['Closes TABL-12.', 'Closes ISSUE-900', 'Changelog: The thing is fixed (TABL-12).']) {
+  test(`drop deletes the pushed branch when a commit body has the line "${line}"`, async () => {
+    const r = await drop(`The thing is fixed\n\n${line}`);
+    assert.equal(r.kept, false, r.out);
+  });
+}
+
+// A forge's merge commit may name the ticket nowhere crew reads, but the branch's own commits are on the base.
+const forgeMerge = (origin: string) => git(origin, 'merge', '-q', '--no-ff', BRANCH, '-m', 'Merge pull request #1');
+
+test('drop deletes the pushed branch once the base contains it', async () => {
+  const r = await drop('Other work', 'TABL-12', { after: forgeMerge });
+  assert.equal(r.kept, false, r.out);
+});
+
+test('drop keeps a pushed branch that gained commits elsewhere after it was merged', async () => {
+  const r = await drop('Other work', 'TABL-12', {
+    after: (origin) => {
+      forgeMerge(origin);
+      git(origin, 'checkout', '-q', BRANCH);
+      git(origin, 'commit', '-q', '--allow-empty', '-m', 'more work from another ship');
+      git(origin, 'checkout', '-q', 'main');
+    },
+  });
+  assert.equal(r.kept, true, r.out);
 });
 
 // With no board, a typed tag is the only name known: its number may be another ticket's `issue_id`.

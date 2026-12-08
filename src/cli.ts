@@ -192,7 +192,7 @@ import { gatherHealth, planFix, planEnable, routesInScope, schedulerInstalled } 
 import { DoctorReport, renderDoctor, fixPhaseNothingToOffer } from './doctor-report.ts';
 import {
   resolve as gitResolve, worktrees, git, gitOk, probeGit, syncState, fastForward, fetchRemote, branchForIssue, worktreeForNumber,
-  remoteConfigured, remoteBranchExists, deleteRemoteBranch, findKeyInRange, firstReleaseTagContaining,
+  remoteConfigured, remoteBranchExists, deleteRemoteBranch, findCarryingCommit, isAncestor, firstReleaseTagContaining,
   ensureRepoCheckout, acquireCheckoutLock, originUrlOf, setCloneRecorder, setForgeTokenHosts, status as gitWorkingTreeStatus, pushBranchUpstream, headSha, GitError, refreshBaseBranch, baseBranchUnsafe, describeUnsafeBase, type SyncState,
   currentBranch,
 } from './git.ts';
@@ -6478,20 +6478,24 @@ switch (command) {
       gitOk(target.dir, ['branch', '-D', branch]);
       // CREW-1364: the pushed copy goes too, but only once the work is known
       // to have landed — `drop` is also how an abandoned branch is removed,
-      // and the remote may then hold the only copy. "Landed" is the same test
-      // closure detection uses: the ticket key or its tag names a commit on the
-      // base (CREW-4401: release subjects may carry only the tag). Offline, a
+      // and the remote may then hold the only copy. "Landed" is either that the
+      // base contains the pushed branch, or that a commit on it carries the work
+      // under the ticket's key or tag (CREW-4401: release subjects may carry
+      // only the tag) — a mention in passing does not (CREW-4472). Offline, a
       // typed tag is searched as itself, never as `ISSUE-` plus its number,
       // which may be another ticket's.
       const { remote, base } = target.config.branch;
+      // Fetched first: the branch may have moved since this clone last looked.
+      if (remoteConfigured(target.dir, remote)) fetchRemote(target.dir, remote);
       if (remoteConfigured(target.dir, remote) && remoteBranchExists(target.dir, remote, branch)) {
         const names = ticket ? referenceKeys(ticket) : [wholeTag?.toUpperCase() ?? key];
-        if (findKeyInRange(target.dir, names, `${remote}/${base}`)) {
+        if (isAncestor(target.dir, `${remote}/${branch}`, `${remote}/${base}`)
+          || findCarryingCommit(target.dir, names, `${remote}/${base}`)) {
           emit.emit(deleteRemoteBranch(target.dir, remote, branch)
             ? `deleted ${remote}/${branch}`
             : `could not delete ${remote}/${branch}`);
         } else {
-          emit.warn(`${remote}/${branch} kept — nothing on ${remote}/${base} names ${label} yet, so it may be the only copy`);
+          emit.warn(`${remote}/${branch} kept — no commit on ${remote}/${base} carries ${label} yet, so it may be the only copy`);
         }
       }
     }
