@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.20] — 2026-12-08
+
+- CREW-4388 `crew periscope up` now starts and cleans up the symbol service under the same ticket number `periscope down` removes it by, so nothing is left behind when a ticket's tag number differs.
+
 ## [0.181.19] — 2026-12-08
 
 - CREW-4425 No user-visible change; adds tests that `crew worktree` reuses an existing worktree when the branch template puts the slug after the number (fixed in 0.181.13).
