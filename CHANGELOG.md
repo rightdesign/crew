@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.18] — 2026-12-08
+
+- CREW-4386 A stray untracked file no longer stops a checkout's base refresh, and a base that cannot be refreshed is reported on the ship.
+
 ## [0.181.17] — 2026-12-08
 
 - CREW-4382 `crew doctor` now reports a route it cannot read from the tracker (not connected, no API key, request failed) and finishes its other checks instead of exiting with a stack trace.
