@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.14] — 2026-12-08
+
+- CREW-4381 `crew unassign NNN` and `crew drop NNN` no longer read the ticket number as a route name; on a ship with several routes they find the route whose board has the ticket.
+- CREW-4417 A branch name containing a slash now cuts one worktree folder beside the checkout instead of a nested one.
+
 ## [0.181.13] — 2026-12-08
 
 - CREW-4399 With `{slug}` ahead of the ticket number in a branch template, crew no longer takes another ticket's branch or worktree for this one.
