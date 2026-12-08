@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.13] — 2026-12-08
+
+- CREW-4399 With `{slug}` ahead of the ticket number in a branch template, crew no longer takes another ticket's branch or worktree for this one.
+
 ## [0.181.12] — 2026-12-07
 
 - CREW-4380 `crew drop` and `crew periscope` accept a ticket's display tag, and no longer act on an unrelated ticket whose issue number matches it.
