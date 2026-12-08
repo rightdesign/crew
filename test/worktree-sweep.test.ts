@@ -5,6 +5,7 @@ import { mkdtempSync, realpathSync, existsSync, writeFileSync, mkdirSync, readFi
 import { join, dirname, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DEFAULT_CONTRACT } from '../src/contract.ts';
+import { DEFAULT_PORTS } from '../src/ports.ts';
 import {
   planWorktreeSweep, applyWorktreeSweep, planLocalBranchCleanup, applyLocalBranchCleanup,
   sweepCandidatesExist, worktreeTicketNumbers, orphanedWorktreeDirs, warnOrphanedWorktreeDirs, type SweepLog,
@@ -32,8 +33,16 @@ const ticket = (over: Partial<Ticket>): Ticket => ({
   updated_at: '2026-01-01T00:00:00Z', ...over,
 });
 
-/** One worktree, cut beside a fresh temp parent so nothing collides. */
+/**
+ * One worktree, cut beside a fresh temp parent so nothing collides.
+ *
+ * CREW-4416: the sweep counts any listener on a ticket's derived ports (30000+n to
+ * 60000+n) as inside its worktree, and two of those bands are in the ephemeral
+ * range other tests are handed ports from. Every ticket number here that gets a
+ * worktree is high enough that all four ports are past 65535.
+ */
 function withWorktree(dir: string, g: (...a: string[]) => Buffer, n: number, branch = `issue-${n}`) {
+  assert.ok(n + DEFAULT_PORTS.backendBase > 65535, `ticket ${n} has a port something could be listening on`);
   const parent = mkdtempSync(join(tmpdir(), 'crew-sweep-parent-'));
   const wt = join(parent, `proj-issue-${n}`);
   g('worktree', 'add', '-q', '-b', branch, wt);
@@ -42,24 +51,24 @@ function withWorktree(dir: string, g: (...a: string[]) => Buffer, n: number, bra
 
 test('a deployed ticket: the worktree is removed AND the branch deleted', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 9);
-  const t = ticket({ issue_id: 'ISSUE-9', status: 'closed_deployed' });
+  const { target, wt } = withWorktree(dir, g, 90009);
+  const t = ticket({ issue_id: 'ISSUE-90009', status: 'closed_deployed' });
 
   const actions = planWorktreeSweep(target, [t], DEFAULT_CONTRACT);
   assert.equal(actions.length, 1);
-  assert.equal(actions[0]!.branch, 'issue-9');
+  assert.equal(actions[0]!.branch, 'issue-90009');
   assert.equal(actions[0]!.keepBranch, false);
 
   const r = await applyWorktreeSweep(dir, actions, false, silentLog);
   assert.deepEqual(r, { removed: 1, keptBranches: 0, refused: [] });
   assert.ok(!existsSync(wt));
-  assert.ok(!branchesOf(dir).includes('issue-9'));
+  assert.ok(!branchesOf(dir).includes('issue-90009'));
 });
 
 test('closed_wont_fix: the worktree goes but the branch is kept — it holds work never merged', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 10);
-  const t = ticket({ issue_id: 'ISSUE-10', status: 'closed_wont_fix' });
+  const { target, wt } = withWorktree(dir, g, 90010);
+  const t = ticket({ issue_id: 'ISSUE-90010', status: 'closed_wont_fix' });
 
   const actions = planWorktreeSweep(target, [t], DEFAULT_CONTRACT);
   assert.equal(actions[0]!.keepBranch, true);
@@ -67,25 +76,25 @@ test('closed_wont_fix: the worktree goes but the branch is kept — it holds wor
   const r = await applyWorktreeSweep(dir, actions, false, silentLog);
   assert.deepEqual(r, { removed: 1, keptBranches: 1, refused: [] });
   assert.ok(!existsSync(wt));
-  assert.ok(branchesOf(dir).includes('issue-10'));
+  assert.ok(branchesOf(dir).includes('issue-90010'));
 });
 
 test('closed_duplicate behaves the same as wont_fix: branch kept, worktree removed', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 11);
-  const t = ticket({ issue_id: 'ISSUE-11', status: 'closed_duplicate' });
+  const { target, wt } = withWorktree(dir, g, 90011);
+  const t = ticket({ issue_id: 'ISSUE-90011', status: 'closed_duplicate' });
 
   const actions = planWorktreeSweep(target, [t], DEFAULT_CONTRACT);
   assert.equal(actions[0]!.keepBranch, true);
   await applyWorktreeSweep(dir, actions, false, silentLog);
   assert.ok(!existsSync(wt));
-  assert.ok(branchesOf(dir).includes('issue-11'));
+  assert.ok(branchesOf(dir).includes('issue-90011'));
 });
 
 test('verified (CREW-1405): the worktree is planned for removal but the branch is kept and it must be pushed', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 12);
-  const t = ticket({ issue_id: 'ISSUE-12', status: 'verified' });
+  const { target, wt } = withWorktree(dir, g, 90012);
+  const t = ticket({ issue_id: 'ISSUE-90012', status: 'verified' });
 
   const actions = planWorktreeSweep(target, [t], DEFAULT_CONTRACT);
   assert.equal(actions.length, 1);
@@ -95,7 +104,7 @@ test('verified (CREW-1405): the worktree is planned for removal but the branch i
   // No remote configured: nothing it could be missing from.
   await applyWorktreeSweep(dir, actions, false, silentLog);
   assert.ok(!existsSync(wt));
-  assert.ok(branchesOf(dir).includes('issue-12'));
+  assert.ok(branchesOf(dir).includes('issue-90012'));
 });
 
 test('verified: a worktree with commits missing from the remote is left alone', async () => {
@@ -104,10 +113,10 @@ test('verified: a worktree with commits missing from the remote is left alone', 
   execFileSync('git', ['init', '-q', '--bare', bare]);
   g('remote', 'add', 'origin', bare);
   g('push', '-q', 'origin', 'main');
-  const { target, wt } = withWorktree(dir, g, 15);
+  const { target, wt } = withWorktree(dir, g, 90015);
   const gw = (...a: string[]) => execFileSync('git', a, { cwd: wt, stdio: 'pipe' });
-  gw('push', '-q', '--set-upstream', 'origin', 'issue-15');
-  const t = ticket({ issue_id: 'ISSUE-15', status: 'verified' });
+  gw('push', '-q', '--set-upstream', 'origin', 'issue-90015');
+  const t = ticket({ issue_id: 'ISSUE-90015', status: 'verified' });
 
   writeFileSync(join(wt, 'x.txt'), 'x');
   gw('add', '.'); gw('-c', 'user.email=t@t', '-c', 'user.name=T', 'commit', '-qm', 'unpushed');
@@ -122,13 +131,13 @@ test('verified: a worktree with commits missing from the remote is left alone', 
   r = await applyWorktreeSweep(dir, planWorktreeSweep(target, [t], DEFAULT_CONTRACT), false, silentLog);
   assert.equal(r.removed, 1);
   assert.ok(!existsSync(wt));
-  assert.ok(branchesOf(dir).includes('issue-15'));
+  assert.ok(branchesOf(dir).includes('issue-90015'));
 });
 
 test('an open ticket (fixed, awaiting QA) is left alone', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 13);
-  const t = ticket({ issue_id: 'ISSUE-13', status: 'fixed' });
+  const { target, wt } = withWorktree(dir, g, 90013);
+  const t = ticket({ issue_id: 'ISSUE-90013', status: 'fixed' });
 
   const actions = planWorktreeSweep(target, [t], DEFAULT_CONTRACT);
   assert.deepEqual(actions, []);
@@ -137,7 +146,7 @@ test('an open ticket (fixed, awaiting QA) is left alone', async () => {
 
 test('a worktree with no matching ticket in the fetched set is left alone', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 14);
+  const { target, wt } = withWorktree(dir, g, 90014);
 
   const actions = planWorktreeSweep(target, [], DEFAULT_CONTRACT);
   assert.deepEqual(actions, []);
@@ -146,8 +155,8 @@ test('a worktree with no matching ticket in the fetched set is left alone', asyn
 
 test('dry run reports what it would do and touches nothing', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 15);
-  const t = ticket({ issue_id: 'ISSUE-15', status: 'closed_deployed' });
+  const { target, wt } = withWorktree(dir, g, 90015);
+  const t = ticket({ issue_id: 'ISSUE-90015', status: 'closed_deployed' });
   const actions = planWorktreeSweep(target, [t], DEFAULT_CONTRACT);
 
   const messages: string[] = [];
@@ -155,7 +164,7 @@ test('dry run reports what it would do and touches nothing', async () => {
 
   assert.deepEqual(r, { removed: 0, keptBranches: 0, refused: [] });
   assert.ok(existsSync(wt));
-  assert.ok(branchesOf(dir).includes('issue-15'));
+  assert.ok(branchesOf(dir).includes('issue-90015'));
   assert.ok(messages.some((m) => /would remove worktree/.test(m) && /deleting branch/.test(m)));
 });
 
@@ -165,36 +174,36 @@ test('the branch template is irrelevant — the sweep uses the branch actually c
   // from today's template would miss the branch entirely; reading it off
   // `git worktree list` cannot.
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 16, 'bc/issue-16-old-title');
-  const t = ticket({ issue_id: 'ISSUE-16', title: 'A brand new title', status: 'closed_deployed' });
+  const { target, wt } = withWorktree(dir, g, 90016, 'bc/issue-90016-old-title');
+  const t = ticket({ issue_id: 'ISSUE-90016', title: 'A brand new title', status: 'closed_deployed' });
 
   const actions = planWorktreeSweep(target, [t], DEFAULT_CONTRACT);
-  assert.equal(actions[0]!.branch, 'bc/issue-16-old-title');
+  assert.equal(actions[0]!.branch, 'bc/issue-90016-old-title');
   await applyWorktreeSweep(dir, actions, false, silentLog);
   assert.ok(!existsSync(wt));
-  assert.ok(!branchesOf(dir).includes('bc/issue-16-old-title'));
+  assert.ok(!branchesOf(dir).includes('bc/issue-90016-old-title'));
 });
 
 // CREW-1592: the builder is not always the releaser, and a branch whose worktree
 // is already gone was reaped by nothing.
 test('a deployed ticket with a local branch and no worktree ends with the branch gone', () => {
   const { dir, g } = repo();
-  g('branch', 'issue-20'); g('branch', 'tabl-21-some-slug'); g('branch', 'v2'); g('branch', 'issue-22');
+  g('branch', 'issue-90020'); g('branch', 'tabl-90021-some-slug'); g('branch', 'v2'); g('branch', 'issue-90022');
   const tickets = [
-    ticket({ issue_id: 'ISSUE-20', status: 'closed_deployed' }),
-    ticket({ issue_id: 'TABL-21', status: 'closed_deployed', project_issue_prefix: 'TABL' }),
-    ticket({ issue_id: 'ISSUE-22', status: 'closed_wont_fix' }),
+    ticket({ issue_id: 'ISSUE-90020', status: 'closed_deployed' }),
+    ticket({ issue_id: 'TABL-90021', status: 'closed_deployed', project_issue_prefix: 'TABL' }),
+    ticket({ issue_id: 'ISSUE-90022', status: 'closed_wont_fix' }),
   ];
   const doomed = planLocalBranchCleanup(dir, 'main', tickets, DEFAULT_CONTRACT);
-  assert.deepEqual(doomed.sort(), ['issue-20', 'tabl-21-some-slug']);
+  assert.deepEqual(doomed.sort(), ['issue-90020', 'tabl-90021-some-slug']);
   assert.equal(applyLocalBranchCleanup(dir, doomed, false, silentLog), 2);
-  assert.deepEqual(branchesOf(dir).sort(), ['issue-22', 'main', 'v2']);
+  assert.deepEqual(branchesOf(dir).sort(), ['issue-90022', 'main', 'v2']);
 });
 
 test('a deployed ticket\'s branch still checked out in a worktree is not planned for deletion here', () => {
   const { dir, g } = repo();
-  withWorktree(dir, g, 23);
-  const t = ticket({ issue_id: 'ISSUE-23', status: 'closed_deployed' });
+  withWorktree(dir, g, 90023);
+  const t = ticket({ issue_id: 'ISSUE-90023', status: 'closed_deployed' });
   assert.deepEqual(planLocalBranchCleanup(dir, 'main', [t], DEFAULT_CONTRACT), []);
 });
 
@@ -203,22 +212,22 @@ test('sweepCandidatesExist is false for a clean checkout and true for a ticket w
   assert.equal(sweepCandidatesExist(dir, 'main'), false);
   g('branch', 'feature-x');
   assert.equal(sweepCandidatesExist(dir, 'main'), false);
-  g('branch', 'issue-30');
+  g('branch', 'issue-90030');
   assert.equal(sweepCandidatesExist(dir, 'main'), true);
   const other = repo();
-  withWorktree(other.dir, other.g, 31, 'whatever');
+  withWorktree(other.dir, other.g, 90031, 'whatever');
   assert.equal(sweepCandidatesExist(other.dir, 'main'), true);
 });
 
 test('a clean worktree of a deployed ticket is swept even though this ship released nothing', async () => {
   // The sweep is driven by tickets and the checkout alone, never by a release.
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 24);
-  const t = ticket({ issue_id: 'ISSUE-24', status: 'closed_deployed' });
+  const { target, wt } = withWorktree(dir, g, 90024);
+  const t = ticket({ issue_id: 'ISSUE-90024', status: 'closed_deployed' });
   assert.equal(sweepCandidatesExist(dir, 'main'), true);
   await applyWorktreeSweep(dir, planWorktreeSweep(target, [t], DEFAULT_CONTRACT), false, silentLog);
   assert.ok(!existsSync(wt));
-  assert.ok(!branchesOf(dir).includes('issue-24'));
+  assert.ok(!branchesOf(dir).includes('issue-90024'));
 });
 
 // CREW-2051: a refused worktree warns once, then lives on as a ship attention item.
@@ -227,10 +236,10 @@ test('a refused worktree warns once, stays an open item, and clears when it disa
   const { reconcileHeldWorktrees, openShipAttention } = await import('../src/ship-attention.ts');
   const { rmSync } = await import('node:fs');
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 21);
+  const { target, wt } = withWorktree(dir, g, 90021);
   writeFileSync(join(wt, 'dirty.txt'), 'x');
   const state = new State(mkdtempSync(join(tmpdir(), 'crew-state-')));
-  const t = ticket({ issue_id: 'ISSUE-21', status: 'closed_deployed' });
+  const t = ticket({ issue_id: 'ISSUE-90021', status: 'closed_deployed' });
   const warns: string[] = [];
   const infos: string[] = [];
   const log: SweepLog = { emit: (m) => infos.push(m), warn: (m) => warns.push(m) };
@@ -250,9 +259,9 @@ test('a refused worktree warns once, stays an open item, and clears when it disa
 
   const open = openShipAttention(state).filter((i) => i.kind === 'worktree_held');
   assert.equal(open.length, 1);
-  assert.equal(open[0]!.held!.ticket, 'ISSUE-21');
+  assert.equal(open[0]!.held!.ticket, 'ISSUE-90021');
   assert.equal(open[0]!.held!.reason, 'uncommitted changes');
-  assert.match(open[0]!.message, /crew drop 21/);
+  assert.match(open[0]!.message, /crew drop 90021/);
 
   // Still refused: reconcile keeps it.
   reconcileHeldWorktrees(state, 'proj', log, new Set([wtPath]));
@@ -317,7 +326,7 @@ test('a worktree whose ticket has a live run on this ship is left in place with 
   const { State } = await import('../src/state.ts');
   const { openShipAttention } = await import('../src/ship-attention.ts');
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 71);
+  const { target, wt } = withWorktree(dir, g, 90071);
   writeFileSync(join(wt, 'dirty.txt'), 'x');
   const stateDir = mkdtempSync(join(tmpdir(), 'crew-state-'));
   const state = new State(stateDir);
@@ -325,10 +334,10 @@ test('a worktree whose ticket has a live run on this ship is left in place with 
   // runIsAlive compares this with the pid's real start time (ps, 15s tolerance), and the test
   // process may have been running for longer than that: use its actual start, not now (CREW-3254).
   const ownStart = new Date(Date.now() - process.uptime() * 1000).toISOString();
-  const sc = { pid: process.pid, ownerPid: process.pid, spawnedAt: ownStart, role: 'dev', route: 'main', ticket: 'PROJ-71', ticketRecordId: 'r', model: 'm', toolchain: 't', harness: 'claude', provider: 'anthropic', eventsPath: '/tmp/e', promptSha: 'x' };
+  const sc = { pid: process.pid, ownerPid: process.pid, spawnedAt: ownStart, role: 'dev', route: 'main', ticket: 'PROJ-90071', ticketRecordId: 'r', model: 'm', toolchain: 't', harness: 'claude', provider: 'anthropic', eventsPath: '/tmp/e', promptSha: 'x' };
   writeFileSync(join(stateDir, 'streams', 'a.jsonl'), '');
   writeFileSync(join(stateDir, 'streams', 'a.jsonl.pid'), JSON.stringify(sc));
-  const t = ticket({ issue_id: 'ISSUE-71', status: 'verified' });
+  const t = ticket({ issue_id: 'ISSUE-90071', status: 'verified' });
   const warns: string[] = [];
   const log: SweepLog = { emit: () => {}, warn: (m) => warns.push(m) };
   for (let i = 0; i < 3; i++) {
@@ -355,9 +364,9 @@ function handBackMerge(dir: string, g: (...a: string[]) => Buffer, wt: string, b
 
 test('a deployed ticket\'s hand-back merge is aborted and the worktree removed', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 40);
-  handBackMerge(dir, g, wt, 'issue-40');
-  const t = ticket({ issue_id: 'ISSUE-40', status: 'closed_deployed' });
+  const { target, wt } = withWorktree(dir, g, 90040);
+  handBackMerge(dir, g, wt, 'issue-90040');
+  const t = ticket({ issue_id: 'ISSUE-90040', status: 'closed_deployed' });
   const messages: string[] = [];
   const r = await applyWorktreeSweep(dir, planWorktreeSweep(target, [t], DEFAULT_CONTRACT), false,
     { emit: (m) => messages.push(m), warn: () => {} }, 'origin', 'main');
@@ -368,14 +377,14 @@ test('a deployed ticket\'s hand-back merge is aborted and the worktree removed',
 
 test('a deployed ticket\'s hand-back merge with an earlier uncommitted edit is refused after the abort', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 41);
+  const { target, wt } = withWorktree(dir, g, 90041);
   writeFileSync(join(wt, 'mine.txt'), 'uncommitted');
   const gw = (...a: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=T', ...a], { cwd: wt, stdio: 'pipe' });
   writeFileSync(join(wt, 'README.md'), 'branch side'); gw('commit', '-qam', 'branch');
   writeFileSync(join(dir, 'README.md'), 'main side'); g('-c', 'user.email=t@t', '-c', 'user.name=T', 'commit', '-qam', 'main moved');
   assert.throws(() => gw('merge', '--no-edit', 'main'));
   const warnings: string[] = [];
-  const t = ticket({ issue_id: 'ISSUE-41', status: 'closed_deployed' });
+  const t = ticket({ issue_id: 'ISSUE-90041', status: 'closed_deployed' });
   const r = await applyWorktreeSweep(dir, planWorktreeSweep(target, [t], DEFAULT_CONTRACT), false,
     { emit: () => {}, warn: (m) => warnings.push(m) }, 'origin', 'main');
   assert.equal(r.removed, 0);
@@ -385,9 +394,9 @@ test('a deployed ticket\'s hand-back merge with an earlier uncommitted edit is r
 
 test('a verified ticket\'s hand-back merge is left alone', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 42);
-  handBackMerge(dir, g, wt, 'issue-42');
-  const t = ticket({ issue_id: 'ISSUE-42', status: 'verified' });
+  const { target, wt } = withWorktree(dir, g, 90042);
+  handBackMerge(dir, g, wt, 'issue-90042');
+  const t = ticket({ issue_id: 'ISSUE-90042', status: 'verified' });
   const r = await applyWorktreeSweep(dir, planWorktreeSweep(target, [t], DEFAULT_CONTRACT), false, silentLog, 'origin', 'main');
   assert.equal(r.removed, 0);
   assert.ok(existsSync(wt));
@@ -397,15 +406,15 @@ test('a verified ticket\'s hand-back merge is left alone', async () => {
 test('a clean detached worktree with a -qa suffix is swept for a deployed ticket only', async () => {
   const { dir, g } = repo();
   const parent = mkdtempSync(join(tmpdir(), 'crew-sweep-parent-'));
-  const done = join(parent, 'proj-issue-50-qa');
-  const open = join(parent, 'proj-issue-51-qa');
+  const done = join(parent, 'proj-issue-90050-qa');
+  const open = join(parent, 'proj-issue-90051-qa');
   g('worktree', 'add', '-q', '--detach', done); g('worktree', 'add', '-q', '--detach', open);
   const target = { name: 'proj', dir };
   const tickets = [
-    ticket({ issue_id: 'ISSUE-50', status: 'closed_deployed' }),
-    ticket({ issue_id: 'ISSUE-51', status: 'in_progress' }),
+    ticket({ issue_id: 'ISSUE-90050', status: 'closed_deployed' }),
+    ticket({ issue_id: 'ISSUE-90051', status: 'in_progress' }),
   ];
-  assert.deepEqual(worktreeTicketNumbers(target).sort(), ['50', '51']);
+  assert.deepEqual(worktreeTicketNumbers(target).sort(), ['90050', '90051']);
   const r = await applyWorktreeSweep(dir, planWorktreeSweep(target, tickets, DEFAULT_CONTRACT), false, silentLog);
   assert.equal(r.removed, 1);
   assert.ok(!existsSync(done));
@@ -416,10 +425,10 @@ test('a worktree on the ticket\'s branch is swept whatever its directory is call
   const { dir, g } = repo();
   const parent = mkdtempSync(join(tmpdir(), 'crew-sweep-parent-'));
   const wt = join(parent, 'scratch');
-  g('worktree', 'add', '-q', '-b', 'issue-52', wt);
+  g('worktree', 'add', '-q', '-b', 'issue-90052', wt);
   const target = { name: 'proj', dir };
-  assert.deepEqual(worktreeTicketNumbers(target), ['52']);
-  const t = ticket({ issue_id: 'ISSUE-52', status: 'closed_deployed' });
+  assert.deepEqual(worktreeTicketNumbers(target), ['90052']);
+  const t = ticket({ issue_id: 'ISSUE-90052', status: 'closed_deployed' });
   const r = await applyWorktreeSweep(dir, planWorktreeSweep(target, [t], DEFAULT_CONTRACT), false, silentLog);
   assert.equal(r.removed, 1);
   assert.ok(!existsSync(wt));
@@ -427,8 +436,8 @@ test('a worktree on the ticket\'s branch is swept whatever its directory is call
 
 test('a failing worktree remove warns, is not counted and keeps the branch', async () => {
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 53);
-  const t = ticket({ issue_id: 'ISSUE-53', status: 'closed_deployed' });
+  const { target, wt } = withWorktree(dir, g, 90053);
+  const t = ticket({ issue_id: 'ISSUE-90053', status: 'closed_deployed' });
   const actions = planWorktreeSweep(target, [t], DEFAULT_CONTRACT);
   // Locked worktrees are refused by a single --force.
   g('worktree', 'lock', wt);
@@ -436,7 +445,7 @@ test('a failing worktree remove warns, is not counted and keeps the branch', asy
   const r = await applyWorktreeSweep(dir, actions, false, { emit: (m) => emitted.push(m), warn: (m) => warnings.push(m) });
   assert.equal(r.removed, 0);
   assert.ok(existsSync(wt));
-  assert.ok(branchesOf(dir).includes('issue-53'));
+  assert.ok(branchesOf(dir).includes('issue-90053'));
   assert.match(warnings.join('\n'), /not removing worktree .*could not remove it/);
   assert.ok(!emitted.some((m) => /removed worktree/.test(m)));
 });
@@ -446,13 +455,13 @@ test('an unregistered sibling directory of a deployed ticket is reported, not de
   const dir = join(parent, 'proj');
   mkdirSync(dir);
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: dir });
-  const orphan = join(parent, 'proj-tabl-60'); mkdirSync(orphan);
-  mkdirSync(join(parent, 'proj-tabl-61'));
-  mkdirSync(join(parent, 'other-tabl-60'));
+  const orphan = join(parent, 'proj-tabl-90060'); mkdirSync(orphan);
+  mkdirSync(join(parent, 'proj-tabl-90061'));
+  mkdirSync(join(parent, 'other-tabl-90060'));
   const target = { name: 'proj', dir };
-  assert.deepEqual(worktreeTicketNumbers(target).sort(), ['60', '61']);
+  assert.deepEqual(worktreeTicketNumbers(target).sort(), ['90060', '90061']);
   assert.equal(sweepCandidatesExist(dir, 'main'), true);
-  const tickets = [ticket({ issue_id: 'TABL-60', status: 'closed_deployed' }), ticket({ issue_id: 'TABL-61', status: 'in_progress' })];
+  const tickets = [ticket({ issue_id: 'TABL-90060', status: 'closed_deployed' }), ticket({ issue_id: 'TABL-90061', status: 'in_progress' })];
   assert.deepEqual(orphanedWorktreeDirs(target, tickets, DEFAULT_CONTRACT), [orphan]);
   assert.ok(existsSync(orphan));
 });
@@ -462,10 +471,10 @@ test('a failing remove and an orphaned directory warn once, not every cycle', as
   const { State } = await import('../src/state.ts');
   const { openShipAttention } = await import('../src/ship-attention.ts');
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 54);
+  const { target, wt } = withWorktree(dir, g, 90054);
   g('worktree', 'lock', wt);
   const state = new State(mkdtempSync(join(tmpdir(), 'crew-state-')));
-  const t = ticket({ issue_id: 'ISSUE-54', status: 'closed_deployed' });
+  const t = ticket({ issue_id: 'ISSUE-90054', status: 'closed_deployed' });
   const warns: string[] = [];
   const log: SweepLog = { emit: () => undefined, warn: (m) => warns.push(m) };
   for (let i = 0; i < 3; i++) {
@@ -475,7 +484,7 @@ test('a failing remove and an orphaned directory warn once, not every cycle', as
   assert.equal(warns.length, 1);
   assert.equal(openShipAttention(state).find((i) => i.kind === 'worktree_held')!.held!.reason, 'removal failed');
 
-  const orphan = join(dirname(dir), `${basename(dir)}-tabl-55`);
+  const orphan = join(dirname(dir), `${basename(dir)}-tabl-90055`);
   mkdirSync(orphan);
   const owarns: string[] = [];
   const olog: SweepLog = { emit: () => undefined, warn: (m) => owarns.push(m) };
@@ -487,14 +496,14 @@ test('a failing remove and an orphaned directory warn once, not every cycle', as
 test('a draft ticket (a periscope): the clean worktree and its branch are left alone, and reported', async () => {
   const { draftWorktrees } = await import('../src/worktree-sweep.ts');
   const { dir, g } = repo();
-  const { target, wt } = withWorktree(dir, g, 12);
-  const t = ticket({ issue_id: 'ISSUE-12', status: 'draft' });
+  const { target, wt } = withWorktree(dir, g, 90012);
+  const t = ticket({ issue_id: 'ISSUE-90012', status: 'draft' });
 
   assert.deepEqual(planWorktreeSweep(target, [t], DEFAULT_CONTRACT), []);
   assert.deepEqual(draftWorktrees(target, [t], DEFAULT_CONTRACT).map((k) => realpathSync(k.path)), [realpathSync(wt)]);
-  assert.deepEqual(draftWorktrees(target, [ticket({ issue_id: 'ISSUE-12', status: 'closed_deployed' })], DEFAULT_CONTRACT), []);
+  assert.deepEqual(draftWorktrees(target, [ticket({ issue_id: 'ISSUE-90012', status: 'closed_deployed' })], DEFAULT_CONTRACT), []);
   assert.ok(existsSync(wt));
-  assert.ok(branchesOf(dir).includes('issue-12'));
+  assert.ok(branchesOf(dir).includes('issue-90012'));
 });
 
 test('the ticket is handed to the callback once its pushed branch is deleted from the remote, and not when it is kept (CREW-3255)', async () => {
@@ -503,17 +512,17 @@ test('the ticket is handed to the callback once its pushed branch is deleted fro
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main'], { cwd: bare, stdio: 'pipe' });
   g('remote', 'add', 'origin', bare);
   g('push', '-q', 'origin', 'main');
-  const { target } = withWorktree(dir, g, 21);
-  g('push', '-q', 'origin', 'issue-21');
+  const { target } = withWorktree(dir, g, 90021);
+  g('push', '-q', 'origin', 'issue-90021');
   const cleared: string[] = [];
-  const t = ticket({ issue_id: 'ISSUE-21', status: 'closed_deployed' });
+  const t = ticket({ issue_id: 'ISSUE-90021', status: 'closed_deployed' });
   await applyWorktreeSweep(dir, planWorktreeSweep(target, [t], DEFAULT_CONTRACT), false, silentLog, 'origin', 'main', undefined, async (x) => { cleared.push(x.issue_id); });
-  assert.deepEqual(cleared, ['ISSUE-21']);
-  assert.equal(execFileSync('git', ['branch', '--list', 'issue-21'], { cwd: bare, encoding: 'utf8' }).trim(), '');
+  assert.deepEqual(cleared, ['ISSUE-90021']);
+  assert.equal(execFileSync('git', ['branch', '--list', 'issue-90021'], { cwd: bare, encoding: 'utf8' }).trim(), '');
 
-  const { target: kept } = withWorktree(dir, g, 22);
-  g('push', '-q', 'origin', 'issue-22');
-  const k = ticket({ issue_id: 'ISSUE-22', status: 'closed_wont_fix' });
+  const { target: kept } = withWorktree(dir, g, 90022);
+  g('push', '-q', 'origin', 'issue-90022');
+  const k = ticket({ issue_id: 'ISSUE-90022', status: 'closed_wont_fix' });
   await applyWorktreeSweep(dir, planWorktreeSweep(kept, [k], DEFAULT_CONTRACT), false, silentLog, 'origin', 'main', undefined, async (x) => { cleared.push(x.issue_id); });
-  assert.deepEqual(cleared, ['ISSUE-21']);
+  assert.deepEqual(cleared, ['ISSUE-90021']);
 });

@@ -34,18 +34,20 @@ function fixture() {
 
 const cfg = (dir: string, handoff?: string) =>
   resolveRepoConfig(null, handoff ? { hooks: { handoff } } : undefined, dir);
+// CREW-4416: high enough that none of the ticket's derived ports (30000+n and up) can exist,
+// so `finishRunWorktree` never finds, or kills, another test's listener.
 const ticket = (): Ticket => ({
-  id: 'row-9', issue_id: 'ISSUE-9', issue_tag: 'CREW-9', project_issue_prefix: 'CREW',
+  id: 'row-90009', issue_id: 'ISSUE-90009', issue_tag: 'CREW-90009', project_issue_prefix: 'CREW',
   status: 'in_progress', assignee_id: null, updated_at: '2026-01-01T00:00:00Z',
 }) as Ticket;
 
-/** Another ship pushes `crew-9` with one commit. */
+/** Another ship pushes `crew-90009` with one commit. */
 function pushFromElsewhere(other: string, file = 'b.txt') {
-  sh(other, 'checkout', '-q', '-b', 'crew-9');
+  sh(other, 'checkout', '-q', '-b', 'crew-90009');
   writeFileSync(join(other, file), 'b');
   sh(other, 'add', '.');
   sh(other, 'commit', '-qm', 'work');
-  sh(other, 'push', '-q', 'origin', 'crew-9');
+  sh(other, 'push', '-q', 'origin', 'crew-90009');
 }
 
 test('no worktree and no remote branch: a fresh start from origin/base, nothing addressed to anyone', () => {
@@ -54,7 +56,7 @@ test('no worktree and no remote branch: a fresh start from origin/base, nothing 
   assert.equal(plan.action, 'cut-fresh');
   const path = applyRunWorktree(dir, cfg(dir), plan)!;
   assert.ok(existsSync(join(path, 'a.txt')));
-  assert.equal(sh(path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'crew-9');
+  assert.equal(sh(path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'crew-90009');
 });
 
 test('a branch built and pushed on another ship is cut from the remote, tracking it', () => {
@@ -64,7 +66,7 @@ test('a branch built and pushed on another ship is cut from the remote, tracking
   assert.equal(plan.action, 'cut-remote');
   const path = applyRunWorktree(dir, cfg(dir), plan)!;
   assert.ok(existsSync(join(path, 'b.txt')));
-  assert.equal(sh(path, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/crew-9');
+  assert.equal(sh(path, 'rev-parse', '--abbrev-ref', '@{upstream}'), 'origin/crew-90009');
 });
 
 test('a clean stale worktree is reset to the remote tip', () => {
@@ -74,7 +76,7 @@ test('a clean stale worktree is reset to the remote tip', () => {
   writeFileSync(join(other, 'c.txt'), 'c');
   sh(other, 'add', '.');
   sh(other, 'commit', '-qm', 'more');
-  sh(other, 'push', '-q', 'origin', 'crew-9');
+  sh(other, 'push', '-q', 'origin', 'crew-90009');
   const plan = planRunWorktree(dir, cfg(dir), ticket(), 'dev');
   assert.equal(plan.action, 'reset');
   applyRunWorktree(dir, cfg(dir), plan);
@@ -117,7 +119,7 @@ test('a work-free worktree whose branch is gone from origin is re-cut from base'
 test('the worktree is removed after the push when the repo has no handoff hook', async () => {
   const { dir } = fixture();
   const path = applyRunWorktree(dir, cfg(dir), planRunWorktree(dir, cfg(dir), ticket(), 'dev'))!;
-  const o = await finishRunWorktree(dir, cfg(dir), 'crew-9');
+  const o = await finishRunWorktree(dir, cfg(dir), 'crew-90009');
   assert.equal(o.kind, 'removed');
   assert.equal(existsSync(path), false);
 });
@@ -125,7 +127,7 @@ test('the worktree is removed after the push when the repo has no handoff hook',
 test('the worktree is kept when a handoff hook serves from it', async () => {
   const { dir } = fixture();
   const path = applyRunWorktree(dir, cfg(dir, 'echo url'), planRunWorktree(dir, cfg(dir, 'echo url'), ticket(), 'dev'))!;
-  const o = await finishRunWorktree(dir, cfg(dir, 'echo url'), 'crew-9');
+  const o = await finishRunWorktree(dir, cfg(dir, 'echo url'), 'crew-90009');
   assert.equal(o.kind, 'kept-handoff');
   assert.ok(existsSync(path));
 });
@@ -134,7 +136,7 @@ test('a dirty worktree is never removed at the end of a run', async () => {
   const { dir } = fixture();
   const path = applyRunWorktree(dir, cfg(dir), planRunWorktree(dir, cfg(dir), ticket(), 'dev'))!;
   writeFileSync(join(path, 'wip.txt'), 'x');
-  const o = await finishRunWorktree(dir, cfg(dir), 'crew-9');
+  const o = await finishRunWorktree(dir, cfg(dir), 'crew-90009');
   assert.equal(o.kind, 'kept-dirty');
   assert.ok(existsSync(path));
 });
@@ -145,7 +147,7 @@ test('a worktree holding commits that are not on the remote is never removed (CR
   writeFileSync(join(path, 'wip.txt'), 'x');
   sh(path, 'add', '.');
   sh(path, '-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-qm', 'local only');
-  const o = await finishRunWorktree(dir, cfg(dir), 'crew-9');
+  const o = await finishRunWorktree(dir, cfg(dir), 'crew-90009');
   assert.equal(o.kind, 'kept-unpushed');
   assert.ok(existsSync(path));
 });
@@ -167,8 +169,8 @@ test('a slashed branch name is cut beside the checkout, and found again (CREW-44
   const { root, dir } = fixture();
   const slashed = resolveRepoConfig(null, { branch: { name: 'feature/{number}' } }, dir);
   const path = applyRunWorktree(dir, slashed, planRunWorktree(dir, slashed, ticket(), 'dev'))!;
-  assert.equal(path, join(root, 'repo-feature-9'));
-  assert.equal(sh(path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'feature/9');
+  assert.equal(path, join(root, 'repo-feature-90009'));
+  assert.equal(sh(path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'feature/90009');
   writeFileSync(join(path, 'wip.txt'), 'x');
   const again = planRunWorktree(dir, slashed, ticket(), 'dev');
   assert.equal(again.action, 'leave-dirty');
