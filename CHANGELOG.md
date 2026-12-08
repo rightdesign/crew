@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.186.0] — 2026-12-08
+
+- CREW-4039 What `crew connect` could not set up now stays listed in `crew status` (and arrives as `attention` events under `--json`) until a later connect or cycle completes it.
+
 ## [0.185.1] — 2026-12-08
 
 - CREW-4476 The release clone no longer runs git's background maintenance, and a ticket branch it fails to fetch is now reported instead of silently left out.
