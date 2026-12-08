@@ -49,7 +49,7 @@ It may be omitted when the ship has one route (or the command works fleet-wide).
 | Command | What it does |
 | --- | --- |
 | `crew release [route]` | Merge what QA verified, version it, ship it (`--skip-tests` skips the gate). In a terminal, a route with several repositories prints one line per repository that released or failed and a closing count of those with nothing to release; a failed hook's output is shown and everything else is under `--verbose`. |
-| `crew merge [route]` | Merge verified branches and stop. |
+| `crew merge [route]` | Merge verified branches and stop. Each ticket's `Changelog:` and `Bump:` lines come from its own commits: commits it shares with another ticket's already squashed branch (for example after following a sibling-conflict hand-back) are not read again. |
 | `crew deploy [route]` | Release now, even with nothing new to merge. |
 
 ## Housekeeping

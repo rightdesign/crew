@@ -532,6 +532,38 @@ function patchIdOf(cwd: string, from: string, to: string): string | null {
 export const BRANCH_TIP_TRAILER = 'Branch-tip';
 
 /**
+ * The commit bodies of `base..branch` that are this ticket's to report, for
+ * its `Changelog:`/`Bump:` lines (CREW-4419).
+ *
+ * A branch can carry another ticket's commits: the sibling-conflict hand-back
+ * says to merge that branch in. They stay in `base..branch` after the sibling
+ * ships, because the base holds a squash and not those commits, so everything
+ * reachable from a tip another ticket's squash recorded (`Branch-tip:`) is
+ * left out. A squash that closes one of `ownKeys` is not: a ticket rebuilt
+ * after its own squash reads its whole branch, as before.
+ *
+ * The revisions go over stdin because there is one tip per released ticket,
+ * and `--ignore-missing` covers a tip this clone no longer has.
+ */
+export function ownCommitBodies(cwd: string, base: string, branch: string, ownKeys: string[]): string {
+  const own = new Set(ownKeys.map((k) => `Closes ${k}.`));
+  const log = gitOk(cwd, ['log', base, `--grep=^${BRANCH_TIP_TRAILER}: `, '--format=%B%x00']) ?? '';
+  const shipped = log.split('\0').flatMap((body) => {
+    const lines = body.split('\n').map((l) => l.trim());
+    if (lines.some((l) => own.has(l))) return [];
+    return lines.flatMap((l) => {
+      const tip = l.startsWith(`${BRANCH_TIP_TRAILER}: `) ? l.slice(BRANCH_TIP_TRAILER.length + 2) : '';
+      return /^[0-9a-f]{40,64}$/.test(tip) ? [`^${tip}`] : [];
+    });
+  });
+  try {
+    return execGit(cwd, ['log', '--ignore-missing', '--format=%B', '--stdin'], [branch, `^${base}`, ...shipped, ''].join('\n'));
+  } catch {
+    return '';
+  }
+}
+
+/**
  * The commit in `range` that names `key` AND records `branch`'s current tip in
  * its `Branch-tip:` trailer — an exact test that this squash is this branch,
  * conflict or not. A branch with commits after the recorded tip is a real

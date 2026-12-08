@@ -11,7 +11,7 @@
  */
 
 import {
-  branchForIssue, commitBodies, countCommits, gitOk, currentBranch, findKeyInRange, findSquashByBranchTip, findSquashOfBranch, firstReleaseTagContaining, isAncestor, latestReleaseTag,
+  branchForIssue, countCommits, gitOk, currentBranch, findKeyInRange, findSquashByBranchTip, findSquashOfBranch, firstReleaseTagContaining, isAncestor, latestReleaseTag, ownCommitBodies,
   resolve, status, tagCommit,
 } from './git.ts';
 import { displayKey, referenceKeys, type Ticket } from './tracker.ts';
@@ -326,7 +326,7 @@ export function planMerge(
     }
     // Read the Changelog:/Bump: lines while the branch history is still
     // reachable — the squash is about to flatten it.
-    const bodies = commitBodies(cwd, `${base}..${branch}`);
+    const bodies = ownCommitBodies(cwd, base, branch, referenceKeys(ticket));
     const entries = dedupeChangelogEntries(
       [...bodies.matchAll(CHANGELOG_LINE)].map((m) => m[1]!.trim()).filter(Boolean),
       ticket,
