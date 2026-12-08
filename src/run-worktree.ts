@@ -26,13 +26,13 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  git, gitOk, status, worktrees, worktreeForNumber, fetchRemote, remoteConfigured, acquireCheckoutLock,
+  git, gitOk, status, worktrees, fetchRemote, remoteConfigured, acquireCheckoutLock,
   remoteBranchExists, countCommits,
 } from './git.ts';
 import { pidsInWorktree, killGently } from './ports.ts';
 import type { EffectiveRepoConfig } from './repo-config.ts';
 import {
-  locateBranchForTicket, worktreeForTicket, branchRenderer, type BranchLookupTicket,
+  locateBranchForTicket, worktreeForTicket, worktreeOfTicket, branchRenderer, type BranchLookupTicket,
 } from './ticket-branch.ts';
 import { effectiveBranchTemplate } from './repo-config.ts';
 import { ticketBranchContext, type Ticket } from './tracker.ts';
@@ -91,6 +91,11 @@ export function planRunWorktree(
      * something someone is editing by hand.
      */
     resumeInterrupted?: boolean;
+    /**
+     * False only when the caller asked the board and no other ticket carries
+     * this one's number; see `worktreeOfTicket`.
+     */
+    numberShared?: boolean;
   } = {},
 ): RunWorktreePlan {
   const { remote, base } = cfg.branch;
@@ -102,8 +107,7 @@ export function planRunWorktree(
     try { fetchRemote(dir, remote); } finally { unlock(); }
   }
 
-  const num = t.issue_id.replace(/^\D+/, '');
-  const existing = worktreeForNumber(dir, num);
+  const existing = worktreeOfTicket(dir, cfg, t, opts.numberShared ?? true, role);
   const located = locateBranchForTicket(dir, cfg, t, role);
   const baseRef = hasRemote ? `${remote}/${base}` : base;
 

@@ -194,6 +194,8 @@ export interface AgentPlan {
   eventsPath: string;
   /** Best-effort — the ticket this run is expected to work, if known yet. */
   ticket?: string;
+  /** Its display tag, for the `.pid` sidecar (CREW-4399). */
+  ticketTag?: string | null;
   /**
    * The tracker record id of the ticket the runner claimed for this run, when
    * it claimed one. Recorded in the run's `.pid` sidecar so that a run found
@@ -256,6 +258,8 @@ export interface PlanOptions {
   runId?: string;
   /** Best-effort — the top actionable ticket the poll saw, if any. */
   ticket?: string;
+  /** Its display tag, recorded for `crew status` to find the worktree by (CREW-4399). */
+  ticketTag?: string | null;
   /** The claimed ticket's tracker record id; lands in `AgentPlan.ticketRecordId`. */
   ticketRecordId?: string | null;
   /** Injected for testing; defaults to the real clock. */
@@ -721,6 +725,7 @@ export function planAgentRun(o: PlanOptions): AgentPlan {
     streamPath: join(streamsDir, `${base}.jsonl`),
     eventsPath: join(streamsDir, `${base}.events.jsonl`),
     ticket: o.ticket,
+    ticketTag: o.ticketTag ?? null,
     ticketRecordId: o.ticketRecordId ?? null,
     repo: o.repo ?? null,
     routeName: o.route.route,
@@ -786,6 +791,8 @@ export interface RunSidecar {
   role: RoleName;
   route: string;
   ticket: string | null;
+  /** The ticket's display tag (CREW-4399), which names its worktree; `ticket` is the `issue_id`. */
+  ticketTag?: string | null;
   /** The tracker record id of the ticket the runner claimed for this run, if any. */
   ticketRecordId: string | null;
   /** Which runner started it (CREW-2793); absent on sidecars written before, which are host runs. */
@@ -1484,7 +1491,7 @@ function spawnPlanned(plan: AgentPlan, emit: Emitter, hintMoved?: HintMoved): Pr
         pid: child.pid, ownerPid: process.pid, spawnedAt, role: plan.role, route: plan.route,
         ...(deadline ? { deadline, maxRunMinutes: plan.maxRunMinutes } : {}),
         ...(handle.runner === 'sandbox' ? { runner: 'sandbox' as const, sandbox: handle.sandbox, sandboxBin: handle.sandboxBin } : {}),
-        ticket: plan.ticket ?? null, ticketRecordId: plan.ticketRecordId ?? null, repo: plan.repo ?? null, routeName: plan.routeName, model: plan.model,
+        ticket: plan.ticket ?? null, ticketTag: plan.ticketTag ?? null, ticketRecordId: plan.ticketRecordId ?? null, repo: plan.repo ?? null, routeName: plan.routeName, model: plan.model,
         toolchain: id.toolchain, harness: id.harness, provider: id.provider, eventsPath: plan.eventsPath,
         agentLog: id.agentLog, promptVersion: plan.promptVersion, promptSha: plan.promptSha,
         ...(plan.workspaceRunId ? { workspaceRunId: plan.workspaceRunId } : {}),

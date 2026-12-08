@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { liveRuns, settleRunEnd, staleIdleSeats, clearStaleIdleSeats, describeRun, type LiveRun } from '../src/live-runs.ts';
@@ -166,4 +167,20 @@ test('clearStaleIdleSeats writes idle for each stale seat and survives a failed 
   await clearStaleIdleSeats(t, SEATED, rows, [], emit);
   assert.deepEqual(calls, [['seat-dev', 'idle'], ['seat-qa', 'idle']]);
   assert.equal(warns.length, 1);
+});
+
+// CREW-4399: the status entry names the run's own worktree, never one that merely ends in its number.
+test("describeRun finds the ticket's own worktree by its recorded tag", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'run-wt-')));
+  const dir = join(root, 'repo');
+  const git = (...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: dir, stdio: 'ignore' });
+  mkdirSync(dir);
+  git('init', '-q', '-b', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'init');
+  git('worktree', 'add', '-q', '-b', 'abc-50', join(root, 'repo-abc-50'));
+  const route = { route: 'main', dir, repos: { repo: dir }, repoOverrides: {}, branch: {} } as unknown as Route; // only these are read here
+  const run = { ...sidecar({ repo: 'repo', ticket: 'ISSUE-50', ticketTag: 'ZED-50' }), streamPath: '/s' } as LiveRun;
+  assert.equal(describeRun(run, route, {}).worktree, null);
+  git('worktree', 'add', '-q', '-b', 'zed-50', join(root, 'repo-zed-50'));
+  assert.equal(describeRun(run, route, {}).worktree, join(root, 'repo-zed-50'));
 });

@@ -16,8 +16,10 @@ import {
   worktreeForNumber, worktrees, type WorktreeInfo,
 } from './git.ts';
 import {
-  effectiveBranchTemplate, effectiveWorktreeDirName, renderBranchName, renderWorktreeName, type EffectiveRepoConfig,
+  effectiveBranchTemplate, effectiveWorktreeDirName, renderBranchName, renderWorktreeName,
+  loadRepoConfigTolerant, resolveRepoConfig, type EffectiveRepoConfig,
 } from './repo-config.ts';
+import { rowSettingsFor, shipWorktreePrefixFor, type RepoTarget, type Route } from './config.ts';
 import { ticketBranchContext, type Ticket } from './tracker.ts';
 
 export type BranchLookupTicket = Pick<Ticket, 'issue_id' | 'issue_tag' | 'project_issue_prefix'> & {
@@ -48,27 +50,53 @@ export function worktreeForTicket(dir: string, cfg: EffectiveRepoConfig, t: Bran
 }
 
 /**
- * The worktree already on disk for THIS ticket (CREW-4380).
+ * The worktree already on disk for THIS ticket (CREW-4380, CREW-4399).
  *
- * A directory that names this ticket wins: the one its template renders, else
- * one ending in its tag or `issue-<number>`. Otherwise any directory ending in
- * the number counts (`worktreeForNumber`), but only when the number can mean no
- * other ticket: this one's tag and `issue_id` agree on it, and `numberShared`
- * is false (no other ticket on the board carries it in either column).
+ * In order: the directory its template renders; the one holding its branch; one
+ * ending in its tag; one ending in `issue-<number>`; and last any directory
+ * ending in the number (`worktreeForNumber`).
+ *
+ * `numberShared` is whether any other ticket on the board carries either of
+ * this ticket's numbers (`Tracker.numberShared`); a caller that has not asked
+ * passes true. The last step is only taken when it is false and the tag and
+ * `issue_id` agree. A tag whose number differs is also not trusted while the
+ * number is shared: `<prefix>-<n>` is the default name of ticket `ISSUE-<n>`.
  */
 export function worktreeOfTicket(
-  dir: string, cfg: EffectiveRepoConfig, t: BranchLookupTicket, numberShared: boolean,
+  dir: string, cfg: EffectiveRepoConfig, t: BranchLookupTicket, numberShared: boolean, role?: string,
 ): WorktreeInfo | null {
   const num = t.issue_id.replace(/^\D+/, '');
   const all = worktrees(dir);
-  const rendered = worktreeForTicket(dir, cfg, t);
-  const named = all.find((w) => basename(w.path) === rendered)
-    ?? (t.issue_tag ? worktreeEndingIn(all, t.issue_tag) : null)
-    ?? worktreeEndingIn(all, `issue-${num}`);
-  if (named) return named;
+  const rendered = worktreeForTicket(dir, cfg, t, role);
+  const branch = existingBranchForTicket(dir, cfg, t, role);
   const tagNum = /(\d+)$/.exec(t.issue_tag ?? '')?.[1];
   const tagDiffers = tagNum !== undefined && Number(tagNum) !== Number(num);
+  const named = all.find((w) => basename(w.path) === rendered)
+    // git lists the primary checkout first; it is the operator's, whatever it has checked out.
+    ?? (branch ? all.slice(1).find((w) => w.branch === branch) : undefined)
+    ?? (t.issue_tag && !(tagDiffers && numberShared) ? worktreeEndingIn(all, t.issue_tag) : null)
+    ?? worktreeEndingIn(all, `issue-${num}`);
+  if (named) return named;
   return numberShared || tagDiffers ? null : worktreeForNumber(dir, num);
+}
+
+/**
+ * `worktreeOfTicket` for a caller that only reports on a run: the repo's config
+ * is read from the route and nothing is asked of the board. Null when there is
+ * no such worktree or the repo cannot be read.
+ */
+export function reportedWorktree(
+  route: Route, target: RepoTarget, t: BranchLookupTicket, role?: string,
+): WorktreeInfo | null {
+  if (!/\d/.test(t.issue_id)) return null;
+  try {
+    const o = route.repoOverrides?.[target.name];
+    const cfg = resolveRepoConfig(loadRepoConfigTolerant(target.dir), {
+      hooks: {}, labels: {}, branch: { ...route.branch, ...o?.branch },
+      worktrees: { prefix: shipWorktreePrefixFor(route), nameOverride: o?.worktreeName },
+    }, target.dir, rowSettingsFor(route, target.name));
+    return worktreeOfTicket(target.dir, cfg, t, true, role);
+  } catch { return null; }
 }
 
 /** The worktree whose directory is `name` or ends in `-name`, ignoring case. */

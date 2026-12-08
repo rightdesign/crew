@@ -23,7 +23,7 @@ function checkout(home: string, name: string): string {
   return dir;
 }
 
-type TicketRow = { id: string; issue_id: string; issue_tag?: string; status?: string; assignee_id?: string };
+type TicketRow = { id: string; issue_id: string; issue_tag?: string; title?: string; status?: string; assignee_id?: string };
 
 async function ship(tickets: Array<TicketRow[]>, periscopes: Array<{ ticket: string; worktree: string }> = []) {
   const home = mkdtempSync(join(tmpdir(), 'crew-ticket-route-'));
@@ -76,8 +76,8 @@ ${routes.join('')}`);
     return { code, out };
   };
   /** Cuts `<home>/<name>` as a worktree of the first route's checkout. */
-  const worktree = (name: string) => {
-    git(join(home, 'repo0'), 'worktree', 'add', '-q', '-b', name, join(home, name));
+  const worktree = (name: string, branch = name) => {
+    git(join(home, 'repo0'), 'worktree', 'add', '-q', '-b', branch, join(home, name));
     return join(home, name);
   };
   return { home, trackers, run, worktree, stop: () => Promise.all(trackers.map((t) => t.stop())) };
@@ -359,5 +359,53 @@ test('periscope up --issue takes the ticket the tag names', async () => {
     const both = await s.run('periscope', 'up', 'repo0', '--issue', '12', '--assignee', 'd', '--dry-run');
     assert.equal(both.code, 1, both.out);
     assert.match(both.out, /TABL-55 \(ISSUE-12\)/);
+  } finally { await s.stop(); }
+});
+
+// CREW-4399: `worktree` asks the board before it takes a directory by its number alone.
+test("worktree leaves the directory of another ticket that shares the number", async () => {
+  const s = await ship([[AGREEING, BORROWED]]);
+  try {
+    s.worktree('repo0-abc-50');
+    const r = await s.run('worktree', 'ZED-50', '--dry-run');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /would cut \S*repo0-issue-50 /);
+    assert.doesNotMatch(r.out, /abc-50/);
+  } finally { await s.stop(); }
+});
+
+test('worktree reuses a directory named only by a number no other ticket carries', async () => {
+  const s = await ship([[AGREEING]]);
+  try {
+    s.worktree('repo0-old-50');
+    const r = await s.run('worktree', 'ZED-50', '--dry-run');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /repo0-old-50/);
+  } finally { await s.stop(); }
+});
+
+test("drop leaves a directory ending in the tag when that is another ticket's issue number", async () => {
+  const s = await ship([[{ id: 'x', issue_id: 'ISSUE-900', issue_tag: 'ZED-50' }, { id: 'y', issue_id: 'ISSUE-77', issue_tag: 'ZED-900' }]]);
+  try {
+    const other = s.worktree('repo0-zed-900');
+    const r = await s.run('drop', 'r0/issues', 'ISSUE-77');
+    assert.equal(r.code, 2, r.out);
+    assert.equal(existsSync(other), true);
+  } finally { await s.stop(); }
+});
+
+// QA bounce: with `{slug}` ahead of the number, the text before it names no ticket.
+test("drop leaves another ticket's branch when {slug} comes before the number", async () => {
+  const s = await ship([[
+    { id: 'a', issue_id: 'ISSUE-11', title: 'Add widget' }, { id: 'b', issue_id: 'ISSUE-12', title: 'Fix login' },
+  ]]);
+  try {
+    writeFileSync(join(s.home, 'repo0', '.crew.yaml'),
+      'version: 1\nhooks:\n  test: t\n  build: b\n  deploy: d\nbranch:\n  name: "feature/{slug}-{number}"\n');
+    const other = s.worktree('repo0-feature-add-widget-11', 'feature/add-widget-11');
+    const r = await s.run('drop', 'r0/issues', 'ISSUE-12');
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /no worktree for ISSUE-12/);
+    assert.equal(existsSync(other), true);
   } finally { await s.stop(); }
 });

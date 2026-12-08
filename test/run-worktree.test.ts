@@ -162,3 +162,58 @@ test('a dirty worktree is resumed, not left, when the runner recorded an interru
   assert.equal(applyRunWorktree(dir, cfg(dir), plan), path);
   assert.ok(existsSync(join(path, 'wip.txt')), 'the uncommitted work is untouched');
 });
+
+// CREW-4399: on a board whose tag numbers differ from its `issue_id` numbers, a trailing number can name two tickets.
+const numbered = (issue_id: string, tag: string): Ticket =>
+  ({ ...ticket(), id: `row-${tag}`, issue_id, issue_tag: tag, project_issue_prefix: tag.split('-')[0]! }) as Ticket;
+
+/** A worktree of `dir` beside it, on a branch of its own. */
+function worktreeAt(root: string, dir: string, name: string, branch = name) {
+  const path = join(root, name);
+  sh(dir, 'worktree', 'add', '-q', '-b', branch, path);
+  return path;
+}
+
+test("another ticket's worktree is never reused for a ticket that shares its number", () => {
+  const { root, dir } = fixture();
+  const other = worktreeAt(root, dir, 'repo-abc-50');
+  const plan = planRunWorktree(dir, cfg(dir), numbered('ISSUE-50', 'ZED-50'), 'dev', { numberShared: true });
+  assert.equal(plan.action, 'cut-fresh');
+  assert.notEqual(plan.path, other);
+});
+
+test('with nothing known about the board, a directory sharing only the number is not reused', () => {
+  const { root, dir } = fixture();
+  worktreeAt(root, dir, 'repo-abc-50');
+  assert.equal(planRunWorktree(dir, cfg(dir), numbered('ISSUE-50', 'ZED-50'), 'dev').action, 'cut-fresh');
+});
+
+test("a directory ending in the tag is not taken when it may be the default name of another ticket's issue number", () => {
+  const { root, dir } = fixture();
+  // ISSUE-900 / ZED-50 cuts `repo-zed-900` by default; ISSUE-77 / ZED-900 must not take it.
+  worktreeAt(root, dir, 'repo-zed-900', 'zed-900');
+  const plan = planRunWorktree(dir, cfg(dir), numbered('ISSUE-77', 'ZED-900'), 'dev', { numberShared: true });
+  assert.equal(plan.action, 'cut-fresh');
+  assert.equal(plan.branch, 'zed-77');
+});
+
+test('a directory named only by the number is reused when no other ticket carries it', () => {
+  const { root, dir } = fixture();
+  const own = worktreeAt(root, dir, 'repo-old-50');
+  const plan = planRunWorktree(dir, cfg(dir), numbered('ISSUE-50', 'ZED-50'), 'dev', { numberShared: false });
+  assert.equal(plan.path, own);
+});
+
+test("a worktree holding the ticket's own branch is found whatever the directory is called", () => {
+  const { root, dir } = fixture();
+  const own = worktreeAt(root, dir, 'scratch', 'zed-50');
+  const plan = planRunWorktree(dir, cfg(dir), numbered('ISSUE-50', 'ZED-50'), 'dev', { numberShared: true });
+  assert.equal(plan.path, own);
+});
+
+test("the primary checkout is never taken for the ticket's worktree, even on the ticket's branch", () => {
+  const { dir } = fixture();
+  sh(dir, 'checkout', '-q', '-b', 'zed-50');
+  const plan = planRunWorktree(dir, cfg(dir), numbered('ISSUE-50', 'ZED-50'), 'dev', { numberShared: true });
+  assert.notEqual(plan.path, dir);
+});

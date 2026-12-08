@@ -106,11 +106,12 @@ import { renderEnvironment, type EnvironmentRepo } from './environment.ts';
 import { withRepoMaps } from './repo-map.ts';
 import { DEFAULT_CONTRACT } from './contract.ts';
 import { settleRunEnd } from './live-runs.ts';
+import { reportedWorktree } from './ticket-branch.ts';
 import { SignedOutError, SIGNED_OUT_PAUSE_MS, streamShowsSignedOut, streamShowsRealTurn, signedOutKey, signedOutItem } from './signed-out.ts';
 import { Tracker, type Ticket, displayKey } from './tracker.ts';
 import { reconcileRouteShipName } from './ship-name.ts';
 import { resolveSeatKey, SEAT_KEY_ROLES } from './seat-keys.ts';
-import { countCommits, ensureRepoCheckout, resolve as gitResolve, status as gitStatus, worktreeForNumber, type GitError } from './git.ts';
+import { countCommits, ensureRepoCheckout, resolve as gitResolve, status as gitStatus, type GitError } from './git.ts';
 import { skipsHostCheckout, repoContractFor } from './mirror-contract.ts';
 import { interruptedComment, reconcileRuns } from './interrupted.ts';
 import { runKilledComment } from './run-limit.ts';
@@ -1163,8 +1164,7 @@ async function reconcileForRoute(ctx: RoleAgentContext, o: RunOnePassOptions): P
           if (!memberId) return;
           const t = await tracker.ticket(sc.ticketRecordId);
           const target = repoTargetFor(route, t.repo_id as string | null | undefined);
-          const num = String(t[tracker.contract.columns.key] ?? '').replace(/^\D+/, '');
-          const wt = target && num ? worktreeForNumber(target.dir, num) : null;
+          const wt = target ? reportedWorktree(route, target, { ...t, issue_id: String(t[tracker.contract.columns.key] ?? '') }, sc.role) : null;
           let dirty: boolean | null = null;
           try { if (wt) dirty = gitStatus(wt.path).length > 0; } catch { /* unreadable: say so */ }
           await tracker.postEvent(sc.ticketRecordId, result.killed
@@ -1194,8 +1194,7 @@ async function postRunKilled(
   try {
     const t = await tracker.ticket(ticketId);
     const target = repoTargetFor(route, t.repo_id as string | null | undefined);
-    const num = String(t[tracker.contract.columns.key] ?? '').replace(/^\D+/, '');
-    const wt = target && num ? worktreeForNumber(target.dir, num) : null;
+    const wt = target ? reportedWorktree(route, target, { ...t, issue_id: String(t[tracker.contract.columns.key] ?? '') }) : null;
     let dirty: boolean | null = null;
     try { if (wt) dirty = gitStatus(wt.path).length > 0; } catch { /* unreadable: say so */ }
     await tracker.postEvent(ticketId, runKilledComment({ limitMinutes, branch: wt?.branch ?? null, dirty }), memberId, 'interrupted');
@@ -1251,9 +1250,8 @@ export function branchProgress(route: Route, t: Ticket): string {
   try {
     const target = repoTargetFor(route, t.repo_id as string | null | undefined);
     if (!target) return '';
-    const num = String(t.issue_id).replace(/^\D+/, '');
     const origin = originBranchSha(target.dir, t, gitResolve) ?? '';
-    const wt = worktreeForNumber(target.dir, num);
+    const wt = reportedWorktree(route, target, t);
     let local = '';
     if (wt) {
       const o = route.repoOverrides[target.name];
@@ -1448,6 +1446,7 @@ async function runRoleAgentLocked(
       source: () => new Tracker(route, ship).styleGuideSource(), warn: (m) => emit.warn(m, { step: 'agent' }),
     }),
     ticketRecordId: workingId,
+    ticketTag: decision.tickets.find((t) => t.id === workingId)?.issue_tag,
     ...personaPromptOptions(await fetchPersonaPrompt(route, role, { userAgent: ship.userAgent })),
     skillOverrides: await fetchSkillOverrides(route, { userAgent: ship.userAgent }),
     agentPersona: await fetchSeatPersona(route, role, { userAgent: ship.userAgent }),

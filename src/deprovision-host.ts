@@ -18,10 +18,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { eraseForgeToken, hasForgeToken } from './forges.ts';
 import { eraseRepositoryEnv, hasRepositoryEnv } from './repo-env.ts';
-import { status as gitWorkingTreeStatus, worktreeForNumber } from './git.ts';
+import { status as gitWorkingTreeStatus } from './git.ts';
 import { interruptedComment } from './interrupted.ts';
 import { loadedCrewLabels, planInstall, detectSystemd, installContext } from './install.ts';
 import { liveRuns } from './live-runs.ts';
+import { reportedWorktree } from './ticket-branch.ts';
 import { killRunGroup } from './run-limit.ts';
 import { hostPlatform } from './platform.ts';
 import { dockerAvailable, listPassengerContainers, stopContainer } from './passenger-containers.ts';
@@ -92,8 +93,7 @@ export function realDeprovisionDeps(
       const tracker = new Tracker(route, cfg.ship, { apiKey: identity.apiKey });
       const t = await tracker.ticket(run.ticketRecordId);
       const target = repoTargetFor(route, t.repo_id as string | null | undefined);
-      const num = String(t[tracker.contract.columns.key] ?? '').replace(/^\D+/, '');
-      const wt = target && num ? worktreeForNumber(target.dir, num) : null;
+      const wt = target ? reportedWorktree(route, target, { ...t, issue_id: String(t[tracker.contract.columns.key] ?? '') }, run.role) : null;
       let dirty: boolean | null = null;
       // The checkout is removed next, so the comment says what the branch held while it can still be read.
       try { if (wt) dirty = gitWorkingTreeStatus(wt.path).length > 0; } catch { /* unreadable: say so */ }

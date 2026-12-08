@@ -15,8 +15,8 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { readRunSidecar, runIsAlive, type RunSidecar } from './agent.ts';
-import { reposOf, routeSlug, type RoleName, type Route } from './config.ts';
-import { worktreeForNumber } from './git.ts';
+import { reposOf, routeSlug, type RepoTarget, type RoleName, type Route } from './config.ts';
+import { reportedWorktree, type BranchLookupTicket } from './ticket-branch.ts';
 import type { Emitter } from './events.ts';
 import { runFinished } from './interrupted.ts';
 import type { CrewRow, Tracker } from './tracker.ts';
@@ -149,15 +149,15 @@ function pidAlive(pid: number): boolean {
 /** The `runs` entry `crew status --json` prints for one live run. */
 export function describeRun(
   run: LiveRun, route: Route, seatIds: Partial<Record<string, string>>,
-  worktreeOf: (repoDir: string, num: string) => string | null = (d, n) => {
-    try { return worktreeForNumber(d, n)?.path ?? null; } catch { return null; }
-  },
+  worktreeOf: (target: RepoTarget, t: BranchLookupTicket, role: string) => string | null = (target, t, role) =>
+    reportedWorktree(route, target, t, role)?.path ?? null,
   o: { titles?: ReadonlyMap<string, string | null>; previews?: ReadonlyMap<string, string>; tags?: ReadonlyMap<string, string>; now?: number } = {},
 ) {
   // The sidecar names the route by slug; a seat id is only known for this route's own runs.
   const ownRoute = run.route === routeSlug(route.route);
-  const repoDir = run.repo ? reposOf(route).find((t) => t.name === run.repo)?.dir : undefined;
-  const num = run.ticket?.replace(/^\D+/, '') ?? '';
+  const target = run.repo ? reposOf(route).find((t) => t.name === run.repo) : undefined;
+  // The sidecar's own tag first: `status --no-tracker` knows no other.
+  const tag = run.ticketTag ?? (run.ticket ? o.tags?.get(run.ticket) : undefined);
   return {
     role: run.role,
     seat: ownRoute ? seatIds[run.role] ?? null : null,
@@ -165,7 +165,9 @@ export function describeRun(
     ticket: run.ticket ? o.tags?.get(run.ticket) ?? run.ticket : run.ticket,
     ticketRecordId: run.ticketRecordId,
     repo: run.repo ?? null,
-    worktree: repoDir && num ? worktreeOf(repoDir, num) : null,
+    worktree: target && run.ticket
+      ? worktreeOf(target, { issue_id: run.ticket, issue_tag: tag, project_issue_prefix: tag?.replace(/-\d+$/, '') }, run.role)
+      : null,
     stream: run.streamPath,
     pid: run.pid,
     startedAt: run.spawnedAt,

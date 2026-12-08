@@ -130,3 +130,17 @@ test('a repo that sets its own worktrees.prefix shadows the area prefix', () => 
   const cfg = resolveRepoConfig(parseRepoConfig(`${MIN}worktrees:\n  prefix: foo-\n`, '.crew.yaml'), { worktrees: { prefix: 'crew-', prefixFromArea: true } }, '/w/synthesis');
   assert.equal(worktreeForTicket('/w/synthesis', cfg, { issue_id: 'ISSUE-8', issue_tag: 'TABL-8', project_issue_prefix: 'TABL' }), 'foo-8');
 });
+
+import { branchCandidatesForTicket } from '../src/ticket-branch.ts';
+
+const globs = (name: string) => branchCandidatesForTicket(branchCfg(`  name: "${name}"\n`), RAV).filter((c) => c.endsWith('*'));
+
+test('a {slug} glob is only offered when the text before it names the ticket', () => {
+  for (const unsafe of ['feature/{slug}-{number}', '{prefix}-{slug}-{issue}', '{slug}', 'x/{number}{slug}']) {
+    assert.deepEqual(globs(unsafe), [], unsafe);
+  }
+  assert.deepEqual(globs('bc/issue-{number}-{slug}'), ['bc/issue-204-*']);
+  assert.deepEqual(globs('{key}/{slug}'), ['ISSUE-204/*']);
+  assert.deepEqual(globs('feature/{tag}_{slug}'), ['feature/RAV-57_*']);
+  assert.deepEqual(globs('{issue}-{slug}'), ['rav-57-*']);
+});

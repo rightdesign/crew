@@ -152,7 +152,8 @@ export function branches(cwd: string, pattern: string): string[] {
  *    `issue-045` or `issue-45` depending on when it was created;
  *  - a `{slug}` template rendered as a prefix glob, because the title may
  *    have been edited since the branch was cut and the slug no longer
- *    matches — the branch is still the ticket's.
+ *    matches — the branch is still the ticket's. Only when the number, key or
+ *    tag comes before `{slug}`; otherwise the exact name is all there is.
  */
 export function branchForIssue(
   cwd: string,
@@ -186,10 +187,12 @@ export function branchCandidates(
     const exact = render(template);
     candidates.push(exact);
     if (num !== unpadded) candidates.push(exact.replace(num, unpadded));
-    // The slug may have drifted; match on everything before it.
+    // The slug may have drifted; match on everything before it, but only when
+    // that names the ticket and ends it: `feature/*` is every ticket's branch,
+    // and `feature/1*` is also ticket 12's (CREW-4399).
     if (template.includes('{slug}')) {
-      const prefix = render(template.slice(0, template.indexOf('{slug}')));
-      if (prefix) candidates.push(`${prefix}*`);
+      const head = template.slice(0, template.indexOf('{slug}'));
+      if (/\{(number|key|tag|issue)\}[^0-9{}]/.test(head)) candidates.push(`${render(head)}*`);
     }
   }
   // ISSUE-969: a repo's default template now depends on whether the TICKET
@@ -328,10 +331,12 @@ export function deleteRemoteBranch(cwd: string, remote: string, branch: string):
  * A repo names its worktrees after whichever project a ticket happens to
  * belong to (ISSUE-969), and the naming scheme itself has changed over
  * time — `tabl-946`, `synthesis-issue-946`, `crew-issue-336` can all exist
- * side by side on the same fleet. Ticket numbers are globally unique
- * (`tracker.ts`), so matching on the trailing `-<number>` finds the
- * worktree regardless of which scheme created it, with no need to know —
- * or agree on — the "correct" prefix first.
+ * side by side on the same fleet. Matching on the trailing `-<number>` finds
+ * the worktree regardless of which scheme created it, but the number alone
+ * does not say whose it is: where a board's tag numbers differ from its
+ * `issue_id` numbers, two tickets answer to one. A caller holding a ticket
+ * uses `worktreeOfTicket` (`ticket-branch.ts`), which only falls back to this
+ * when no other ticket carries the number.
  */
 export function worktreeForNumber(cwd: string, num: string): WorktreeInfo | null {
   const re = new RegExp(`(?:^|-)${num}$`);

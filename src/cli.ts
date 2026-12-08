@@ -2068,15 +2068,14 @@ const FULL_TAG_HINT = 'pass the full tag, as the digest shows it';
 
 /**
  * CREW-4380: the ticket `arg` names on a route's whole board, closed ones
- * included. `held` says whether any ticket carries the number at all, `shared`
- * whether a ticket other than the one named does.
+ * included. `held` says whether any ticket carries the number at all.
  */
-async function boardTicket(tr: Tracker, arg: string): Promise<{ ticket?: Ticket; held: boolean; shared?: boolean; ambiguous?: string }> {
+async function boardTicket(tr: Tracker, arg: string): Promise<{ ticket?: Ticket; held: boolean; ambiguous?: string }> {
   const rows = await tr.ticketsNamed(parseTicketNumber(arg)!);
   const found = matchTicketArg(arg, rows, tr.contract.columns);
   if ('ambiguous' in found) return { held: true, ambiguous: ambiguousTicketMessage(arg, found.ambiguous, tr.contract.columns) };
   const ticket = 'ticket' in found ? found.ticket : undefined;
-  return { ticket, held: rows.length > 0, shared: rows.some((r) => r.id !== ticket?.id) };
+  return { ticket, held: rows.length > 0 };
 }
 
 /** `boardTicket` for a periscope command, where an ambiguous number is that command's refusal. */
@@ -3513,6 +3512,7 @@ switch (command) {
         environment: await environmentFor(w.route, fleetTicketHint),
         apiKey: resolveApiKey(w.route),
         cycle: wemit.cycle, ticket: fleetTicketHint, repo: fleetTicketRepo,
+        ticketTag: w.decision.tickets.find((t) => t.id === fleetWorkingId)?.issue_tag,
         styleGuide: await styleGuideForRun({
           route: w.route, stateDir: cfg.ship.stateDir, repoId: fleetTicketRepoId,
           source: () => new Tracker(w.route, cfg.ship).styleGuideSource(), warn: (m) => wemit.warn(m, { step: 'agent' }),
@@ -3768,6 +3768,7 @@ switch (command) {
         environment: await environmentFor(route, ticketHint),
         apiKey: resolveApiKey(route),
         cycle: emit.cycle, ticket: ticketHint, repo: ticketRepo,
+        ticketTag: decision.tickets.find((t) => t.id === workingId)?.issue_tag,
         // A dry run builds nothing; it names a document already there.
         styleGuide: await styleGuideForRun({
           route, stateDir: cfg.ship.stateDir, repoId: ticketRepoId, build: !dryRun,
@@ -6086,7 +6087,8 @@ switch (command) {
     // usable with the board unreachable, going by the directory name alone.
     let ticket: Ticket | undefined;
     let offline = false;
-    let numberShared = false;
+    // CREW-4399: until the board says otherwise, the number may be another ticket's too.
+    let numberShared = true;
     try {
       const trD = new Tracker(route, cfg.ship);
       const found = await boardTicket(trD, raw!);
@@ -6094,7 +6096,7 @@ switch (command) {
       // A number no ticket carries is an orphan worktree: still removable by name.
       if (!found.ticket && found.held) die('crew drop', `no ticket matching ${triedSpellings(raw!, trD.contract.columns)} on ${route.route}`, FULL_TAG_HINT);
       ticket = found.ticket;
-      numberShared = found.shared ?? false;
+      if (ticket) numberShared = await trD.numberShared(ticket);
       if (ticket && ticket[trD.contract.columns.status] === trD.contract.statuses.draft) {
         // EPIC-077: a draft ticket's worktree is a periscope's, which holds a viewer's edits.
         die('crew drop', `${displayKey(ticket)} is a draft ticket — its worktree belongs to a periscope`, `\`crew periscope down ${displayKey(ticket)} --keep\` or \`--discard\``);
@@ -6282,7 +6284,9 @@ switch (command) {
         resumeWt = cut !== undefined && at(cut) > at(pushed);
       }
     } catch { /* the event log being unreadable leaves the plan as cautious as before */ }
-    const planWt = planRunWorktree(repoWt.dir, repoWt.config, ticketWt, roleWt, { resumeInterrupted: resumeWt });
+    // CREW-4399: a directory named only by the number is reused only when no other ticket carries it.
+    const sharedWt = await new Tracker(routeWt, cfg.ship).numberShared(ticketWt).catch(() => true);
+    const planWt = planRunWorktree(repoWt.dir, repoWt.config, ticketWt, roleWt, { resumeInterrupted: resumeWt, numberShared: sharedWt });
     if (dryRun) { emit.emit(`would ${describeRunWorktreePlan(planWt)}`); break; }
     const pathWt = applyRunWorktree(repoWt.dir, repoWt.config, planWt);
     // CREW-3266: the path on stdout is the result; the plan is only worth a line when it cannot be used.

@@ -674,6 +674,18 @@ export class Tracker {
     return [...new Map([...byKey, ...byTag].map((t) => [t.id, t])).values()];
   }
 
+  /**
+   * CREW-4399: whether any ticket other than this one carries either of its
+   * numbers (`issue_id`'s or `issue_tag`'s) in either column.
+   */
+  async numberShared(t: Ticket): Promise<boolean> {
+    const nums = [t.issue_id, t.issue_tag].flatMap((v) => /(\d+)$/.exec(v ?? '')?.[1] ?? []);
+    for (const n of new Set(nums)) {
+      if ((await this.ticketsNamed(n)).some((r) => r.id !== t.id)) return true;
+    }
+    return false;
+  }
+
   async draftTickets(): Promise<Ticket[]> {
     return this.ticketsByIn(this.contract.columns.status, [this.contract.statuses.draft]);
   }
