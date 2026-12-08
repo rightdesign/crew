@@ -48,6 +48,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `base_unsafe` | `none` | `route` (repo) |
 | `checkout_failed` | from the cause (see below) | `route` (repo) |
 | `ci_run_failed` | `none` | `release` while the version is not live |
+| `connect_incomplete` | per step: `needs_admin` for a refused write, a missing table or column, or missing agent rows; `pick_seat` when a person has to choose a row; `sign_in` on a 401 or with no operator; `reconnect` when running connect again can complete it; else `none` | `route`, `seat` or `release` when the missing piece stops it, else nothing |
 | `crew_outdated` | `none` | `ship` |
 | `daemon_start_failed` | `none` | `ship` |
 | `disk_full` | `none` | `ship` |
@@ -103,6 +104,7 @@ A failed seat run or release is either the ship's fault, which raises an item, o
 
 A network error or a 5xx raises nothing here (`tracker_unreachable` covers an outage). In the output of a release hook only the first three count, because everything else it prints is the ticket's own code. Lines that only quote such a fault (test report lines, indented dumps and diffs, quoted strings) do not count either. An unrecognized failure stays on the ticket for a seat run, and raises an item when it escapes the release phase or a route's cycle, since no ticket owns it.
 
+- `connect_incomplete` is one per route and step. It clears when a later `crew connect` completes the step, or when a cycle sees the row, seat or link in place.
 - `run_failed` clears when a run of that seat gets through.
 - `release_stopped` clears when a release of the repository gets past the stop or nothing is waiting for one. It covers a release sandbox that cannot start, a contract that cannot be read from the mirror, a `pipeline` release with nothing to read, a primary checkout that blocks a release for two cycles or more, a release checkout that cannot be cut, a refused push, and a release hook this ship cannot run. A hook that exits 127 raises `hook_missing` alone, not both.
 - `checkout_failed` clears once the checkout exists.

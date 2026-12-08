@@ -28,6 +28,8 @@ export interface AgentsSyncRunResult {
   readOnly: boolean;
   /** A persona or skill whose workspace row differs from crew's: needs an operator, not this run's failure. */
   diverged: boolean;
+  /** Personas whose picture could not be uploaded, by role. */
+  avatarFailures: Record<string, string>;
 }
 
 /**
@@ -109,5 +111,5 @@ export async function runAgentsSync(target: Route, o: AgentsSyncRunOptions): Pro
   }
   const diverged = personaResult.outcomes.some((p) => p.action === 'diverged')
     || (skillResult?.outcomes.some((s) => s.action === 'diverged') ?? false);
-  return { personaResult, skillResult, readOnly, diverged };
+  return { personaResult, skillResult, readOnly, diverged, avatarFailures };
 }

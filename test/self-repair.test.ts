@@ -13,6 +13,7 @@ import { decideCycle } from '../src/poll.ts';
 import { openShipAttention } from '../src/ship-attention.ts';
 import { ensureShipSshKeypair } from '../src/ssh-keys.ts';
 import { clearSelfRepairs, recentRepairs, recordRepair, repairInterfaceMapping } from '../src/self-repair.ts';
+import { ConnectSteps } from '../src/connect-attention.ts';
 import { checkTrackerInterface, mappingKey, type InterfaceState } from '../src/tracker-interface-read.ts';
 import { ensureMachineId } from '../src/machine-id.ts';
 import { Tracker } from '../src/tracker.ts';
@@ -291,4 +292,38 @@ test('two ships repairing one Ships row at once leave one consistent row', async
   await r.cycle();
   await decideCycle({ route: r.route, ship: other, state: new State(otherDir), emit: r.emit() });
   assert.equal(r.patches('m-ships').length, before, 'the ship that lost does not take the row back');
+});
+
+// CREW-4039: a cycle clears the steps connect could not complete once they are visibly in place.
+async function leftByConnect(state: State, route: string, names: string[]) {
+  const steps = new ConnectSteps(state, () => {});
+  steps.name(route);
+  for (const step of names) steps.fail({ step, message: step, action: 'needs_admin' });
+  steps.flush();
+}
+const connectSteps = (state: State) => openShipAttention(state).filter((i) => i.kind === 'connect_incomplete').map((i) => i.key.split(':').slice(2).join(':')).sort();
+
+test('a cycle clears the connect steps it can see are in place', async () => {
+  const r = await rig();
+  await leftByConnect(r.state, r.route.route, ['ships_row', 'ssh_key', 'seat:qa', 'release_seat', 'operator_row', 'operator_link', 'ship_owner']);
+  await r.cycle();
+  assert.deepEqual(connectSteps(r.state), ['ship_owner'], 'a step the cycle cannot see stays for the next connect');
+});
+
+test('a connect step the cycle cannot repair is left as one item, not two', async () => {
+  const crew = healthy().map((c) => (c.id === OPERATOR ? { ...c, user_id: null } : c));
+  const r = await rig({ crew });
+  r.fake.refuse(MODELS.crew, 'PATCH');
+  await leftByConnect(r.state, r.route.route, ['operator_link']);
+  await r.cycle();
+  assert.deepEqual(connectSteps(r.state), []);
+  assert.equal(r.items().length, 1);
+});
+
+test('a cycle does not take another key, or a row that merely exists, as the step done', async () => {
+  const r = await rig({ shipRow: { ssh_public_key: 'ssh-ed25519 AAAAold' } });
+  r.fake.refuse('m-ships', 'PATCH');
+  await leftByConnect(r.state, r.route.route, ['ssh_key', 'ships_row_update']);
+  await r.cycle();
+  assert.deepEqual(connectSteps(r.state), ['ships_row_update', 'ssh_key']);
 });

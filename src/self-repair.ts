@@ -17,6 +17,7 @@
 
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { PERSONA_NAME, RELEASE_AGENT_NAME } from './agents.ts';
+import { connectIncompleteKey } from './connect-attention.ts';
 import { ROLE_NAMES, resolveApiKey, resolvedPathFor, type ResolvedIds, type Route, type Ship } from './config.ts';
 import type { Emitter } from './events.ts';
 import { refreshable, refreshInterfaceSnapshot } from './interface-refresh.ts';
@@ -127,6 +128,8 @@ export async function attemptRepair(o: RepairContext, spec: RepairSpec): Promise
     if (unreached(e)) return false;
     o.state.repairFailures().persist({ ...o.state.repairFailures().previous(), [key]: spec.signature });
     o.emit.warn(`could not repair ${spec.what}: ${(e as Error).message}`, { step: 'sweep' });
+    // The cycle's item takes over from the one connect left for the same thing.
+    if (spec.failure) clearShipAttention(o.state, connectIncompleteKey(route, spec.condition));
     if (spec.failure) await raiseShipAttention(o, selfRepairItem(route, spec.condition, spec.failure, remedyFor(route, e)));
     return false;
   }
@@ -138,6 +141,7 @@ export async function attemptRepair(o: RepairContext, spec: RepairSpec): Promise
 /** A condition only a person can settle: nothing is attempted. */
 async function needsChoice(o: RepairContext, condition: string, role: string, message: string): Promise<void> {
   const route = o.route.route;
+  clearShipAttention(o.state, connectIncompleteKey(route, condition));
   await raiseShipAttention(o, selfRepairItem(route, condition, message, { action: 'pick_seat', route, role }));
 }
 
@@ -401,6 +405,27 @@ async function repairShipKey(o: RowRepairInput, mine: ReturnType<typeof myRow>):
 }
 
 /**
+ * Clears what `crew connect` could not complete (CREW-4039) once this cycle can
+ * see it in place. Only positive evidence clears; every other step waits for
+ * the next connect.
+ */
+function settleConnectSteps(o: RowRepairInput, mine: ReturnType<typeof myRow>): void {
+  const resolved = o.route.resolved!;
+  const exists = (id: string | undefined) => !!id && o.crewRows.some((c) => c.id === id);
+  const done: string[] = [];
+  if (mine) done.push('ships_row');
+  if (mine?.row.machine_id && mine.row.machine_id === machineIdOf(o.ship)) done.push('machine_id');
+  let publicKey: string | undefined;
+  try { publicKey = ensureShipSshKeypair(o.ship.stateDir).publicKey; } catch { /* still no keypair */ }
+  if (publicKey && mine?.row.ssh_public_key === publicKey) done.push('ssh_key');
+  for (const role of ROLE_NAMES) if (exists(resolved.seats[role])) done.push(`seat:${role}`);
+  if (exists(resolved.releaseSeat)) done.push('release_seat');
+  if (exists(resolved.operator)) done.push('operator_row');
+  if (o.crewRows.some((c) => c.id === resolved.operator && c.user_id)) done.push('operator_link');
+  for (const step of done) clearShipAttention(o.state, connectIncompleteKey(o.route.route, step));
+}
+
+/**
  * Every repair of a tracker row or seat, before the route's work. The rows
  * passed in are updated in place, so this cycle already sees the repair.
  */
@@ -413,6 +438,7 @@ export async function repairRows(o: RowRepairInput): Promise<void> {
     () => repairReleaseSeat(o, agents, mine?.row.id),
     () => repairOperatorLink(o),
     () => repairShipKey(o, mine),
+    async () => settleConnectSteps(o, mine),
   ];
   for (const step of steps) {
     // A repair is never a reason to lose the cycle.

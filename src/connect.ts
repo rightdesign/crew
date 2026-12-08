@@ -25,7 +25,8 @@ import {
   type InterfaceState,
 } from './tracker-interface-read.ts';
 import { ensureLockRows, releaseLockScope, type LockProvisionClient } from './board-lock.ts';
-import { PERSONA_NAME } from './agents.ts';
+import { PERSONA_NAME, isAdminRole } from './agents.ts';
+import { stepWrite, writeRemedy, type ConnectSteps, type StepFailure } from './connect-attention.ts';
 import { DEFAULT_BASE_URL, type RoleName } from './config.ts';
 import { planNameSync } from './ship-name.ts';
 
@@ -103,6 +104,8 @@ export interface DiscoverOptions extends AuthOptions {
    * read) from being duplicated. Absent: nothing stored.
    */
   storedSeats?: (route: string) => { seats?: Partial<Record<RoleName, string>>; releaseSeat?: string } | undefined;
+  /** Where each thing this pass could not provision is recorded (CREW-4039). */
+  steps?: ConnectSteps;
 }
 
 /** One workspace this key's identity can see, whichever workspace minted it. */
@@ -272,6 +275,8 @@ export interface Discovered {
   seatRows?: Array<{ role: string; id: string; action: 'matched' | 'claimed' | 'created' | 'would-create'; shipId?: string }>;
   /** The operator's row could not be linked to this key's account (no write access), so it still has no User (CREW-4240). */
   operatorUnlinked?: boolean;
+  /** This run wrote the operator's own account onto their Crew row. */
+  operatorLinked?: boolean;
   /** How `operator` was settled, for the `operator_row` event. */
   operatorAction?: 'matched' | 'linked' | 'created' | 'would-create';
 }
@@ -615,9 +620,18 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
   // one Issues-shaped project.
   if (!out.projectId) return out;
 
+  o.steps?.name(`${out.workspaceSlug}/${out.projectSlug ?? out.projectId}`);
+  /** A problem about the resolved project, which is also a step connect could not complete (CREW-4039). */
+  const problem = (message: string, failure: Omit<StepFailure, 'message'>): void => {
+    problems.push(message);
+    o.steps?.fail({ message, ...failure });
+  };
+
   const models = await get<Array<{ id: string; name: string }>>(o, `/data-models?projectId=${out.projectId}`);
   const iface = await readInterfaceState((path) => get(o, path), ws.id, out.projectId);
   out.interface = iface;
+  // A check that could not be read says nothing about an earlier item (CREW-4039).
+  if (iface.kind === 'unreadable' || (iface.kind === 'declared' && iface.accepted && iface.conforms === null)) o.steps?.hold('tracker_interface');
   // A declared, accepted app is read through its mapping: a table is found by
   // the name the mapping gives its ROLE, never by a built-in display name. Any
   // other app is found by name, as before.
@@ -625,15 +639,16 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
   const mapping = iface.kind === 'declared' ? iface.mapping : undefined;
   let contractNow: Contract = DEFAULT_CONTRACT;
   if (iface.kind === 'declared' && mapping) {
-    if (!iface.accepted) problems.push(versionMismatchMessage(iface.version));
+    if (!iface.accepted) problem(versionMismatchMessage(iface.version), { step: 'tracker_interface', action: 'none', blocks: 'route' });
     else {
       out.declaredContract = contractFromMapping(DEFAULT_CONTRACT, mapping);
       out.declaredMappingKey = mappingKey(mapping);
       contractNow = out.declaredContract;
       if (iface.conforms === false) {
-        problems.push(
+        problem(
           `the app declares work-tracker interface ${versionLabel(iface.version)} but does not conform:\n  ` +
             describeDifferences(iface.unmet).join('\n  '),
+          { step: 'tracker_interface', action: 'needs_admin', detail: 'update the tracker app so it conforms to the work-tracker interface' },
         );
       }
     }
@@ -654,7 +669,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
     if (id) out.models[role] = id;
     else {
       const wanted = usesMapping ? mappedTableName(mapping!, role) ?? `(no table mapped for ${role})` : TABLE_ENTRIES.find((t) => t.role === role)!.defaultName;
-      problems.push(`no "${wanted}" table — have: ${have()}`);
+      problem(`no "${wanted}" table — have: ${have()}`, { step: `table:${role}`, action: 'needs_admin', detail: `update the tracker app so the project has its "${wanted}" table`, blocks: 'route' });
     }
   }
   // Read the Issues model's own status field to find any CHOICE value
@@ -699,11 +714,12 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
         const model = await get<{ eventLogConfig?: { trackedFields?: unknown } | null }>(o, `/data-models/${out.models.issues}`);
         const tracked = model.eventLogConfig?.trackedFields;
         if (Array.isArray(tracked) && !tracked.includes(contractNow.columns.status)) {
-          problems.push(EVENT_LOG_STATUS_UNTRACKED(contractNow.columns.status));
+          problem(EVENT_LOG_STATUS_UNTRACKED(contractNow.columns.status), { step: 'event_log', action: 'needs_admin', detail: "have the Issues table's event log track the status column" });
         }
-      } catch { /* leave it to doctor */ }
+      } catch { o.steps?.hold('event_log'); /* leave it to doctor */ }
     } catch (e) {
-      if (e instanceof ConnectHttpError && e.status === 404) problems.push(EVENT_LOG_MISSING);
+      if (e instanceof ConnectHttpError && e.status === 404) problem(EVENT_LOG_MISSING, { step: 'event_log', action: 'needs_admin', detail: 'turn on the event log of the Issues table' });
+      else o.steps?.hold('event_log');
     }
   }
 
@@ -757,14 +773,16 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
     if (candidates.length === 1) {
       out.recordLinkViewId = candidates[0]!.id;
     } else if (candidates.length === 0) {
-      problems.push('no record-link-only view bound to Issues — attention events will carry no link');
+      problem('no record-link-only view bound to Issues — attention events will carry no link', { step: 'record_link', action: 'needs_admin', detail: 'publish one record-link-only view of the Issues table' });
     } else {
-      problems.push(
+      problem(
         `${candidates.length} record-link-only views bound to Issues — set resolved.recordLinkViewId by hand`,
+        { step: 'record_link', action: 'needs_admin', detail: 'keep one record-link-only view of the Issues table published' },
       );
     }
   } catch {
     // Not fatal — see this block's own doc comment above.
+    o.steps?.hold('record_link');
   }
 
   // Optional, like Ships/Epics/Locks: a workspace with only one repo, or one
@@ -797,12 +815,12 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
   }
 
   if (o.area) {
-    if (!out.areaModelId) problems.push(`--area given but this project has no "Projects" table`);
+    if (!out.areaModelId) problem(`--area given but this project has no "Projects" table`, { step: 'area', action: 'none' });
     else {
       const areas = await get<Array<{ id: string; name?: string }>>(o, `/data-models/${out.areaModelId}/records?limit=200`);
       const hit = areas.find((a) => eq(a.name, o.area!));
       if (hit) { out.areaId = hit.id; out.areaName = hit.name; }
-      else problems.push(`no area named "${o.area}" — have: ${areas.map((a) => a.name).join(', ')}`);
+      else problem(`no area named "${o.area}" — have: ${areas.map((a) => a.name).join(', ')}`, { step: 'area', action: 'none' });
     }
   }
 
@@ -814,6 +832,16 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
   // connect.test.ts), this is a dry run, this workspace has no Ships table,
   // or the ship's name matches more than one row (ambiguous, left for a
   // person the same way `Tracker.myShipRow` leaves it).
+  for (const [wanted, table, found] of [
+    [o.ship?.hostPassengers, 'Ships', out.shipsModelId],
+    [o.ship?.hostPeriscopes, 'Ships', out.shipsModelId],
+    [o.ship?.hostPeriscopes, 'Periscopes', out.periscopesModelId],
+  ] as const) {
+    if (wanted && !found) {
+      o.steps?.fail({ step: `table:${table.toLowerCase()}`, message: `this route's settings need a "${table}" table and the project has none`, action: 'needs_admin', detail: `update the tracker app so the project has a "${table}" table` });
+    }
+  }
+
   let shipRowId: string | undefined;
   if (out.shipsModelId && o.ship && !o.dryRun) {
     const shipRows = await get<Array<{
@@ -876,14 +904,23 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
       if (!skippedChoice.has(`${column}=${value}`)) {
         skippedChoice.add(`${column}=${value}`);
         provisioning.push(`workspace's Ships ${column} type has no "${value}" option — left ${column} unset; update the template`);
+        o.steps?.fail({ step: `ship_choice:${column}`, message: `the Ships ${column} type has no "${value}" option, so ${column} was left unset`, action: 'needs_admin', detail: 'update the tracker app' });
       }
       return false;
     };
+    // A choice is only checked when a row is written, so its item stays until the option is seen.
+    for (const [column, value] of [['kind', o.ship.kind ?? 'developer_machine'], ['instance_class', o.ship.instanceClass]] as const) {
+      if (!value || !shipOptions.get(column)?.has(value)) o.steps?.hold(`ship_choice:${column}`);
+    }
     const hostPeriscopes = shipColumns.has('host_periscopes') ? o.ship.hostPeriscopes : undefined;
     let ownerId: string | undefined;
+    if (!out.meId) o.steps?.hold('ship_owner');
     if (out.meId) {
       if (shipColumns.has('owner_id')) ownerId = out.meId;
-      else provisioning.push('could not record the ship owner — the Ships table has no owner_id column yet (update the Issues template)');
+      else {
+        provisioning.push('could not record the ship owner — the Ships table has no owner_id column yet (update the Issues template)');
+        o.steps?.fail({ step: 'ship_owner', message: 'the ship owner was not recorded: the Ships table has no owner_id column', action: 'needs_admin', detail: 'update the tracker app' });
+      }
     }
     // Match by machine id first (ISSUE-2249), then by name. A row carrying a
     // DIFFERENT machine id is another machine that happens to share this
@@ -935,7 +972,8 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
       }
       if (ownerId !== undefined && (mine[0]!.owner_id ?? '') !== ownerId) patchBody.owner_id = ownerId;
       if (Object.keys(patchBody).length > 0) {
-        await patch(o, `/data-models/${out.shipsModelId}/records/${shipRowId}`, patchBody);
+        await stepWrite(o.steps, { step: 'ships_row_update', message: "this machine's Ships row was not updated" },
+          () => patch(o, `/data-models/${out.shipsModelId}/records/${shipRowId}`, patchBody));
         if ('host_passengers' in patchBody) provisioning.push(`synced host_passengers=${hostPassengers} onto Ships row "${o.ship.name}"`);
         if ('host_periscopes' in patchBody) provisioning.push(`synced host_periscopes=${hostPeriscopes} onto Ships row "${o.ship.name}"`);
         if ('ssh_public_key' in patchBody) provisioning.push(`synced ssh_public_key onto Ships row "${o.ship.name}"`);
@@ -945,12 +983,14 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
       // `platform` is required on Ships, so an option it lacks fails with the
       // specific message rather than being skipped.
       if (o.ship.platform && shipOptions.get('platform') && !shipOptions.get('platform')!.has(o.ship.platform)) {
+        o.steps?.fail({ step: 'ships_row', message: `no Ships row: the platform type has no "${o.ship.platform}" option`, action: 'needs_admin', detail: 'update the tracker app', blocks: 'route' });
         throw new Error(`workspace's Ships platform type has no "${o.ship.platform}" option — update the template`);
       }
       const kindValue = o.ship.kind ?? 'developer_machine';
-      const created = await post<{ id: string }>(o, `/data-models/${out.shipsModelId}/records`, {
-        name: o.ship.name,
-        ...(o.ship.platform ? { platform: o.ship.platform } : {}),
+      const ship = o.ship;
+      const created = await stepWrite(o.steps, { step: 'ships_row', message: "this machine's Ships row was not created", blocks: 'route' }, () => post<{ id: string }>(o, `/data-models/${out.shipsModelId}/records`, {
+        name: ship.name,
+        ...(ship.platform ? { platform: ship.platform } : {}),
         host_passengers: hostPassengers,
         ...(hostPeriscopes !== undefined ? { host_periscopes: hostPeriscopes } : {}),
         ...(sshPublicKey !== undefined ? { ssh_public_key: sshPublicKey } : {}),
@@ -959,16 +999,17 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
         // ISSUE-2791: a ship connecting by hand is a developer machine; the
         // column arrives with a template update, so only written when present.
         ...(shipColumns.has('kind') && choiceOk('kind', kindValue) ? { kind: kindValue } : {}),
-        ...(o.ship.instanceClass && shipColumns.has('instance_class') && choiceOk('instance_class', o.ship.instanceClass) ? { instance_class: o.ship.instanceClass } : {}),
-      });
+        ...(ship.instanceClass && shipColumns.has('instance_class') && choiceOk('instance_class', ship.instanceClass) ? { instance_class: ship.instanceClass } : {}),
+      }));
       shipRowId = created.id;
       out.shipRow = { id: shipRowId, name: o.ship.name, action: 'created', matchedBy };
       provisioning.push(`created Ships row "${o.ship.name}"`);
     } else {
-      problems.push(
+      problem(
         matchedBy === 'machine_id'
           ? `${mine.length} Ships rows carry this machine's id — which one is this machine?`
           : `${mine.length} Ships rows named "${o.ship.name}" — which one is this machine?`,
+        { step: 'ships_row', action: 'none', detail: 'delete or rename the extra Ships rows' },
       );
     }
   }
@@ -1044,22 +1085,24 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
           seatAction = 'claimed';
           // Dry run against an existing Ships row: preview what a real run does.
           if (shipRowId) {
-            await patch(o, `/data-models/${out.models.crew}/records/${id}`, { ship_id: shipRowId });
+            await stepWrite(o.steps, { step: `seat:${role}`, message: `the ${role} seat's Crew row was not claimed for this ship`, role, blocks: 'seat' },
+              () => patch(o, `/data-models/${out.models.crew}/records/${id}`, { ship_id: shipRowId }));
             provisioning.push(`claimed existing Crew row for the ${role} seat`);
           }
         }
       }
       if (pick.ambiguous) {
-        problems.push(`${pick.ambiguous.length} Crew rows on this ship are linked to the ${PERSONA_NAME[role]} agent, so the ${role} seat is ambiguous: ${listRows(pick.ambiguous)} — unlink all but one`);
+        problem(`${pick.ambiguous.length} Crew rows on this ship are linked to the ${PERSONA_NAME[role]} agent, so the ${role} seat is ambiguous: ${listRows(pick.ambiguous)} — unlink all but one`, { step: `seat:${role}`, action: 'pick_seat', role, blocks: 'seat' });
         continue;
       }
       if (!id && agentId) {
         if (shipRowId) {
-          const created = await post<{ id: string }>(o, `/data-models/${out.models.crew}/records`, {
-            name: `${PERSONA_NAME[role]} agent`,
-            ship_id: shipRowId,
-            agent_id: agentId,
-          });
+          const created = await stepWrite(o.steps, { step: `seat:${role}`, message: `no Crew row could be created for the ${role} seat`, role, blocks: 'seat' },
+            () => post<{ id: string }>(o, `/data-models/${out.models.crew}/records`, {
+              name: `${PERSONA_NAME[role]} agent`,
+              ship_id: shipRowId,
+              agent_id: agentId,
+            }));
           id = created.id;
           seatAction = 'created';
           provisioning.push(`created Crew row for the ${role} seat`);
@@ -1076,8 +1119,11 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
         (out.seatRows ??= []).push({ role, id, action: seatAction, ...(rowShip ? { shipId: rowShip } : {}) });
         if (pick.via === 'stored') (out.notes ??= []).push(`${role} seat kept by its stored id; it is not linked to its Agent yet, and crew links it on its next cycle`);
       } else if (!agentId) {
-        problems.push(`${role} seat: ${agentsGap(role)}, so no Crew row can be matched or created for it (seats are never matched by name) — run \`crew agents sync\`, then connect again`);
-      } else problems.push(`no Crew row on this ship is linked to the ${PERSONA_NAME[role]} agent for the ${role} seat — link one, or omit that role`);
+        problem(`${role} seat: ${agentsGap(role)}, so no Crew row can be matched or created for it (seats are never matched by name) — run \`crew agents sync\`, then connect again`, {
+          step: `seat:${role}`, role, blocks: 'seat',
+          ...(isAdminRole(out.role) ? { action: 'reconnect' as const } : { action: 'needs_admin' as const, detail: 'update the tracker app so it carries the agent rows' }),
+        });
+      } else problem(`no Crew row on this ship is linked to the ${PERSONA_NAME[role]} agent for the ${role} seat — link one, or omit that role`, { step: `seat:${role}`, action: 'pick_seat', role, blocks: 'seat' });
     }
     // `pair` is optional and best-effort, unlike the four polled seats above:
     // a workspace with no interactive-session row yet is not a problem, just
@@ -1093,7 +1139,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
     let pairPick = pickSeat(scoped, pairAgent, stored?.seats?.pair);
     if (!pairPick.id && !pairPick.ambiguous && pairAgent && seatShipId) pairPick = pickSeat(unclaimed, pairAgent);
     if (pairPick.ambiguous) {
-      problems.push(`${pairPick.ambiguous.length} Crew rows are linked to the Pair agent, so the pair seat is ambiguous: ${listRows(pairPick.ambiguous)} — unlink all but one`);
+      problem(`${pairPick.ambiguous.length} Crew rows are linked to the Pair agent, so the pair seat is ambiguous: ${listRows(pairPick.ambiguous)} — unlink all but one`, { step: 'seat:pair', action: 'pick_seat', role: 'pair' });
     } else if (pairPick.id) {
       out.seats.pair = pairPick.id;
       if (pairPick.via === 'stored') (out.notes ??= []).push('pair seat kept by its stored id; it is not linked to its Agent yet, and crew links it on its next cycle');
@@ -1110,10 +1156,11 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
       const releaseId = stored?.releaseSeat && scoped.some((r) => r.id === stored.releaseSeat) ? stored.releaseSeat : undefined;
       if (releaseId) { out.releaseSeat = releaseId; out.releaseSeatAction = 'matched'; }
       else {
-        const created = await post<{ id: string }>(o, `/data-models/${out.models.crew}/records`, {
-          name: 'Release agent',
-          ship_id: shipRowId,
-        });
+        const created = await stepWrite(o.steps, { step: 'release_seat', message: 'no Crew row could be created for the release seat', role: 'release', blocks: 'release' },
+          () => post<{ id: string }>(o, `/data-models/${out.models.crew}/records`, {
+            name: 'Release agent',
+            ship_id: shipRowId,
+          }));
         out.releaseSeat = created.id;
         out.releaseSeatAction = 'created';
         provisioning.push('created Crew row for the release seat');
@@ -1161,7 +1208,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
     if (!out.meId) {
       // No identity to link or create with (the `/auth/me` call failed or
       // returned none): the pre-CREW-1798 selection, which only selects.
-      if (out.candidates.length === 0) problems.push('no non-seat Crew rows — which row is the operator?');
+      if (out.candidates.length === 0) problem('no non-seat Crew rows — which row is the operator?', { step: 'operator_row', action: 'pick_seat', role: 'operator' });
       else {
         const byEmail = out.meEmail ? people.filter((r) => emailOf(r).some((e) => eq(e, out.meEmail!))) : [];
         if (byEmail.length === 1) out.operator = byEmail[0]!.id;
@@ -1204,7 +1251,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
  * connect completes either way (CREW-1797's principle).
  */
 export async function linkOperatorRow(
-  o: AuthOptions & { dryRun?: boolean },
+  o: AuthOptions & { dryRun?: boolean; steps?: ConnectSteps },
   found: Discovered,
   row: { id: string; name?: string | null; email?: string | null },
 ): Promise<void> {
@@ -1218,8 +1265,10 @@ export async function linkOperatorRow(
   if (!row.email && found.meEmail) body.email = found.meEmail;
   try {
     await patch(o, `/data-models/${found.crewModelId}/records/${row.id}`, body);
+    found.operatorLinked = true;
     found.provisioning.push(`linked Crew row "${name}" to your account`);
   } catch (e) {
+    o.steps?.fail({ step: 'operator_link', message: `the Crew row "${name}" was not linked to your account`, ...writeRemedy(e) });
     if (!(e instanceof ConnectHttpError) || e.status !== 403) throw e;
     found.operatorUnlinked = true;
     found.provisioning.push(
@@ -1233,7 +1282,7 @@ export async function linkOperatorRow(
  * — from `/auth/me`, and makes it `found.operator` (CREW-1798). A 403 is
  * reported and leaves the operator unset, as before this existed.
  */
-export async function createOperatorRow(o: AuthOptions & { dryRun?: boolean }, found: Discovered): Promise<void> {
+export async function createOperatorRow(o: AuthOptions & { dryRun?: boolean; steps?: ConnectSteps }, found: Discovered): Promise<void> {
   if (!found.meId || !found.crewModelId) return;
   const name = found.meName || found.meEmail || 'Operator';
   if (o.dryRun) {
@@ -1252,6 +1301,7 @@ export async function createOperatorRow(o: AuthOptions & { dryRun?: boolean }, f
     found.candidates.push({ id: created.id, name, email: found.meEmail, user_id: found.meId, detail: found.meEmail });
     found.provisioning.push(`created Crew row "${name}" for you`);
   } catch (e) {
+    o.steps?.fail({ step: 'operator_row', message: 'your Crew row was not created', ...writeRemedy(e) });
     if (!(e instanceof ConnectHttpError) || e.status !== 403) throw e;
     found.provisioning.push('could not create your Crew row (no write access) — ask a workspace admin to add one with your user_id');
   }

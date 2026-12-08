@@ -7,6 +7,7 @@
 import { get, type AuthOptions, type Discovered } from './connect.ts';
 import { PERSONA_NAME, isAdminRole } from './agents.ts';
 import { ROLE_NAMES } from './config.ts';
+import type { StepFailure } from './connect-attention.ts';
 
 /**
  * `info` (CREW-3452) is neither a grant nor a miss: a fact worth stating that
@@ -94,6 +95,23 @@ export async function checkCapabilities(o: AuthOptions, found: Discovered): Prom
     ? { key: 'sync-personas', label: 'sync personas and skills', status: 'ok' }
     : await memberPersonaItem(o, found);
   return [crew, ships, repos, mint, sync];
+}
+
+/**
+ * The attention item a miss stands for (CREW-4039). Only what no sync or
+ * capability grant can settle is one: no write access to a table crew writes,
+ * and an app without its agent rows. A key that may not be issued is reported
+ * when issuing it is refused, since write access now allows it (TABL-4036).
+ */
+export function capabilityStep(i: CapabilityItem): StepFailure | undefined {
+  if (i.status !== 'missing' || i.key === 'mint-agent-keys') return undefined;
+  if (i.key === 'sync-personas') {
+    return { step: 'personas', message: 'the workspace is missing agent rows this ship needs', action: 'needs_admin', detail: 'update the tracker app so it carries the agent rows', blocks: 'route' };
+  }
+  return {
+    step: `capability:${i.key}`, message: `this key cannot ${i.label}`, action: 'needs_admin', detail: `give your account ${i.askFor ?? 'write access'}`,
+    ...(i.key === 'repos-table' ? {} : { blocks: 'route' as const }),
+  };
 }
 
 /** The stored form of a miss, repeated by `crew doctor`. */

@@ -166,7 +166,8 @@ import {
 } from '@tablation/client';
 import { getSessionStore, describeKeyStore, describeSecretStore } from './secret-store.ts';
 import { mintMissingSeatKeys, describeMintOutcome, type MintOutcome, revokeSeatKeys, describeRevokeOutcome, canMintAgentKeys, withFoundSeats, resolveSeatKey, resolveReleaseKey, SEAT_KEY_ROLES } from './seat-keys.ts';
-import { checkCapabilities, describeCapability, missLine } from './capability-check.ts';
+import { checkCapabilities, describeCapability, missLine, capabilityStep } from './capability-check.ts';
+import { ConnectSteps } from './connect-attention.ts';
 import { routeAvatarFailures } from './persona-avatars.ts';
 import { syncPersonas, fetchKeyRole, isAdminRole, isForbidden, personaDefaultPrompt, describeSyncOutcome, describeCrewLink, AgentsSyncError, fetchPersonaPrompt, personaPromptOptions, fetchSeatPersona, resolveAgentId, currentPersonaPrompt, PERSONA_NAME } from './agents.ts';
 import { runAgentsSync } from './agents-sync-run.ts';
@@ -4994,6 +4995,11 @@ switch (command) {
       connectEvents.emit('choice', message, choiceData(key, options));
       return die('crew connect', message, `re-run with --choose ${key}=<${options.map((o) => o.value).join('|')}>`, CHOICE_EXIT_CODE);
     };
+    // CREW-4039: what connect warns about is also an attention item and an `attention` event.
+    const steps = new ConnectSteps(
+      dryRun ? undefined : new State(cfg.ship.stateDir),
+      (item) => connectEvents.emit('attention', item.message, { ...item }),
+    );
     const stopWithProblem = (message: string, stage: string): never => {
       connectEvents.emit('problem', message, { stage });
       return process.exit(2);
@@ -5189,9 +5195,11 @@ switch (command) {
             `could not store the key in the OS keychain — ${(e as Error).message} — falling back to a key file`,
             '`crew doctor`',
           ));
+          steps.fail({ step: 'key_store', message: 'the key could not be stored in the OS keychain, so it is kept in a file', action: 'none' });
         }
       } else {
         emit.warn('no OS keychain support on this platform — falling back to a key file');
+        steps.fail({ step: 'key_store', message: 'this platform has no OS keychain, so the key is kept in a file', action: 'none' });
       }
     }
     const authOpts = { baseUrl, apiKey, userAgent: cfg.ship.userAgent };
@@ -5222,6 +5230,7 @@ switch (command) {
         sshPublicKey = ensureShipSshKeypair(cfg.ship.stateDir).publicKey;
       } catch (e) {
         emit.warn(`no SSH keypair synced — ${(e as Error).message}`);
+        steps.fail({ step: 'ssh_key', message: `no SSH key is on this machine's Ships row (${(e as Error).message})`, action: 'none' });
       }
     }
     // ISSUE-2249: a stable hashed machine id, matched before the name. Best-effort
@@ -5231,6 +5240,7 @@ switch (command) {
       machineId = ensureMachineId(cfg.ship.stateDir, { override: value('machine-id') });
     } catch (e) {
       emit.warn(`no machine id — ${(e as Error).message}`);
+      steps.fail({ step: 'machine_id', message: `this machine has no machine id (${(e as Error).message}), so its Ships row is matched by name`, action: 'none' });
     }
     const ship = {
       name: cfg.ship.name, platform: cfg.ship.platform, machineId,
@@ -5242,7 +5252,7 @@ switch (command) {
     };
 
     const runConnect = async (ws: string, proj: string | undefined): Promise<void> => {
-      let found = await discover({ ...authOpts, workspace: ws, project: proj, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r) });
+      let found = await discover({ ...authOpts, workspace: ws, project: proj, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r), steps });
       // CREW-2668: the route and `hydrateApiKeys` use `found.workspaceSlug`, so
       // the keychain entry and remembered pointer must sit under it too.
       if (store && keychainBacked && sessionAddress && sessionAddress !== found.workspaceSlug) {
@@ -5283,7 +5293,7 @@ switch (command) {
           const installedSlug = await offerTemplateInstall(authOpts, found.workspaceId, canAsk ? undefined : true);
           if (installedSlug) {
             connectEvents.emit('template_installed', `installed project ${installedSlug}`, { projectSlug: installedSlug });
-            found = await discover({ ...authOpts, workspace: ws, project: installedSlug, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r) });
+            found = await discover({ ...authOpts, workspace: ws, project: installedSlug, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r), steps });
           }
         }
       }
@@ -5299,6 +5309,7 @@ switch (command) {
       if (found.shipRow) {
         connectEvents.emit('ship_row', `Ships row "${found.shipRow.name}" ${found.shipRow.action}`, found.shipRow);
       }
+      steps.flush();
       // The route's own identity, built from the SLUGS `discover()` resolved
       // — never from a display name, which may hold spaces/mixed case a
       // route string and a state-file path segment cannot.
@@ -5315,6 +5326,11 @@ switch (command) {
         for (const i of capabilities) process.stderr.write(`  ${describeCapability(i)}\n`);
       }
       const capabilityMisses = capabilities.filter((i) => i.status === 'missing').map(missLine);
+      for (const i of capabilities) {
+        const failure = capabilityStep(i);
+        if (failure) steps.fail(failure);
+        if (i.status === 'skipped') steps.hold(i.key === 'sync-personas' ? 'personas' : `capability:${i.key}`);
+      }
       // One release-lock row per repo of this route (CREW-1384): every repo the
       // board's Repos table names plus every checkout this ship configured for
       // the route. Idempotent and safe against another ship connecting at once.
@@ -5322,11 +5338,19 @@ switch (command) {
         const configured = cfg.routes.find((r) => r.route === route);
         const repoNames = [...Object.values(found.repoNames ?? {}), ...(configured ? reposOf(configured).map((t) => t.name) : [])]
           .filter((n) => !!n);
-        try {
-          const made = await provisionReleaseLocks(authOpts, found.locksModelId, route, repoNames);
-          for (const sc of made) emit.note(`created release lock row ${sc}`);
-        } catch (e) {
-          emit.warn(withFix(`could not provision release lock rows — ${(e as Error).message}`, '`crew doctor`'));
+        // One repository at a time, so an item names exactly the repository whose releases will not run.
+        let warned = false;
+        for (const repo of [...new Set(repoNames)].sort()) {
+          const scope = releaseLockScope(route, repo);
+          try {
+            const made = await provisionReleaseLocks(authOpts, found.locksModelId, route, [repo]);
+            for (const sc of made) emit.note(`created release lock row ${sc}`);
+            clearShipAttention(new State(cfg.ship.stateDir), releaseLockMissingKey(scope));
+          } catch (e) {
+            if (!warned) emit.warn(withFix(`could not provision release lock rows — ${(e as Error).message}`, '`crew doctor`'));
+            warned = true;
+            steps.raise(releaseLockMissingItem(route, repo, e instanceof ConnectHttpError && e.status === 403 ? 'forbidden' : 'error'));
+          }
         }
       }
       // `discover()` already tried to match this key's own identity email
@@ -5337,12 +5361,12 @@ switch (command) {
       if (!operator && found.candidates.length > 0 && canAsk) {
         const picked = await pickOperator(found.candidates, { id: found.meId, name: found.meName, email: found.meEmail });
         if (picked === NEW_OPERATOR_ROW) {
-          await createOperatorRow({ ...authOpts, dryRun }, found);
+          await createOperatorRow({ ...authOpts, dryRun, steps }, found);
           operator = found.operator;
         } else if (picked) {
           operator = picked;
           const row = found.holds.find((h) => h.id === picked);
-          if (row && found.meId && row.user_id !== found.meId) await linkOperatorRow({ ...authOpts, dryRun }, found, row);
+          if (row && found.meId && row.user_id !== found.meId) await linkOperatorRow({ ...authOpts, dryRun, steps }, found, row);
         }
       }
       // Read whatever this route already had — a re-run must not clobber a
@@ -5374,7 +5398,7 @@ switch (command) {
       if (connectEvents.json && !operator && found.candidates.length > 0) {
         const answer = connectChoices.operator;
         if (answer === 'new') {
-          await createOperatorRow({ ...authOpts, dryRun }, found);
+          await createOperatorRow({ ...authOpts, dryRun, steps }, found);
           operator = found.operator;
         } else if (answer !== undefined) {
           const row = found.holds.find((h) => h.id === answer);
@@ -5382,7 +5406,7 @@ switch (command) {
           operator = row!.id;
           found.operatorAction = 'matched';
           if (found.meId && row!.user_id !== found.meId) {
-            await linkOperatorRow({ ...authOpts, dryRun }, found, row!);
+            await linkOperatorRow({ ...authOpts, dryRun, steps }, found, row!);
             found.operatorAction = 'linked';
           }
         } else {
@@ -5396,6 +5420,7 @@ switch (command) {
       if (!operator && found.operatorCompared && found.operatorAction !== 'would-create') {
         emit.warn(`crew connect: no Crew row matched you — ${found.operatorCompared}`);
         connectEvents.emit('operator_row', 'no Crew row matched you', { action: 'unmatched', compared: found.operatorCompared });
+        steps.fail({ step: 'operator_row', message: 'no Crew row matched you', action: 'pick_seat', role: 'operator' });
       }
       if (operator) {
         const opRow = found.holds.find((h) => h.id === operator);
@@ -5409,14 +5434,18 @@ switch (command) {
           ...(opEmail ? { email: opEmail } : {}),
         });
       }
+      // CREW-4039: a rerun that takes the operator from the last one does not retry the link.
+      if (!found.operatorLinked && !found.holds.find((h) => h.id === operator)?.user_id) steps.hold('operator_link');
       // CREW-4240: end by saying what `crew doctor` says when the operator cannot be attributed.
       if (operator && !dryRun) {
         const opRow = found.holds.find((h) => h.id === operator);
         if (found.operatorUnlinked || (opRow && !opRow.user_id && !found.meId)) {
           emit.warn(`crew connect: tickets filed from this machine will carry no Operator — the Crew row "${opRow?.name || operator}" has no User; ask a workspace admin to set User on that row, then re-run \`crew connect\``);
+          steps.fail({ step: 'operator_link', message: `tickets filed from this machine will carry no Operator: the Crew row "${opRow?.name || operator}" has no User`, action: 'needs_admin', detail: 'set User on that Crew row' });
         }
       } else if (!operator && found.operatorAction !== 'would-create' && !found.operatorCompared) {
         emit.warn('crew connect: this machine has no operator, so tickets filed from it will carry no Operator; run `crew connect` signed in as the person who owns the machine');
+        steps.fail({ step: 'operator_row', message: 'this machine has no operator, so tickets filed from it will carry no Operator', action: 'sign_in' });
       }
       // CREW-2573: a dry run on a Crew table with no person rows would create the
       // operator's own row. That is a resolved operator, just without an id yet.
@@ -5443,6 +5472,7 @@ switch (command) {
           `could be it, none matching this key's own email, and there's no terminal to ask`,
           'run `crew connect` from a real terminal to pick one, or pass --key for a key whose own identity email matches exactly one Crew row',
         ));
+        steps.fail({ step: 'operator_row', message: 'the route was not written: the operator could not be determined', action: 'pick_seat', role: 'operator', blocks: 'route' });
         stopWithProblem(`cannot determine the operator — ${found.candidates.length} Crew row(s) could be it`, 'operator');
       }
       const alreadyReviewed = new Set(previous?.reviewedStatuses ?? []);
@@ -5575,15 +5605,35 @@ switch (command) {
       // CREW-1603: seats already linked to Agents rows get their agent keys now;
       // a first connect has none linked yet, and `crew agents sync` mints them.
       let mintOutcomes: MintOutcome[] = [];
+      // CREW-4039: seat keys and reads are only judged by a run that tried them.
+      let seatsChecked = false;
+      let avatarsTried = false;
+      const seatSteps = (minted: MintOutcome[], reads: Awaited<ReturnType<typeof probeSeatReads>>): void => {
+        seatsChecked = true;
+        for (const m of minted) {
+          if (m.action === 'forbidden') {
+            steps.fail({ step: 'seat_keys', message: 'agent keys could not be issued for this ship', action: 'needs_admin', detail: "give your account write access to the project's seats table" });
+          } else if (m.action === 'failed') {
+            steps.fail({ step: `seat_key:${m.role}`, message: `no agent key for the ${m.role} seat (${m.detail ?? 'unknown error'})`, action: 'reconnect', role: m.role });
+          }
+        }
+        for (const p of reads) {
+          if (p.state !== 'forbidden') continue;
+          steps.fail({ step: `seat_read:${p.role}`, message: `the ${p.role} seat's agent key cannot read the tracker`, action: 'needs_admin', role: p.role, detail: "update the tracker app so the project gives its agents a role", blocks: p.role === 'release' ? 'release' : 'seat' });
+        }
+      };
       if (!dryRun && previous?.agentPersonas && existingRoute?.resolved) {
         try {
           mintOutcomes = await mintMissingSeatKeys(withFoundSeats(existingRoute, found, previous.releaseAgentId), { userAgent: cfg.ship.userAgent, shipName: cfg.ship.name });
           for (const o of mintOutcomes) emit.note(describeMintOutcome(o));
-          for (const p of await probeSeatReads({ ...existingRoute, resolved: { ...existingRoute.resolved, seats: found.seats } }, { userAgent: cfg.ship.userAgent })) {
+          const reads = await probeSeatReads({ ...existingRoute, resolved: { ...existingRoute.resolved, seats: found.seats } }, { userAgent: cfg.ship.userAgent });
+          for (const p of reads) {
             if (p.state === 'forbidden') emit.warn(describeSeatForbidden(p.role, p.tables));
           }
+          seatSteps(mintOutcomes, reads);
         } catch (e) {
           emit.warn(withFix(`seat keys: skipped (${(e as Error).message})`, '`crew agents sync`'));
+          steps.fail({ step: 'seat_keys', message: `agent keys were not checked (${(e as Error).message})`, action: 'reconnect' });
         }
       }
       for (const sr of found.seatRows ?? []) {
@@ -5633,6 +5683,7 @@ switch (command) {
             routineLine(`API key stored in ${storeLabel()} for ${hostFromUrl(baseUrl)}/${found.workspaceSlug}.`);
           } catch (e) {
             emit.warn(withFix(`could not store the key in ${storeLabel()} — ${(e as Error).message} — falling back to a key file`, '`crew doctor`'));
+            steps.fail({ step: 'key_store', message: `the key could not be stored in ${storeLabel()}, so it is kept in a file`, action: 'none' });
           }
         }
       }
@@ -5682,7 +5733,10 @@ switch (command) {
       }
       if (writeFirstRun) {
         wroteConfig = writeNewConfig(wizard.configPath, renderFullConfig(wizard.answers, routeBlock));
-        if (!wroteConfig) emit.warn(`${wizard.configPath} appeared while connecting — leaving it alone`);
+        if (!wroteConfig) {
+          emit.warn(`${wizard.configPath} appeared while connecting — leaving it alone`);
+          steps.fail({ step: 'config', message: `${wizard.configPath} appeared while connecting, so the route was not written to it`, action: 'reconnect', blocks: 'route' });
+        }
       }
       // CREW-2558: under `--json` the route block goes to stderr as prose, so say on
       // the event stream whether crew.yaml was written and, if not, why. A dry run
@@ -5729,6 +5783,10 @@ switch (command) {
           const { line, action } = adapter.ensureMcpResult ? adapter.ensureMcpResult(mcpOpts) : { line: adapter.ensureMcp(mcpOpts), action: undefined };
           connectEvents.emit('mcp_registered', line, { harness: tc.harness, bin: tc.bin, url: mcpUrl, ...(action ? { action } : {}) });
           routineLine(line);
+          // Only Claude's adapter says what happened; no action there means nothing was registered.
+          if (adapter.ensureMcpResult && !action && !dryRun && !isManagedShipKind(value('ship-kind'))) {
+            steps.fail({ step: `mcp:${tc.harness}`, message: `the tablation MCP server was not registered with ${tc.bin}`, action: 'reconnect' });
+          }
         }
         // CREW-1517: Pair for the other harnesses `ship.pair` lists. Claude's is
         // the registration just done above, so it is not repeated here.
@@ -5774,10 +5832,16 @@ switch (command) {
         if (!operator) process.stderr.write(`  Also set operator in ${resolvedPath} before arming it.\n`);
       } else if (appendedToExisting) {
         // CREW-3914: the route is in the file now; the line above says how to enable it.
-        if (!operator) emit.warn(`no operator resolved: set it in ${resolvedPath} before arming this route`);
+        if (!operator) {
+          emit.warn(`no operator resolved: set it in ${resolvedPath} before arming this route`);
+          steps.fail({ step: 'operator_row', message: 'no operator resolved for this route', action: 'pick_seat', role: 'operator' });
+        }
       } else if (routeInConfig) {
         // The report above already ends with the next step.
-        if (!operator) emit.warn(`no operator resolved: set it in ${resolvedPath} before arming this route`);
+        if (!operator) {
+          emit.warn(`no operator resolved: set it in ${resolvedPath} before arming this route`);
+          steps.fail({ step: 'operator_row', message: 'no operator resolved for this route', action: 'pick_seat', role: 'operator' });
+        }
       } else if (operator) {
         process.stderr.write(
           `\n  Paste the block above under routes: in crew.yaml, then: crew doctor ${route}\n`,
@@ -5799,6 +5863,7 @@ switch (command) {
       if (!dryRun && !flag('no-agents-sync')) {
         const skip = (why: string) => {
           emit.warn(`agents sync: skipped (${why})`);
+          steps.fail({ step: 'agents_sync', message: `agents were not synced (${why})`, action: 'reconnect' });
           connectEvents.emit('agents_synced', `agents sync skipped: ${why}`, { route, skipped: why });
         };
         let syncRoute: Route | undefined;
@@ -5818,12 +5883,25 @@ switch (command) {
             });
             const minted = await mintMissingSeatKeys(syncRoute, { userAgent: cfg.ship.userAgent, shipName: cfg.ship.name });
             for (const m of minted) emit.note(describeMintOutcome(m));
-            for (const p of await probeSeatReads(syncRoute, { userAgent: cfg.ship.userAgent })) {
+            const reads = await probeSeatReads(syncRoute, { userAgent: cfg.ship.userAgent });
+            for (const p of reads) {
               if (p.state === 'forbidden') emit.warn(describeSeatForbidden(p.role, p.tables));
+            }
+            seatSteps(minted, reads);
+            avatarsTried = !run.readOnly;
+            const unwritten = run.skillResult?.warnings ?? [];
+            if (unwritten.length > 0) {
+              steps.fail({ step: 'skill_fields', message: `parts of the agent skills were not written: ${unwritten.join('; ')}`, action: 'needs_admin', detail: 'update the tracker app' });
+            }
+            for (const role of Object.keys(run.avatarFailures)) {
+              steps.fail({ step: `persona_avatar:${role}`, message: `the ${role} agent's picture was not uploaded`, action: 'reconnect' });
             }
             if (run.readOnly) {
               const missing = run.personaResult.outcomes.some((p) => p.action === 'missing');
-              if (missing) emit.warn("A workspace admin has to open the Crew app or run `crew agents sync` once before this ship's seats can run.");
+              if (missing) {
+                emit.warn("A workspace admin has to open the Crew app or run `crew agents sync` once before this ship's seats can run.");
+                steps.fail({ step: 'personas', message: 'the workspace is missing agent rows this ship needs', action: 'needs_admin', detail: 'update the tracker app so it carries the agent rows', blocks: 'route' });
+              }
               else emit.note("Seats are linked to the workspace's existing personas.");
             }
             connectEvents.emit('agents_synced', run.readOnly ? 'agents linked (read-only key)' : 'agents synced', {
@@ -5840,6 +5918,12 @@ switch (command) {
           skip(`"${route}" is not in crew.yaml yet; add the block above, then run \`crew agents sync\``);
         }
       }
+      if (!seatsChecked) for (const s of ['seat_keys', 'seat_key', 'seat_read']) steps.hold(s);
+      if (!avatarsTried) for (const s of ['persona_avatar', 'skill_fields']) steps.hold(s);
+      if (flag('no-agents-sync')) steps.hold('agents_sync');
+      if (flag('no-mcp')) steps.hold('mcp');
+      if (!keychainBacked) steps.hold('key_store');
+      steps.finish();
       connectEvents.emit('done', `connected ${route}`, {
         route, resolvedPath: dryRun ? undefined : resolvedPath, configPath: wroteConfig ? wizard!.configPath : undefined,
         wroteConfig, operator, dryRun, unresolved: found.problems.length,
@@ -5900,6 +5984,8 @@ switch (command) {
         await runConnect(workspace, project);
       }
     } catch (e) {
+      // A write that stopped connect has recorded its step; store it before exiting.
+      steps.flush();
       // A bad key/workspace pairing is an operator mistake, not a crash —
       // same reasoning as the crew.yaml ConfigError handling above main().
       if (e instanceof ConnectHttpError) {
