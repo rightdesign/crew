@@ -118,7 +118,12 @@ export function worktreeExists(parent: string, prefix: string, n: number): boole
  * worktree exists answers "no" for a ticket whose worktree is alive next
  * door — and `reap` acts on that answer by killing processes.
  */
-export interface WorktreeLocation { parent: string; prefix: string }
+export interface WorktreeLocation {
+  parent: string;
+  prefix: string;
+  /** The checkout's directory name, which starts a default-named `<checkout>-<branch>` worktree. */
+  checkout?: string;
+}
 
 export const worktreeExistsIn = (where: WorktreeLocation[], n: number): boolean =>
   where.some((w) => worktreeExists(w.parent, w.prefix, n));
@@ -129,13 +134,19 @@ export function findOrphans(parent: string, prefix: string, s: PortScheme = DEFA
   return findOrphansIn([{ parent, prefix }], s);
 }
 
-/** Orphans across every repository — see `worktreeExistsIn`. */
+/**
+ * Orphans across every repository — see `worktreeExistsIn`. A port with no
+ * worktree is not enough (CREW-4432): `base + n` can fall in the OS's ephemeral
+ * range, and `reap` kills what this returns. The process must also point into a
+ * directory named like one of these repositories' worktrees for that number.
+ */
 export function findOrphansIn(where: WorktreeLocation[], s: PortScheme = DEFAULT_PORTS): Orphan[] {
   const orphans: Orphan[] = [];
   for (const l of listeners()) {
     const t = ticketForPort(l.port, s);
     if (!t) continue;
     if (worktreeExistsIn(where, t.n)) continue;
+    if (l.pid === process.pid || !tiedToRemovedWorktree(l.pid, where, t.n)) continue;
     orphans.push({ ...l, ...t });
   }
   return orphans;
@@ -155,6 +166,31 @@ function cwdOf(pid: number): string {
   return /^n(.*)$/m.exec(run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']))?.[1] ?? '';
 }
 
+/** A process's full command line, or '' when it cannot be read. */
+export const commandOf = (pid: number): string => run('ps', ['-ww', '-p', String(pid), '-o', 'command=']).trim();
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Is this process running in, or naming, a directory that was a worktree for
+ * ticket `n`? The directory itself is usually gone, so this goes by name:
+ * `<prefix><n>` or `<checkout>-…-<n>`, beside the checkout. A deleted working
+ * directory is still reported by its old path (Linux appends ` (deleted)`).
+ */
+function tiedToRemovedWorktree(pid: number, where: WorktreeLocation[], n: number): boolean {
+  const seen = [cwdOf(pid), commandOf(pid)];
+  return where.some((w) => {
+    const names = [escapeRegExp(w.prefix)];
+    if (w.checkout) names.push(`${escapeRegExp(w.checkout)}-(?:[^/\\s]*-)?`);
+    let real = w.parent;
+    try { real = realpathSync(w.parent); } catch { /* keep the given path */ }
+    return [w.parent, real].some((parent) => {
+      const dir = new RegExp(`(?:^|[\\s=])${escapeRegExp(parent)}/(?:${names.join('|')})0*${n}(?=[/\\s]|$)`);
+      return seen.some((text) => dir.test(text));
+    });
+  });
+}
+
 /**
  * Can this process be tied to the worktree: running in it, or naming it on its
  * command line? The path must end there or continue with `/`, so `proj-44`
@@ -166,8 +202,8 @@ function tiedToWorktree(pid: number, path: string): boolean {
   try { real = realpathSync(path); } catch { /* already removed */ }
   const cwd = cwdOf(pid);
   if (cwd === real || cwd.startsWith(`${real}/`)) return true;
-  const command = run('ps', ['-ww', '-p', String(pid), '-o', 'command=']);
-  return [path, real].some((p) => new RegExp(`${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[/\\s]|$)`).test(command));
+  const command = commandOf(pid);
+  return [path, real].some((p) => new RegExp(`${escapeRegExp(p)}(?=[/\\s]|$)`).test(command));
 }
 
 /**

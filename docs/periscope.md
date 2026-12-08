@@ -191,6 +191,8 @@ URL `(proxy)`.
   `periscope.inspector: repo` serves its own overlay and drop-file route; the
   proxy is still in front, but injects nothing and serves no
   `/__periscope/` routes.
+- **A busy port.** An earlier periscope proxy still on the port is replaced.
+  Any other program there is left running, and `up` fails naming its process id.
 - **Lifecycle.** The proxy ends with the periscope: `down` and the idle check
   stop it with the dev server, and `up --resume` starts it again. It adds no
   authentication. Remote reach comes only from [relayed previews](#relayed-previews).

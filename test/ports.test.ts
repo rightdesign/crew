@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { proxyPortFor, ticketForPort, worktreeExists, worktreeExistsIn, DEFAULT_PORTS, listeners, pidsInWorktree } from '../src/ports.ts';
+import { proxyPortFor, ticketForPort, worktreeExists, worktreeExistsIn, DEFAULT_PORTS, listeners, pidsInWorktree, findOrphansIn } from '../src/ports.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 
 test('a port maps back to its ticket and role', () => {
@@ -115,6 +115,37 @@ for (const tie of TIES) {
     try {
       const scheme = { backendBase: port - 4424, frontendBase: 0, span: 1000 };
       assert.equal(pidsInWorktree(wt, 4424, scheme).includes(child.pid!), tie.mine);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+}
+
+// CREW-4432. `reap` kills what this returns, so a derived port is not enough:
+// the process must point into a directory named like the repo's worktree.
+const LEFTOVERS: { name: string; orphan: boolean; dir: string; by: 'cwd' | 'argument'; removed?: boolean }[] = [
+  { name: 'is unrelated to any worktree', orphan: false, dir: 'elsewhere', by: 'cwd' },
+  { name: 'runs in a prefix-named leftover', orphan: true, dir: 'proj-issue-9', by: 'cwd' },
+  { name: 'runs in a <checkout>-<branch> leftover', orphan: true, dir: 'proj-tabl-009', by: 'cwd' },
+  { name: 'runs in a worktree that has been deleted', orphan: true, dir: 'proj-crew-9', by: 'cwd', removed: true },
+  { name: 'names the removed worktree on its command line', orphan: true, dir: 'proj-crew-9', by: 'argument' },
+  { name: 'runs in another ticket\'s directory', orphan: false, dir: 'proj-issue-90', by: 'cwd' },
+  { name: 'runs in someone else\'s directory that ends in the number', orphan: false, dir: 'holiday-9', by: 'cwd' },
+];
+
+for (const left of LEFTOVERS) {
+  test(`a listener on a worktree-less port ${left.orphan ? 'is' : 'is not'} an orphan when it ${left.name}`, async () => {
+    const parent = mkdtempSync(join(tmpdir(), 'crew-wt-'));
+    const dir = join(parent, left.dir);
+    const outside = join(parent, 'outside');
+    mkdirSync(dir);
+    mkdirSync(outside);
+    const { child, port } = left.by === 'cwd' ? await listenerFrom(dir) : await listenerFrom(outside, [join(dir, 'server.js')]);
+    try {
+      if (left.removed) rmdirSync(dir);
+      const scheme = { backendBase: port - 9, frontendBase: 0, span: 10 };
+      const where = [{ parent, prefix: 'proj-issue-', checkout: 'proj' }];
+      assert.equal(findOrphansIn(where, scheme).some((o) => o.pid === child.pid), left.orphan);
     } finally {
       child.kill('SIGKILL');
     }

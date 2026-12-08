@@ -2301,6 +2301,7 @@ const worktreeLocations = async (c: typeof route) =>
   (await resolvedRepos(c)).map((r) => ({
     parent: resolvePath(r.dir, '..'),
     prefix: r.config.worktrees.prefix,
+    checkout: basename(r.dir),
   }));
 
 /**
@@ -6066,11 +6067,12 @@ switch (command) {
     // board owns it. A live lookup per row would turn an offline port scan
     // into one that can hang or fail on a flaky tracker, for a display-only
     // improvement. Not worth it; see the ticket's own tag with `crew inbox`.
+    const orphaned = new Set(findOrphansIn(where).map((o) => `${o.pid}:${o.port}`));
     for (const r of rows) {
       const live = worktreeExistsIn(where, r.t!.n);
       process.stdout.write(
         `${String(r.port).padEnd(6)} ${r.t!.role.padEnd(9)} ISSUE-${String(r.t!.n).padEnd(5)} ` +
-          `pid ${String(r.pid).padEnd(7)} ${live ? 'worktree present' : 'ORPHAN — worktree gone'}\n`,
+          `pid ${String(r.pid).padEnd(7)} ${live ? 'worktree present' : orphaned.has(`${r.pid}:${r.port}`) ? 'ORPHAN — worktree gone' : 'no worktree — not shown to be crew\'s'}\n`,
       );
     }
     break;

@@ -7,7 +7,9 @@ import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { createPeriscopeProxy, injectScript, relaxCsp, parsePointedBody, proxiedUrl } from '../src/periscope-proxy.ts';
+import { createPeriscopeProxy, injectScript, relaxCsp, parsePointedBody, proxiedUrl, launchProxy } from '../src/periscope-proxy.ts';
+import { spawn } from 'node:child_process';
+import { killGently, pidsOnPort } from '../src/ports.ts';
 import { INSPECTOR_ROUTE } from '../src/periscope-inspector.ts';
 import { readPointedAt } from '../src/periscope-pointed.ts';
 
@@ -200,4 +202,41 @@ test('parsePointedBody rejects absolute paths, traversal and non-positive lines'
 test('proxiedUrl keeps the dev server\'s path and query on the proxy origin', () => {
   assert.equal(proxiedUrl('http://localhost:40900/', 'localhost', 50900), 'http://localhost:50900/');
   assert.equal(proxiedUrl('http://localhost:40900/app?x=1', '0.0.0.0', 50900), 'http://0.0.0.0:50900/app?x=1');
+});
+
+// CREW-4432: only an earlier periscope proxy may be stopped to free the port.
+async function holder(args: string[]) {
+  const code = 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>console.log(s.address().port))';
+  const child = spawn(process.execPath, ['-e', code, '--', ...args], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const port = await new Promise<number>((resolve, reject) => {
+    child.once('error', reject);
+    child.stdout.once('data', (d) => resolve(Number(String(d).trim())));
+  });
+  return { child, port };
+}
+// Stands in for `crew periscope-proxy`: listens where the launch environment says.
+const FAKE_PROXY = [process.execPath, '-e', 'require("node:net").createServer().listen(Number(process.env.CREW_PROXY_PORT),"127.0.0.1")', '--'];
+const launch = (port: number) => launchProxy(
+  FAKE_PROXY, mkdtempSync(join(tmpdir(), 'crew-proxy-wt-')), 'http://127.0.0.1:1/', port - 50000, { host: '127.0.0.1', inject: true },
+);
+
+test('launching refuses, and stops nothing, when another program holds the proxy port', async () => {
+  const { child, port } = await holder([]);
+  try {
+    await assert.rejects(launch(port), new RegExp(`port ${port} .*pid ${child.pid}`));
+    assert.deepEqual(pidsOnPort(port), [child.pid]);
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
+
+test('launching replaces a stale periscope proxy on the port', async () => {
+  const { child, port } = await holder(['periscope-proxy', '/gone/proj-9/.crew/pointed-at.jsonl']);
+  try {
+    assert.equal(await launch(port), `http://127.0.0.1:${port}/`);
+    assert.ok(!pidsOnPort(port).includes(child.pid!));
+  } finally {
+    child.kill('SIGKILL');
+    await killGently(pidsOnPort(port), 100);
+  }
 });

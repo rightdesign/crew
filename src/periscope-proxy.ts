@@ -33,8 +33,8 @@ import { connect as tlsConnect } from 'node:tls';
 import { dirname, isAbsolute } from 'node:path';
 import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib';
 import { INSPECTOR_ROUTE, INSPECTOR_SOURCE, POINTED_ROUTE } from './periscope-inspector.ts';
-import { killGently, pidsOnPort, proxyPortFor } from './ports.ts';
-import { pointedAtFile, type PointedAt } from './periscope-pointed.ts';
+import { commandOf, killGently, pidsOnPort, proxyPortFor } from './ports.ts';
+import { POINTED_AT_REL, pointedAtFile, type PointedAt } from './periscope-pointed.ts';
 
 const MAX_BODY_BYTES = 8 * 1024;
 const SCRIPT_TAG = `<script type="module" src="${INSPECTOR_ROUTE}"></script>`;
@@ -311,11 +311,18 @@ export function accepts(host: string, port: number, timeoutMs = 500): Promise<bo
   });
 }
 
+/** Is this the detached process `launchProxy` starts, for any worktree? */
+function isPeriscopeProxy(pid: number): boolean {
+  const command = commandOf(pid);
+  return /\speriscope-proxy\s/.test(command) && command.endsWith(`/${POINTED_AT_REL}`);
+}
+
 /**
  * Starts the proxy for a worktree as a detached process (it must outlive the
- * `crew periscope up` that starts it) and returns the viewer's URL. Whatever
- * already listens on the ticket's proxy port is a stale proxy from an earlier
- * run and is stopped first. The drop file path is on the command line so
+ * `crew periscope up` that starts it) and returns the viewer's URL. A periscope
+ * proxy already listening on the ticket's proxy port is stale and is stopped
+ * first. Anything else there is left running and the launch fails (CREW-4432):
+ * the port can be in the OS's ephemeral range. The drop file path is on the command line so
  * `pidsInWorktree` finds the process by its worktree as well as by its port.
  */
 export async function launchProxy(
@@ -326,8 +333,12 @@ export async function launchProxy(
   o: { host: string; inject: boolean; waitMs?: number },
 ): Promise<string> {
   const port = proxyPortFor(number);
-  const stale = pidsOnPort(port);
-  if (stale.length) await killGently(stale);
+  const holders = pidsOnPort(port);
+  const foreign = holders.filter((pid) => !isPeriscopeProxy(pid));
+  if (foreign.length) {
+    throw new Error(`port ${port} is in use by another program (pid ${foreign.join(', ')}); stop it, then try again`);
+  }
+  if (holders.length) await killGently(holders);
   const launch: ProxyLaunch = { worktree, target: previewUrl, host: o.host, port, inject: o.inject };
   const [cmd, ...args] = invocation;
   const child = spawn(cmd!, [...args, 'periscope-proxy', pointedAtFile(worktree)], {
