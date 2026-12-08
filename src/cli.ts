@@ -7952,12 +7952,27 @@ switch (command) {
     }
     // CREW-4019: `--no-tracker` answers from the ship alone and makes no tracker request. It is the
     // light read a monitor repeats every few seconds; what it leaves out is named under `tracker.omitted`.
-    const noTracker = flag('no-tracker');
-    if (noTracker && !flag('json')) die('crew status', '--no-tracker applies to --json', '`crew status --json --no-tracker`');
+    const lightRead = flag('no-tracker');
+    if (lightRead && !flag('json')) die('crew status', '--no-tracker applies to --json', '`crew status --json --no-tracker`');
     // The open board is read once per run and shared by the owes block and the held-releases block (CREW-4019).
     let openRead: ReturnType<Tracker['openTickets']> | undefined;
     const openTicketsOnce = () => (openRead ??= statusTracker.openTickets());
     const trackerReadAt = new Date().toISOString();
+    // CREW-4483: a tracker that refuses the key (or cannot be reached) must not cost the document: it
+    // holds the local items that say why. These two reads are the ones that report a failure (`shipRows`
+    // and the rest answer empty), so they decide it; after a failure the run continues as the light read
+    // does, and `tracker.error` says why. It exits 0, since a monitor drops the output of a failed command.
+    let trackerError: string | undefined;
+    let crewRows: Awaited<ReturnType<Tracker['crewRows']>> = [];
+    if (!lightRead) {
+      try {
+        await openTicketsOnce();
+        if (Object.keys(route.resolved?.seats ?? {}).length) crewRows = await statusTracker.crewRows();
+      } catch (e) {
+        trackerError = (e as Error).message;
+      }
+    }
+    const noTracker = lightRead || trackerError !== undefined;
     const shipRows = noTracker ? [] : await statusTracker.shipRows();
     const engagedTicketIds = shipRows.map((s) => s.engaged_ticket_id).filter((id): id is string => !!id);
     const engagedTickets = engagedTicketIds.length ? await statusTracker.ticketsByIds(engagedTicketIds) : [];
@@ -7975,7 +7990,7 @@ switch (command) {
     if (!noTracker) {
       const seatIdsAll = route.resolved?.seats ?? {};
       if (Object.keys(seatIdsAll).length) {
-        const restricted = seatProjectRestrictions(await statusTracker.crewRows().catch(() => []), statusTracker.contract.crew.projects, () => false);
+        const restricted = seatProjectRestrictions(crewRows, statusTracker.contract.crew.projects, () => false);
         const nameOf = new Map(projects.map((p) => [p.id, p.name]));
         for (const [role, id] of Object.entries(seatIdsAll)) {
           const set = id ? restricted.get(id) : undefined;
@@ -8000,8 +8015,8 @@ switch (command) {
     const thisSlug = routeSlug(route.route);
     const otherSources = new Map<string, Tracker | undefined>();
     const sourceFor = (slug: string): Tracker | undefined => {
-      if (noTracker) return undefined;
-      if (slug === thisSlug) return statusTracker;
+      if (lightRead) return undefined;
+      if (slug === thisSlug) return trackerError === undefined ? statusTracker : undefined;
       if (!otherSources.has(slug)) {
         const rt = cfg.routes.find((x) => routeSlug(x.route) === slug);
         let t: Tracker | undefined;
@@ -8025,7 +8040,6 @@ switch (command) {
       // ISSUE-417. Both live on the tracker, not in local config, so this
       // reads the Crew rows fresh rather than trusting anything cached.
       const seatIds = route.resolved?.seats ?? {};
-      const crewRows = !noTracker && Object.keys(seatIds).length ? await statusTracker.crewRows() : [];
       // CREW-3449: a stored seat id whose Crew row is gone (a definite 404, not a failed read).
       const seatProbes = noTracker ? [] : await probeSeats(route, (id) => statusTracker.crewRow(id));
       const seatProbeOf = (role: string): SeatProbe | undefined => seatProbes.find((p) => p.role === role);
@@ -8093,8 +8107,9 @@ switch (command) {
         },
         // Additive (CREW-4019): when the tracker-derived blocks were read, or that they were left out
         // (`--no-tracker`) and which. A block named in `omitted` is absent, never empty.
+        // `error` (additive, CREW-4483) is present only when the read was attempted and failed.
         tracker: noTracker
-          ? { read: false, readAt: null, omitted: [...TRACKER_BLOCKS] }
+          ? { read: false, readAt: null, omitted: [...TRACKER_BLOCKS], ...(trackerError === undefined ? {} : { error: trackerError }) }
           : { read: true, readAt: trackerReadAt, omitted: [] },
         // Additive (CREW-1402): what the operator owes. `version` stays 1.
         ...(noTracker ? {} : { todo: todo.map((i) => ({ ticket: displayKey(i.ticket), title: i.ticket.title ?? null, reasons: i.reasons })) }),
@@ -8175,7 +8190,7 @@ switch (command) {
       break;
     }
 
-    const shipAttention = mergeSeatAttention(openShipAttention(state), route, await probeSeats(route, (id) => statusTracker.crewRow(id)));
+    const shipAttention = mergeSeatAttention(openShipAttention(state), route, noTracker ? [] : await probeSeats(route, (id) => statusTracker.crewRow(id)));
     let heldReleases: string[] = [];
     let waitViews: StatusWait[] = [];
     let deferredReleases: string[] = [];
@@ -8197,7 +8212,7 @@ switch (command) {
       }
     } catch { /* a tracker blip must not break `status` */ }
     const repoViews: StatusRepo[] = [];
-    for (const r of await resolvedRepos(route)) {
+    for (const r of await resolvedRepos(route, { noTracker })) {
       const bh = baseHealth(r);
       const rel = await releaserLine(statusTracker, route.route, r.name, r.config.release);
       repoViews.push({
@@ -8212,6 +8227,7 @@ switch (command) {
     for (const line of renderStatus({
       ship: { name: cfg.ship.name, platform: cfg.ship.platform },
       route: { name: route.route, dir: route.dir, enabled: route.enabled },
+      trackerError,
       crewPaused: state.isPaused(),
       releasePaused: state.releaseSkipReason() !== null,
       pausedRoles: (['dev', 'design', 'qa'] as RoleName[]).filter((r) => state.isRolePaused(r)),

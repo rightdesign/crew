@@ -45,6 +45,8 @@ export interface StatusLastRun { role: string; ticket: string | null; finishedAt
 export interface StatusView {
   ship: { name: string; platform: string };
   route: { name: string; dir: string; enabled: boolean };
+  /** Why the tracker could not be read; the tracker-derived lines are then missing. */
+  trackerError?: string;
   crewPaused: boolean;
   releasePaused: boolean;
   pausedRoles: string[];
@@ -101,6 +103,8 @@ export function renderStatus(v: StatusView, opts: { verbose: boolean; now?: numb
   const verbose = opts.verbose;
 
   out.push(`${v.ship.name} · ${v.route.name} · ${stateWord(v)}`);
+  // CREW-4483: what a tracker read would have listed below is absent, not empty; say so first.
+  if (v.trackerError) out.push(`tracker:    could not be read: ${v.trackerError}`);
 
   // Running.
   if (v.runs.length) {
