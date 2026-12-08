@@ -55,8 +55,9 @@ test('a route with a missing key file exits the daemon with a daemon_start_faile
   const env: NodeJS.ProcessEnv = { ...process.env, ...CREW_ENV, CREW_CONFIG: cfg, HOME: mkdtempSync(join(tmpdir(), 'crew-startfail-home-')) };
   delete env.CREW_API_KEY;
   const status = spawnSync(process.execPath, [CREW, 'status', '--json'], { env, encoding: 'utf8', timeout: 30_000 });
-  const parsed = JSON.parse(status.stdout) as { attention: Array<{ kind: string }> };
-  assert.ok(parsed.attention.some((i) => i.kind === 'daemon_start_failed'), status.stdout);
+  assert.equal(status.status, 0, status.stderr);
+  const parsed = JSON.parse(status.stdout) as { ship: { attention: Array<{ kind: string }> } };
+  assert.ok(parsed.ship.attention.some((i) => i.kind === 'daemon_start_failed'), status.stdout);
 });
 
 // CREW-3475: a `ci_run_failed` item's structured `ci` fields reach `crew status --json` intact, and stay absent on other kinds.
@@ -72,8 +73,8 @@ test('crew status --json carries ci on a ci_run_failed attention item and leaves
   const env: NodeJS.ProcessEnv = { ...process.env, ...CREW_ENV, CREW_CONFIG: cfg, HOME: mkdtempSync(join(tmpdir(), 'crew-ci-home-')) };
   delete env.CREW_API_KEY;
   const status = spawnSync(process.execPath, [CREW, 'status', '--json'], { env, encoding: 'utf8', timeout: 30_000 });
-  const parsed = JSON.parse(status.stdout) as { attention: Array<{ kind: string; key: string; ci?: Record<string, unknown> }> };
-  const byKey = new Map(parsed.attention.map((i) => [i.key, i]));
+  const parsed = JSON.parse(status.stdout) as { ship: { attention: Array<{ kind: string; key: string; ci?: Record<string, unknown> }> } };
+  const byKey = new Map(parsed.ship.attention.map((i) => [i.key, i]));
   assert.deepEqual(byKey.get('ci_run_failed:release/1.3.0')?.ci, { url: 'https://ci/1', blocking: false, repo: 'release', version: '1.3.0' }, status.stdout);
   const noUrl = byKey.get('ci_run_failed:other/2.0.0')?.ci;
   assert.deepEqual(noUrl, { blocking: true, repo: 'other', version: '2.0.0' });

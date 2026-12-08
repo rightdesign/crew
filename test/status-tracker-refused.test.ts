@@ -14,7 +14,8 @@ import { State } from '../src/state.ts';
 import { raiseShipAttention } from '../src/ship-attention.ts';
 import { Emitter } from '../src/events.ts';
 
-async function refused(args: string[]): Promise<{ stdout: string; stderr: string; code: number | null }> {
+// `broken` leaves the route unconfigurable instead (CREW-4533): no key to read, or no resolved ids.
+async function refused(args: string[], broken?: 'key' | 'ids'): Promise<{ stdout: string; stderr: string; code: number | null }> {
   const home = mkdtempSync(join(tmpdir(), 'crew-status-refused-'));
   mkdirSync(join(home, 'state'));
   // What the cycle leaves behind when the tracker refuses a route.
@@ -32,7 +33,7 @@ async function refused(args: string[]): Promise<{ stdout: string; stderr: string
   const port = (server.address() as AddressInfo).port;
   execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: home });
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: home });
-  writeFileSync(join(home, '.env'), 'KEY=k\n');
+  writeFileSync(join(home, '.env'), broken === 'key' ? 'OTHER=k\n' : 'KEY=k\n');
   const cfg = join(home, 'crew.yaml');
   writeFileSync(cfg, `ship:
   name: Test Ship
@@ -46,17 +47,17 @@ routes:
     baseUrl: http://127.0.0.1:${port}
     apiKeyFile: ${join(home, '.env')}
     apiKeyVar: KEY
-    resolved:
+${broken === 'ids' ? '' : `    resolved:
       workspaceId: ws-1
       projectId: p-1
       shipsModelId: s
       models: { issues: i, comments: c, crew: w }
       seats: { dev: d, design: g, qa: q }
       operator: o
-`);
-  const child = spawn(process.execPath, [CREW, 'status', ...args], {
-    env: { ...process.env, ...CREW_ENV, CREW_CONFIG: cfg, HOME: home },
-  });
+`}`);
+  const env: NodeJS.ProcessEnv = { ...process.env, ...CREW_ENV, CREW_CONFIG: cfg, HOME: home };
+  delete env.CREW_API_KEY; // the ambient key is the fallback for a missing one
+  const child = spawn(process.execPath, [CREW, 'status', ...args], { env });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
@@ -88,3 +89,35 @@ test('the text form still prints when the tracker refuses the key', async () => 
   assert.match(r.stdout, /Test Ship · test\/proj/);
   assert.match(r.stdout, /tracker:\s+could not be read/);
 });
+
+// CREW-4533: a monitor drops the output of a failed command, and reads `ship.attention`, so a route
+// that cannot be configured answers with the same document shape.
+for (const [broken, why] of [['key', /KEY/], ['ids', /no resolved ids/]] as const) {
+  for (const light of [[], ['--no-tracker']]) {
+    test(`--json ${light.join(' ')} writes the document for a route with missing ${broken}`, async () => {
+      const r = await refused(['--json', ...light], broken);
+      assert.equal(r.code, 0, r.stderr);
+      const doc = JSON.parse(r.stdout) as {
+        version: number;
+        ship: { stateDir: string; attention: { kind: string }[] };
+        route: { name: string; enabled: boolean };
+        tracker: { read: boolean; error?: string };
+      } & Record<string, unknown>;
+      assert.equal(doc.version, 1);
+      assert.ok(doc.ship.stateDir.endsWith('state'));
+      assert.ok(doc.ship.attention.some((i) => i.kind === 'route_stopped'), r.stdout);
+      assert.deepEqual([doc.route.name, doc.route.enabled], ['test/proj', true]);
+      assert.equal(doc.tracker.read, false);
+      assert.match(doc.tracker.error ?? '', why);
+      assert.ok(!('todo' in doc) && !('ships' in doc));
+    });
+  }
+
+  test(`the text form prints for a route with missing ${broken}`, async () => {
+    const r = await refused([], broken);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /Test Ship · test\/proj/);
+    assert.match(r.stdout, /tracker:\s+could not be read/);
+    assert.match(r.stdout, /the tracker refused the key/);
+  });
+}

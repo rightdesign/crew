@@ -7933,22 +7933,15 @@ switch (command) {
     // CREW-3064: a route whose key or ids are gone is exactly when a daemon
     // cannot start, so `status` must still say so (the ship attention set is
     // local) instead of dying with the same ConfigError the daemon exited on.
-    let statusTracker: Tracker;
+    // CREW-4533: it is the same document an unreadable tracker gets (below), exit 0, so a monitor
+    // reads it; there is just no tracker to ask, and `tracker.error` carries the ConfigError.
+    let statusTracker: Tracker | undefined;
+    let trackerError: string | undefined;
     try {
       statusTracker = new Tracker(route, cfg.ship);
     } catch (e) {
       if (!(e instanceof ConfigError)) throw e;
-      const attention = openShipAttention(state);
-      if (flag('json')) {
-        process.stdout.write(`${JSON.stringify({
-          version: 1, configFile: cfg.configFile, ship: { name: cfg.ship.name, platform: cfg.ship.platform, repairs: recentRepairs(state) },
-          route: route.route, attention, error: e.message,
-        }, null, 2)}\n`);
-      } else {
-        process.stdout.write(`crew: ${e.message}\n`);
-        for (const i of attention) process.stdout.write(`attention:  ${i.kind} — ${withHint(i.message, i.remedy)}\n`);
-      }
-      process.exit(1);
+      trackerError = e.message;
     }
     // CREW-4019: `--no-tracker` answers from the ship alone and makes no tracker request. It is the
     // light read a monitor repeats every few seconds; what it leaves out is named under `tracker.omitted`.
@@ -7956,41 +7949,42 @@ switch (command) {
     if (lightRead && !flag('json')) die('crew status', '--no-tracker applies to --json', '`crew status --json --no-tracker`');
     // The open board is read once per run and shared by the owes block and the held-releases block (CREW-4019).
     let openRead: ReturnType<Tracker['openTickets']> | undefined;
-    const openTicketsOnce = () => (openRead ??= statusTracker.openTickets());
+    const openTicketsOnce = (t: Tracker) => (openRead ??= t.openTickets());
     const trackerReadAt = new Date().toISOString();
     // CREW-4483: a tracker that refuses the key (or cannot be reached) must not cost the document: it
     // holds the local items that say why. These two reads are the ones that report a failure (`shipRows`
     // and the rest answer empty), so they decide it; after a failure the run continues as the light read
     // does, and `tracker.error` says why. It exits 0, since a monitor drops the output of a failed command.
-    let trackerError: string | undefined;
     let crewRows: Awaited<ReturnType<Tracker['crewRows']>> = [];
-    if (!lightRead) {
+    if (!lightRead && statusTracker) {
       try {
-        await openTicketsOnce();
+        await openTicketsOnce(statusTracker);
         if (Object.keys(route.resolved?.seats ?? {}).length) crewRows = await statusTracker.crewRows();
       } catch (e) {
         trackerError = (e as Error).message;
       }
     }
     const noTracker = lightRead || trackerError !== undefined;
-    const shipRows = noTracker ? [] : await statusTracker.shipRows();
+    // The tracker the blocks below may read from; undefined whenever they are left out.
+    const board = noTracker ? undefined : statusTracker;
+    const shipRows = board ? await board.shipRows() : [];
     const engagedTicketIds = shipRows.map((s) => s.engaged_ticket_id).filter((id): id is string => !!id);
-    const engagedTickets = engagedTicketIds.length ? await statusTracker.ticketsByIds(engagedTicketIds) : [];
+    const engagedTickets = board && engagedTicketIds.length ? await board.ticketsByIds(engagedTicketIds) : [];
     const issueLabelById = new Map(engagedTickets.map((t) => [t.id, displayKey(t)]));
 
     // What a person owes (CREW-1402). A board that cannot be read leaves the
     // block out rather than failing `status`, which is also a health check.
-    const todo = noTracker ? [] : await openTicketsOnce()
-      .then((open) => operatorTodo(open, statusTracker.contract, route.resolved?.operator ?? ''))
+    const todo = !board ? [] : await openTicketsOnce(board)
+      .then((open) => operatorTodo(open, board.contract, route.resolved?.operator ?? ''))
       .catch(() => []);
 
-    const projects = noTracker ? [] : projectModeLabels(await statusTracker.projectRowsWithModes().catch(() => []));
+    const projects = !board ? [] : projectModeLabels(await board.projectRowsWithModes().catch(() => []));
     // CREW-4261: the projects each of this route's seats is restricted to, by role; empty when none is.
     const seatRestrictions = new Map<string, string[]>();
-    if (!noTracker) {
+    if (board) {
       const seatIdsAll = route.resolved?.seats ?? {};
       if (Object.keys(seatIdsAll).length) {
-        const restricted = seatProjectRestrictions(crewRows, statusTracker.contract.crew.projects, () => false);
+        const restricted = seatProjectRestrictions(crewRows, board.contract.crew.projects, () => false);
         const nameOf = new Map(projects.map((p) => [p.id, p.name]));
         for (const [role, id] of Object.entries(seatIdsAll)) {
           const set = id ? restricted.get(id) : undefined;
@@ -8004,7 +7998,7 @@ switch (command) {
     const runs = liveRuns(cfg.ship.stateDir);
     // CREW-3247: titles of the tickets those runs are on, so a monitor shows more than the tag.
     const runTitles = new Map(
-      (noTracker ? [] : await statusTracker.ticketsByIds([...new Set(runs.map((x) => x.ticketRecordId).filter((id): id is string => !!id))]).catch(() => []))
+      (!board ? [] : await board.ticketsByIds([...new Set(runs.map((x) => x.ticketRecordId).filter((id): id is string => !!id))]).catch(() => []))
         .map((t) => [t.id, t.title ?? null] as const),
     );
     const lastRuns = lastRunsBySeat(cfg.ship.stateDir);
@@ -8041,7 +8035,7 @@ switch (command) {
       // reads the Crew rows fresh rather than trusting anything cached.
       const seatIds = route.resolved?.seats ?? {};
       // CREW-3449: a stored seat id whose Crew row is gone (a definite 404, not a failed read).
-      const seatProbes = noTracker ? [] : await probeSeats(route, (id) => statusTracker.crewRow(id));
+      const seatProbes = !board ? [] : await probeSeats(route, (id) => board.crewRow(id));
       const seatProbeOf = (role: string): SeatProbe | undefined => seatProbes.find((p) => p.role === role);
       const crewRowById = new Map(crewRows.map((c) => [c.id, c]));
       const agentPersonas = route.resolved?.agentPersonas ?? {};
@@ -8107,7 +8101,8 @@ switch (command) {
         },
         // Additive (CREW-4019): when the tracker-derived blocks were read, or that they were left out
         // (`--no-tracker`) and which. A block named in `omitted` is absent, never empty.
-        // `error` (additive, CREW-4483) is present only when the read was attempted and failed.
+        // `error` (additive, CREW-4483) is present only when the read was attempted and failed, or the
+        // route cannot be configured at all (CREW-4533, on a light read too).
         tracker: noTracker
           ? { read: false, readAt: null, omitted: [...TRACKER_BLOCKS], ...(trackerError === undefined ? {} : { error: trackerError }) }
           : { read: true, readAt: trackerReadAt, omitted: [] },
@@ -8190,14 +8185,14 @@ switch (command) {
       break;
     }
 
-    const shipAttention = mergeSeatAttention(openShipAttention(state), route, noTracker ? [] : await probeSeats(route, (id) => statusTracker.crewRow(id)));
+    const shipAttention = mergeSeatAttention(openShipAttention(state), route, !board ? [] : await probeSeats(route, (id) => board.crewRow(id)));
     let heldReleases: string[] = [];
     let waitViews: StatusWait[] = [];
     let deferredReleases: string[] = [];
     // Verified tickets the release is holding back on an unresolved blocker
     // (CREW-1506), so "why hasn't this shipped" is answerable from here.
-    try {
-      const open = await openTicketsOnce();
+    if (statusTracker) try {
+      const open = await openTicketsOnce(statusTracker);
       const blockerInfo = blockerInfoMap(open, await statusTracker.ticketsByIds(missingBlockerIds(open)));
       heldReleases = describeHeld(heldByBlockers(open, statusTracker.contract.statuses.verified, blockerInfo, new Set(statusTracker.contract.statuses.resolved)));
       waitViews = [...planFootprintsFor(route, open, await readFootprintEvents(statusTracker), computeBlockedIds(open, blockerInfo, { resolved: new Set(statusTracker.contract.statuses.resolved) })).waits.values()]
@@ -8214,7 +8209,9 @@ switch (command) {
     const repoViews: StatusRepo[] = [];
     for (const r of await resolvedRepos(route, { noTracker })) {
       const bh = baseHealth(r);
-      const rel = await releaserLine(statusTracker, route.route, r.name, r.config.release);
+      const rel = statusTracker
+        ? await releaserLine(statusTracker, route.route, r.name, r.config.release)
+        : { line: 'release lock not read', lockHeld: false };
       repoViews.push({
         name: r.name, unsafeDetail: bh.unsafe ? bh.detail : undefined, releaser: rel.line,
         notable: rel.lockHeld || (!!r.config.release.ship && r.config.release.ship !== cfg.ship.name),
