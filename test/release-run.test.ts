@@ -2077,3 +2077,24 @@ test('without a ci option the release behaves as before', async () => {
   assert.equal(out.ci, undefined);
   assert.equal(out.ciGreen, undefined);
 });
+
+test('a primary checkout the release cannot refresh is flagged base_stale, and the release carries on (CREW-4386)', async () => {
+  const { dir, repo, g } = project(LOCAL);
+  const bare = join(mkdtempSync(join(tmpdir(), 'crew-stale-bare-')), 'origin.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare]);
+  g('remote', 'add', 'origin', bare);
+  g('push', '-q', 'origin', 'main');
+  g('checkout', '-qb', 'side', 'HEAD');
+  const elsewhere = join(mkdtempSync(join(tmpdir(), 'crew-stale-other-')), 'clone');
+  execFileSync('git', ['clone', '-q', bare, elsewhere]);
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=T', 'commit', '-q', '--allow-empty', '-m', 'elsewhere'], { cwd: elsewhere });
+  execFileSync('git', ['push', '-q', 'origin', 'main'], { cwd: elsewhere });
+  const raised: string[] = [];
+
+  const out = await runRelease({
+    cwd: dir, repo, contract: DEFAULT_CONTRACT, tickets: [], emit: emitter(), dryRun: false,
+    repoName: 'app', attention: { raise: (i) => { raised.push(i.key); }, clear: () => {} },
+  });
+  assert.deepEqual(raised, ['base_stale:app']);
+  assert.doesNotMatch(out.stopped ?? '', /behind/);
+});

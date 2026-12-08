@@ -840,7 +840,9 @@ export type BaseRefreshOutcome =
   | { action: 'fast-forwarded'; behind: number; detail: string }
   | { action: 'diverged'; ahead: number; behind: number; detail: string }
   | { action: 'ahead'; ahead: number; detail: string }
-  | { action: 'ff-failed'; behind: number; detail: string };
+  | { action: 'ff-failed'; behind: number; detail: string }
+  /** Behind, and left that way because of what the checkout holds (CREW-4386). Reported, never a stop. */
+  | { action: 'stale'; behind: number; detail: string };
 
 /**
  * A base branch nobody should build on: local commits the remote lacks
@@ -865,7 +867,14 @@ export function describeUnsafeBase(r: Extract<BaseRefreshOutcome, { action: 'div
 
 /**
  * Brings `base`'s local ref in `cwd` level with `<remote>/<base>`,
- * fast-forward only, from a clean tree.
+ * fast-forward only, never over anything uncommitted.
+ *
+ * Untracked files do not hold it back (CREW-4386): the repository contract and
+ * its hooks are read from this checkout, so one stray file used to leave every
+ * brief running old ones with nobody told. Changes to tracked files, an
+ * untracked file where an incoming one would land, and a checkout on another
+ * branch do hold it back, and are reported as `stale` when there is something
+ * to take.
  *
  * `syncState`/`fastForward` above answer the same question for a WORKTREE's
  * branch, via its own `@{upstream}` — set automatically because a worktree's
@@ -877,16 +886,13 @@ export function describeUnsafeBase(r: Extract<BaseRefreshOutcome, { action: 'div
  * always has.
  *
  * `not-applicable` covers every "nothing to take, carry on" case that isn't
- * a fault: `cwd` isn't on `base`, `cwd` is dirty, no remote is configured, or
- * the remote has no `base` at all (three repos on this ship legitimately
- * have none of any of these). A caller that wants to warn on `fetch-failed`
+ * a fault: no remote is configured, the remote has no `base` at all (three
+ * repos on this ship legitimately have neither), or `cwd` is on another branch
+ * that already holds everything `<remote>/<base>` does. A caller that wants to warn on `fetch-failed`
  * specifically may; the rest are quiet by design, same reasoning
  * `release-run.ts` already documented for its own copy of this check.
  */
 export function refreshBaseBranch(cwd: string, remote: string, base: string, dryRun = false): BaseRefreshOutcome {
-  if (currentBranch(cwd) !== base || status(cwd).length > 0) {
-    return { action: 'not-applicable', detail: `${cwd} is not on a clean ${base}` };
-  }
   if (!remoteConfigured(cwd, remote)) {
     return { action: 'not-applicable', detail: `${remote} is not configured` };
   }
@@ -897,6 +903,12 @@ export function refreshBaseBranch(cwd: string, remote: string, base: string, dry
     return { action: 'not-applicable', detail: `${remote}/${base} does not exist` };
   }
   const upstream = `${remote}/${base}`;
+  const branch = currentBranch(cwd);
+  if (branch !== base) {
+    const missing = Number.parseInt(gitOk(cwd, ['rev-list', '--count', `HEAD..${upstream}`]) ?? '0', 10);
+    if (missing === 0) return { action: 'not-applicable', detail: `${cwd} is not on ${base}` };
+    return { action: 'stale', behind: missing, detail: `${cwd} is on ${branch}, not ${base}, and is ${missing} behind ${upstream}` };
+  }
   const counts = gitOk(cwd, ['rev-list', '--left-right', '--count', `${upstream}...${base}`]) ?? '0\t0';
   const [behindStr, aheadStr] = counts.split(/\s+/);
   const behind = Number.parseInt(behindStr ?? '0', 10);
@@ -917,6 +929,10 @@ export function refreshBaseBranch(cwd: string, remote: string, base: string, dry
     return { action: 'ahead', ahead, detail: `${base} has ${ahead} commit(s) ${upstream} does not${named()}` };
   }
   if (behind === 0) return { action: 'level', detail: `${base} is level with ${upstream}` };
+  const held = holdsBackFastForward(cwd, upstream);
+  if (held) {
+    return { action: 'stale', behind, detail: `${base} is ${behind} behind ${upstream} and was not fast-forwarded: ${held}` };
+  }
   if (dryRun) {
     return { action: 'would-fast-forward', behind, detail: `would fast-forward ${base}: ${behind} behind ${upstream}` };
   }
@@ -927,6 +943,30 @@ export function refreshBaseBranch(cwd: string, remote: string, base: string, dry
     action: 'fast-forwarded', behind,
     detail: `fast-forwarded ${base} to ${upstream} (${behind} commit(s) from elsewhere)`,
   };
+}
+
+/**
+ * What in a checkout's working tree stops it taking `upstream`, or null.
+ *
+ * Git is asked, with a dry run of the two-tree merge a fast-forward performs,
+ * rather than comparing path names here: an untracked file also collides with
+ * an incoming directory of its name (or the reverse), and with a name differing
+ * only in case on a case-insensitive filesystem. A dry run that missed one
+ * answered `would-fast-forward` and the real merge then failed as `ff-failed`,
+ * which stops the repository. An ignored file does not hold it back, as git
+ * overwrites one on merge.
+ */
+function holdsBackFastForward(cwd: string, upstream: string): string | null {
+  if (status(cwd).some((c) => !c.untracked)) return `${cwd} has uncommitted changes to tracked files`;
+  // `read-tree`, unlike `merge`, does not refresh the index itself: a changed timestamp would read as a change.
+  gitOk(cwd, ['update-index', '-q', '--refresh']);
+  try {
+    git(cwd, ['read-tree', '-n', '-m', '-u', 'HEAD', upstream]);
+    return null;
+  } catch (e) {
+    const why = (e as Error).message.replace(/^git read-tree [^:]*: /, '').split('\n').slice(0, 5).join(' ');
+    return `files in ${cwd} are in the way: ${why}`;
+  }
 }
 
 /**

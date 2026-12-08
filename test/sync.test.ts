@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdtempSync, mkdirSync, utimesSync, writeFileSync, readFileSync, unlinkSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   syncState, fastForward, worktrees, fetchRemote, status, refreshBaseBranch, baseBranchUnsafe, describeUnsafeBase, syncPassengerCheckout,
   acquireCheckoutLock, checkoutLockPath,
 } from '../src/git.ts';
+import { baseStaleKey, recheckBaseStops, openShipAttention } from '../src/ship-attention.ts';
+import { State } from '../src/state.ts';
 
 /** A bare remote and two clones — "the reviewer" and "the ship". */
 function world() {
@@ -160,14 +162,65 @@ test('refreshBaseBranch is a dry-run no-op that only reports what it would do', 
   assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ship.d, encoding: 'utf8' }).trim(), before);
 });
 
-test('refreshBaseBranch never touches a dirty checkout', () => {
-  const { ship, reviewer } = world();
-  writeFileSync(join(reviewer.d, 'elsewhere.txt'), '1'); reviewer.g('add', '.');
+/** One commit from elsewhere on origin/main, writing `file`. */
+function pushElsewhere(reviewer: ReturnType<typeof world>['reviewer'], file = 'elsewhere.txt') {
+  writeFileSync(join(reviewer.d, file), 'theirs'); reviewer.g('add', '.');
   reviewer.g('commit', '-qm', 'another ship shipped this'); reviewer.g('push', '-q', 'origin', 'main');
-  writeFileSync(join(ship.d, 'uncommitted.txt'), 'wip');   // work in progress
+}
+
+test('refreshBaseBranch fast-forwards past a stray untracked file, leaving it in place (CREW-4386)', () => {
+  const { ship, reviewer } = world();
+  pushElsewhere(reviewer);
+  writeFileSync(join(ship.d, 'stray.png'), 'mine');
 
   const r = refreshBaseBranch(ship.d, 'origin', 'main');
-  assert.equal(r.action, 'not-applicable');
+  assert.equal(r.action, 'fast-forwarded');
+  assert.equal(readFileSync(join(ship.d, 'stray.png'), 'utf8'), 'mine');
+  assert.equal(readFileSync(join(ship.d, 'elsewhere.txt'), 'utf8'), 'theirs');
+});
+
+test('refreshBaseBranch reports a stale base, never overwriting an untracked file in the way (CREW-4386)', () => {
+  const { ship, reviewer } = world();
+  pushElsewhere(reviewer);
+  writeFileSync(join(ship.d, 'elsewhere.txt'), 'mine');
+
+  const r = refreshBaseBranch(ship.d, 'origin', 'main');
+  assert.equal(r.action, 'stale');
+  assert.match(r.detail, /1 behind origin\/main.*elsewhere\.txt/);
+  assert.equal(baseBranchUnsafe(r), false, 'worktrees are cut from origin, so this stops nothing');
+  assert.equal(readFileSync(join(ship.d, 'elsewhere.txt'), 'utf8'), 'mine');
+});
+
+test('refreshBaseBranch never touches uncommitted changes to tracked files, and says the base is behind (CREW-4386)', () => {
+  const { ship, reviewer } = world();
+  pushElsewhere(reviewer);
+  const tracked = execFileSync('git', ['ls-files'], { cwd: ship.d, encoding: 'utf8' }).split('\n')[0]!;
+  writeFileSync(join(ship.d, tracked), 'wip');
+  const before = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ship.d, encoding: 'utf8' }).trim();
+
+  const r = refreshBaseBranch(ship.d, 'origin', 'main');
+  assert.equal(r.action, 'stale');
+  assert.match(r.detail, /uncommitted changes/);
+  assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ship.d, encoding: 'utf8' }).trim(), before);
+  assert.equal(readFileSync(join(ship.d, tracked), 'utf8'), 'wip');
+});
+
+test('refreshBaseBranch says a checkout on another branch is behind the base (CREW-4386)', () => {
+  const { ship, reviewer } = world();
+  ship.g('checkout', '-qb', 'side');
+  assert.equal(refreshBaseBranch(ship.d, 'origin', 'main').action, 'not-applicable', 'nothing to take yet');
+  pushElsewhere(reviewer);
+
+  const r = refreshBaseBranch(ship.d, 'origin', 'main');
+  assert.equal(r.action, 'stale');
+  assert.match(r.detail, /on side.*1 behind origin\/main/);
+});
+
+test('refreshBaseBranch with uncommitted changes and nothing to take says nothing (CREW-4386)', () => {
+  const { ship } = world();
+  const tracked = execFileSync('git', ['ls-files'], { cwd: ship.d, encoding: 'utf8' }).split('\n')[0]!;
+  writeFileSync(join(ship.d, tracked), 'wip');
+  assert.equal(refreshBaseBranch(ship.d, 'origin', 'main').action, 'level');
 });
 
 test('refreshBaseBranch reports divergence rather than merging on anyone\'s behalf', () => {
@@ -329,4 +382,79 @@ test('syncPassengerCheckout still succeeds when a stale lock from a crashed prio
 
   const r = syncPassengerCheckout(ship.d, undefined, 'origin', 'main');
   assert.equal(r.action, 'level');
+});
+
+test('the poll keeps a base_stale item while the checkout is held back and clears it once it is not (CREW-4386)', () => {
+  const { ship, reviewer } = world();
+  pushElsewhere(reviewer);
+  writeFileSync(join(ship.d, 'elsewhere.txt'), 'mine');
+  const state = new State(mkdtempSync(join(tmpdir(), 'crew-stale-')));
+  state.shipAttention().persist([{ kind: 'base_stale', key: baseStaleKey('app'), message: 'behind', since: '2026-12-07T00:00:00.000Z' }]);
+  const route = { route: 'w/p', dir: ship.d, repos: { app: ship.d }, resolved: { repoNames: { r1: 'app' } } } as never;
+
+  recheckBaseStops(state, route);
+  assert.equal(openShipAttention(state).length, 1, 'the file is still in the way');
+
+  unlinkSync(join(ship.d, 'elsewhere.txt'));
+  assert.deepEqual(recheckBaseStops(state, route), [], 'no stop lifted: none was ever set');
+  assert.deepEqual(openShipAttention(state), []);
+});
+
+// Collisions an exact path comparison misses: the dry run must agree with the real run.
+for (const [name, mine, theirs] of [
+  ['a file where an incoming directory goes', 'foo', 'foo/bar'],
+  ['a file inside a directory an incoming file replaces', 'foo/bar', 'foo'],
+] as const) {
+  test(`refreshBaseBranch reports stale for ${name}, dry run and real alike (CREW-4386)`, () => {
+    const { ship, reviewer } = world();
+    mkdirSync(dirname(join(reviewer.d, theirs)), { recursive: true });
+    pushElsewhere(reviewer, theirs);
+    mkdirSync(dirname(join(ship.d, mine)), { recursive: true });
+    writeFileSync(join(ship.d, mine), 'mine');
+
+    for (const dryRun of [true, false]) {
+      const r = refreshBaseBranch(ship.d, 'origin', 'main', dryRun);
+      assert.equal(r.action, 'stale', `dryRun=${dryRun}`);
+      assert.match(r.detail, /foo/);
+    }
+    assert.equal(readFileSync(join(ship.d, mine), 'utf8'), 'mine');
+  });
+}
+
+// On a case-insensitive filesystem the two names are one file; elsewhere they are two.
+test('refreshBaseBranch dry run agrees with the real run for names differing only in case (CREW-4386)', () => {
+  const { ship, reviewer } = world();
+  pushElsewhere(reviewer, 'Stray');
+  writeFileSync(join(ship.d, 'stray'), 'mine');
+  const collides = existsSync(join(ship.d, 'STRAY'));
+
+  assert.equal(refreshBaseBranch(ship.d, 'origin', 'main', true).action, collides ? 'stale' : 'would-fast-forward');
+  assert.equal(refreshBaseBranch(ship.d, 'origin', 'main').action, collides ? 'stale' : 'fast-forwarded');
+  assert.equal(readFileSync(join(ship.d, 'stray'), 'utf8'), 'mine');
+});
+
+test('refreshBaseBranch still fast-forwards where only an ignored file is in the way, as git does (CREW-4386)', () => {
+  const { ship, reviewer } = world();
+  writeFileSync(join(ship.d, '.git', 'info', 'exclude'), 'elsewhere.txt\n');
+  pushElsewhere(reviewer);
+  writeFileSync(join(ship.d, 'elsewhere.txt'), 'ignored');
+
+  assert.equal(refreshBaseBranch(ship.d, 'origin', 'main', true).action, 'would-fast-forward');
+  assert.equal(refreshBaseBranch(ship.d, 'origin', 'main').action, 'fast-forwarded');
+});
+
+test('refreshBaseBranch is not held back by a tracked file whose timestamp alone changed (CREW-4386)', () => {
+  const { ship, reviewer } = world();
+  const tracked = execFileSync('git', ['ls-files'], { cwd: ship.d, encoding: 'utf8' }).split('\n')[0]!;
+  pushElsewhere(reviewer, tracked);
+  const later = new Date(Date.now() + 3_600_000);
+  utimesSync(join(ship.d, tracked), later, later);
+  const before = process.env.GIT_OPTIONAL_LOCKS;
+  process.env.GIT_OPTIONAL_LOCKS = '0';   // `git status` then leaves the index unrefreshed
+  try {
+    assert.equal(refreshBaseBranch(ship.d, 'origin', 'main', true).action, 'would-fast-forward');
+  } finally {
+    if (before === undefined) delete process.env.GIT_OPTIONAL_LOCKS;
+    else process.env.GIT_OPTIONAL_LOCKS = before;
+  }
 });

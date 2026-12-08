@@ -65,6 +65,10 @@ tracker.
   cut from it. `crew sync` now refuses (`DO NOT CUT A WORKTREE FROM THIS
   BASE`) and flags the ship (`base_unsafe`) when the base has diverged
   (CREW-1379, CREW-1388).
+- **Untracked files do not stop the base refresh** (CREW-4386): briefs read
+  `.crew.yaml` from the primary checkout, and one stray image left a ship 60
+  commits behind with nothing said. A base that cannot be refreshed is flagged
+  `base_stale`.
 - **`crew worktree <number>`** (CREW-1385) cuts from the remote branch when
   one exists, so a ticket another ship built, or a run of yours whose
   worktree the runner already removed, resumes from the remote.

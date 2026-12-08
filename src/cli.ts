@@ -1289,7 +1289,7 @@ async function syncHostPassengers(): Promise<void> {
         }
         continue;
       }
-      if (r.outcome.action === 'diverged' || r.outcome.action === 'ff-failed') {
+      if (r.outcome.action === 'diverged' || r.outcome.action === 'ff-failed' || r.outcome.action === 'stale') {
         emit.warn(
           `passenger checkout for ${r.name} is stale: ${r.outcome.detail}`,
           { step: 'passengers', data: { workspaceId: r.workspaceId, repo: r.name } },
@@ -2851,6 +2851,7 @@ async function releasePhase(
       force: command === 'deploy' || flag('force'),
       isDeployCommand: opts.isDeployCommand,
       stillHoldsLock: boardLock?.ok ? boardLock.stillHeld : undefined,
+      repoName: target.name,
       attention: {
         raise: (item) => raiseShipAttention({ state, emit: remit, route: c, ship: cfg.ship }, item),
         clear: (key) => clearShipAttention(state, key),
@@ -6908,8 +6909,8 @@ switch (command) {
       // code and the ticket comment), and clears itself the next time the
       // base checks level — a dry run decides nothing, so it neither raises nor clears.
       const att = dryRun ? null : baseAttention(r.name, base, r.config.branch.remote, r.config.branch.base);
+      for (const key of att?.clear ?? []) clearShipAttention(state, key);
       if (att && 'raise' in att) await raiseShipAttention({ state, emit, route: routeS, ship: cfg.ship }, att.raise);
-      else if (att) clearShipAttention(state, att.clear);
       if (base.action !== 'not-applicable') {
         baseChecked++;
         if (base.action === 'fetch-failed') emit.warn(base.detail);
@@ -6919,6 +6920,7 @@ switch (command) {
           baseActed++; baseUnsafe++;
           emit.error(`${r.name}: DO NOT CUT A WORKTREE FROM THIS BASE — ${describeUnsafeBase(base, r.config.branch.remote, r.config.branch.base)}`);
         }
+        else if (base.action === 'stale') { baseActed++; emit.warn(`${r.name}: ${base.detail}`); }
         else if (base.action === 'would-fast-forward' || base.action === 'fast-forwarded') { baseActed++; emit.emit(base.detail); }
       }
 

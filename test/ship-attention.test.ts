@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   upsert, clear, transitions, staleRelease, openShipAttention, hookCommand,
-  raiseShipAttention, clearShipAttention, clearShipAttentionKind, baseAttention, baseUnsafeKey, RELEASE_STALE_AFTER_INTERVALS, type ShipAttentionItem,
+  raiseShipAttention, clearShipAttention, clearShipAttentionKind, baseAttention, baseStaleKey, baseUnsafeKey, RELEASE_STALE_AFTER_INTERVALS, type ShipAttentionItem,
 } from '../src/ship-attention.ts';
 import { Emitter, eventFileFor } from '../src/events.ts';
 import { State } from '../src/state.ts';
@@ -126,14 +126,29 @@ test('baseAttention (CREW-1388): an unsafe base raises a per-repo item naming th
   assert.match(r.raise.message, /Resumes automatically once it is level with origin\/main/);
   assert.notEqual(baseUnsafeKey('crew'), baseUnsafeKey('tablation'));
 
+  assert.deepEqual(r.clear, [baseStaleKey('crew')], 'an unsafe base supersedes a stale one');
+
   for (const action of ['level', 'fast-forwarded'] as const) {
     const c = baseAttention('crew', { action, behind: 0, detail: 'ok' } as never, 'origin', 'main');
-    assert.deepEqual(c, { clear: 'base_unsafe:crew' });
+    assert.deepEqual(c, { clear: ['base_unsafe:crew', 'base_stale:crew'] });
   }
   for (const o of [
     { action: 'not-applicable', detail: 'x' }, { action: 'fetch-failed', detail: 'x' },
     { action: 'would-fast-forward', behind: 1, detail: 'x' },
   ] as const) assert.equal(baseAttention('crew', o, 'origin', 'main'), null);
+});
+
+test('baseAttention (CREW-4386): a stale base raises its own item, which stops no tickets', async () => {
+  const r = baseAttention('crew', { action: 'stale', behind: 60, detail: 'main is 60 behind origin/main' }, 'origin', 'main');
+  assert.ok(r && 'raise' in r);
+  assert.equal(r.raise.kind, 'base_stale');
+  assert.equal(r.raise.key, baseStaleKey('crew'));
+  assert.match(r.raise.message, /^crew: .*old \.crew\.yaml.*60 behind origin\/main/);
+  assert.equal(r.clear, undefined, 'a stale check cannot judge an unsafe base, so it leaves that stop');
+
+  const { repoStopFor } = await import('../src/ship-attention.ts');
+  const route = { route: 'w/p', dir: '/w/crew', repos: { crew: {} }, resolved: { repoNames: { r1: 'crew' } } } as any;
+  assert.equal(repoStopFor([r.raise], route)({ repo_id: 'r1' }), null);
 });
 
 test('base_unsafe survives a persist/clear round trip like any other ship-attention item', () => {

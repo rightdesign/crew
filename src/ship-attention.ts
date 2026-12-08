@@ -25,7 +25,7 @@ import { baseBranchUnsafe, describeUnsafeBase, refreshBaseBranch, type BaseRefre
 import { loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, NEWER_CONTRACT_PHRASE, newerContractSummary, type NewerContractNote } from './repo-config.ts';
 import { mapFilePath } from './repo-map.ts';
 
-export type ShipAttentionKind = 'role_parked' | 'hook_missing' | 'release_stale' | 'docker_missing' | 'base_unsafe' | 'stalled' | 'disk_low' | 'worktree_held' | 'crew_outdated' | 'tracker_unreachable' | 'seat_forbidden' | 'agent_log_refused' | 'periscope_idle' | 'seat_key_unreadable' | 'workspace_auth' | 'workspace_allowance' | 'repo_unservable' | 'sandbox_cache' | 'sandbox_build_failed' | 'repo_contract_refused' | 'repo_contract_newer' | 'tunnel_rejected' | 'relay_control_unsupported' | 'release_merge_failed' | 'signed_out' | 'seat_cannot_write' | 'noop_runs' | 'sandbox_leak' | 'disk_pressure' | 'disk_full' | 'daemon_start_failed' | 'repo_platform_unreleasable' | 'list_truncated' | 'seat_missing' | 'ci_run_failed' | 'tracker_interface' | 'release_lock_missing';
+export type ShipAttentionKind = 'role_parked' | 'hook_missing' | 'release_stale' | 'docker_missing' | 'base_unsafe' | 'base_stale' | 'stalled' | 'disk_low' | 'worktree_held' | 'crew_outdated' | 'tracker_unreachable' | 'seat_forbidden' | 'agent_log_refused' | 'periscope_idle' | 'seat_key_unreadable' | 'workspace_auth' | 'workspace_allowance' | 'repo_unservable' | 'sandbox_cache' | 'sandbox_build_failed' | 'repo_contract_refused' | 'repo_contract_newer' | 'tunnel_rejected' | 'relay_control_unsupported' | 'release_merge_failed' | 'signed_out' | 'seat_cannot_write' | 'noop_runs' | 'sandbox_leak' | 'disk_pressure' | 'disk_full' | 'daemon_start_failed' | 'repo_platform_unreleasable' | 'list_truncated' | 'seat_missing' | 'ci_run_failed' | 'tracker_interface' | 'release_lock_missing';
 
 export interface ShipAttentionItem {
   kind: ShipAttentionKind;
@@ -120,28 +120,42 @@ export function staleRelease(
 /** The key of a repo's `base_unsafe` item; one per repo, so two repos' stops do not mask each other. */
 export const baseUnsafeKey = (repo: string): string => `base_unsafe:${repo}`;
 
+/** The key of a repo's `base_stale` item; one per repo. */
+export const baseStaleKey = (repo: string): string => `base_stale:${repo}`;
+
 /**
  * What a base-branch check means for the ship (CREW-1388). A diverged base is
  * the ship's problem, not the ticket's: the ticket is fine and keeps its hold,
  * so the stop is written on the ship where `crew status`, the Ships row and
  * the menubar read it, instead of in a comment only a person who opens the
- * ticket would see. Returns `raise` for an unsafe base, `clear` once the
- * checkout is level again (so the condition resolves itself the next time
- * anything checks), and null when the check says nothing either way
+ * ticket would see. Returns `raise` for an unsafe base or a stale one (behind
+ * and not refreshable, CREW-4386: reported, but it stops no ticket), `clear`
+ * for the items the check shows to be over (so a condition resolves itself the
+ * next time anything checks), and null when the check says nothing either way
  * (not-applicable, fetch-failed, a dry run's would-fast-forward).
  */
 export function baseAttention(
   repo: string, outcome: BaseRefreshOutcome, remote: string, base: string, nowIso = new Date().toISOString(),
-): { raise: ShipAttentionItem } | { clear: string } | null {
+): { raise: ShipAttentionItem; clear?: string[] } | { clear: string[] } | null {
+  if (outcome.action === 'stale') {
+    // Leaves any `base_unsafe` item alone: this check could not judge it.
+    return {
+      raise: {
+        kind: 'base_stale', key: baseStaleKey(repo), since: nowIso,
+        message: `${repo}: the primary checkout is out of date, so agent briefs read its old .crew.yaml and hooks — ${outcome.detail}. No ticket is stopped; commit, stash or move what holds it back (or return to ${base}), then run \`crew sync\``,
+      },
+    };
+  }
   if (baseBranchUnsafe(outcome)) {
     return {
+      clear: [baseStaleKey(repo)],
       raise: {
         kind: 'base_unsafe', key: baseUnsafeKey(repo), since: nowIso,
         message: `${repo}: no worktree can be cut until the primary checkout's ${base} is reconciled — ${describeUnsafeBase(outcome, remote, base)}. Resumes automatically once it is level with ${remote}/${base}`,
       },
     };
   }
-  if (outcome.action === 'level' || outcome.action === 'fast-forwarded') return { clear: baseUnsafeKey(repo) };
+  if (outcome.action === 'level' || outcome.action === 'fast-forwarded') return { clear: [baseUnsafeKey(repo), baseStaleKey(repo)] };
   return null;
 }
 
@@ -421,8 +435,9 @@ export function recheckEnvironmentStops(
 }
 
 /**
- * Re-checks every open `base_unsafe` stop against its checkout and clears the
- * ones that are no longer unsafe (CREW-1403). Run by the poll before it
+ * Re-checks every open `base_unsafe` stop (and `base_stale` item) against its
+ * checkout and clears the ones that are over (CREW-1403). Returns the repos
+ * whose stop lifted. Run by the poll before it
  * selects, so a stop resolves itself without anyone running `crew sync` or an
  * agent run having to notice. Uses a dry-run refresh: it fetches but never
  * moves a branch. A checkout the check cannot judge (not on a clean base,
@@ -430,16 +445,18 @@ export function recheckEnvironmentStops(
  * answer clears it, the same rule `baseAttention` applies.
  */
 export function recheckBaseStops(state: State, route: Route): string[] {
-  const open = state.shipAttention().previous().filter((i) => i.kind === 'base_unsafe');
+  const open = state.shipAttention().previous().filter((i) => i.kind === 'base_unsafe' || i.kind === 'base_stale');
   const cleared: string[] = [];
   for (const item of open) {
-    const target = reposOf(route).find((t) => baseUnsafeKey(t.name) === item.key);
+    const keyOf = item.kind === 'base_stale' ? baseStaleKey : baseUnsafeKey;
+    const target = reposOf(route).find((t) => keyOf(t.name) === item.key);
     if (!target) continue;
     const cfg = resolveRepoConfig(loadRepoConfigTolerant(target.dir), undefined, target.dir, rowSettingsFor(route, target.name));
     const outcome = refreshBaseBranch(target.dir, cfg.branch.remote, cfg.branch.base, true);
     if (outcome.action === 'level' || outcome.action === 'would-fast-forward') {
       clearShipAttention(state, item.key);
-      cleared.push(target.name);
+      // Only a lifted stop is returned: a stale base never stopped a lane.
+      if (item.kind === 'base_unsafe') cleared.push(target.name);
     }
   }
   return cleared;

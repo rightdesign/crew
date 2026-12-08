@@ -9,7 +9,7 @@
  * Single-repo. The multi-repo DAG (ISSUE-331) is a follow-up.
  */
 
-import type { ShipAttentionItem } from './ship-attention.ts';
+import { baseAttention, baseStaleKey, type ShipAttentionItem } from './ship-attention.ts';
 import { describeCiFailure, type CiProvider, type CiQuery, type CiRunFailure } from './ci-provider.ts';
 import { readFileSync, writeFileSync, existsSync, copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -185,6 +185,8 @@ export interface ReleaseRunOptions {
    * (most of this file's own tests) has nothing meaningful to put here.
    */
   scope?: string;
+  /** The repository's name on the ship, which keys its `base_stale` item (CREW-4386); absent raises none. */
+  repoName?: string;
   dryRun: boolean;
   /** Skip the test gate — a hotfix that cannot wait on a red suite. */
   skipTests?: boolean;
@@ -1101,8 +1103,14 @@ function refreshBase(o: ReleaseRunOptions): { ok: true; stale?: true } | { ok: f
   // worktree — this wrapper only adds the emitting and blocking this call
   // site wants around it.
   const r = refreshBaseBranch(o.cwd, o.repo.branch.remote, o.repo.branch.base, o.dryRun);
+  if (o.repoName && !o.dryRun) {
+    const att = baseAttention(o.repoName, r, o.repo.branch.remote, o.repo.branch.base);
+    // `base_unsafe` stays `crew sync`'s to write: this phase stops itself on one.
+    if (r.action === 'stale' && att && 'raise' in att) void o.attention?.raise(att.raise);
+    if (r.action === 'level' || r.action === 'fast-forwarded') o.attention?.clear(baseStaleKey(o.repoName));
+  }
   switch (r.action) {
-    // "Nothing to take, carry on": not on a clean base, no remote configured,
+    // "Nothing to take, carry on": not on the base, no remote configured,
     // the remote has no base branch at all (three repos on this ship,
     // legitimately), or already level. None of these are a fault — warning
     // about them every cycle would train an operator to ignore the warning,
@@ -1110,6 +1118,11 @@ function refreshBase(o: ReleaseRunOptions): { ok: true; stale?: true } | { ok: f
     // (network, auth) needs it.
     case 'not-applicable':
     case 'level':
+      return { ok: true };
+    // Behind and held back by what the primary checkout holds (CREW-4386). The
+    // release is cut from the remote in its own checkout, so it carries on.
+    case 'stale':
+      o.emit.warn(r.detail);
       return { ok: true };
     case 'fetch-failed':
       o.emit.warn(`${r.detail} — releasing from what this ship already has`);
@@ -1542,8 +1555,8 @@ async function runReleaseCycle(
   } finally {
     checkout.close();
     // The primary checkout catches up to whatever was just pushed. A plain
-    // fast-forward from a clean tree only, so nothing a person has in progress
-    // is touched; the next cycle's refresh covers any case this one skips.
+    // fast-forward, never over uncommitted work, so nothing a person has in
+    // progress is touched; the next cycle's refresh covers any case this one skips.
     const refreshed = refreshBaseBranch(o.cwd, remote, base);
     // A repo that runs its own built output from the primary checkout (the crew
     // repo's `dist/cli.js`, ISSUE-584) opts in with `release.rebuildPrimary`: the
