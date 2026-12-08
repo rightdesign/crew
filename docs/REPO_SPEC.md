@@ -454,7 +454,11 @@ alert is filed, instead of another lap (counted per ticket, which belongs to one
 route). If no culprit can be named (the base fails alone and no branch fixes it,
 or no single branch or pair fails) the release fails and files the usual alert, whose
 text says what isolation tried. Two verified branches that conflict are handled
-at merge time by the existing conflict hand-back (file list, sibling named); the
+at merge time by the existing conflict hand-back (file list, sibling named). When
+the sibling shipped in the same release, the hand-back says to merge
+`<remote>/<base>`, which holds its squash, not the sibling's branch; when that
+squash never reached the base, nothing is handed back and the ticket stays
+`verified` for the next release. The
 isolation runs reuse the release checkout and create no extra worktrees. `crew
 doctor` prints the bound and the loop guard per repo. QA is told to
 re-verify bounced branches against the current base so this surfaces earlier.

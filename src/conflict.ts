@@ -20,6 +20,16 @@
  * merely stale, or an earlier hand-back already resolved it — the squash on
  * the next cycle applies cleanly too, and nobody is woken at all.
  *
+ * ## A conflict with a branch merged earlier in the same release
+ *
+ * The release lands that sibling as a squash, so the commits on the sibling's
+ * own branch are not what is on the base: merging that branch in leaves the
+ * next squash conflicting on the same lines (CREW-4429). The branch to merge
+ * is the base, once it holds the squash — `<remote>/<base>`, or the local base
+ * where there is no remote. If the squash reached neither (a red gate, a
+ * rejected push, `crew merge`), there is nothing to resolve against yet and
+ * the ticket stays `verified` for the next cycle.
+ *
  * ## Why the hand-back clears the assignee
  *
  * `in_progress` with no assignee already means "back up for grabs" to
@@ -66,6 +76,10 @@ export interface ConflictBounce {
   priorBaseSha: string | null;
   /** Branches already squash-merged earlier in this same release that changed one of `paths`. */
   siblings?: { key: string; branch: string }[];
+  /** The ref to merge into the branch, when it is not `base`: the remote base that holds a sibling's squash. */
+  from?: string;
+  /** A sibling's squash reached neither base ref, so there is nothing to merge in yet. */
+  waiting?: boolean;
 }
 
 export type ConflictOutcome =
@@ -75,6 +89,8 @@ export type ConflictOutcome =
   | { kind: 'handed-back' }
   /** Handed back before and conflicting again — a person owes an answer. */
   | { kind: 'escalated' }
+  /** Conflicts only with a squash that never reached the base; still `verified`, retried next cycle. */
+  | { kind: 'waiting' }
   /**
    * The ticket moved on the board since this run read it, so the write was
    * refused rather than applied (ISSUE-821): a stamp landing between this
@@ -141,18 +157,27 @@ export function planConflictBounce(
   base: string,
   paths: string[],
   events: RunnerEvent[],
-  merged: { key: string; branch: string }[] = [],
+  merged: { key: string; branch: string; sha?: string }[] = [],
+  remote = 'origin',
 ): ConflictBounce {
   // A path touched by a branch merged earlier in this release conflicts with
   // that branch, not with a base that has not moved.
   const siblings = merged.filter((m) => m.branch !== branch && paths.some((p) =>
     (gitOk(cwd, ['diff', '--name-only', `${base}...${m.branch}`, '--', p]) ?? '').trim() !== ''));
+  // Where each sibling's squash ended up. No sha means this run wrote no
+  // commit for it, so its change was already on the base.
+  const shas = siblings.flatMap((m) => (m.sha ? [m.sha] : []));
+  const holds = (ref: string): boolean => shas.every((sha) => isAncestor(cwd, sha, ref));
+  const remoteBase = `${remote}/${base}`;
+  const from = siblings.length && gitOk(cwd, ['rev-parse', '--verify', '-q', `refs/remotes/${remoteBase}`]) && holds(remoteBase)
+    ? remoteBase : undefined;
   return {
-    ticket, branch, base, paths,
+    ticket, branch, base, paths, from,
+    waiting: !from && !holds(base),
     worktree: worktreeForBranch(cwd, branch),
     priorBounces: priorBounces(ticket, events),
     cwd,
-    baseSha: gitOk(cwd, ['rev-parse', '--verify', '-q', base]) || null,
+    baseSha: gitOk(cwd, ['rev-parse', '--verify', '-q', from ?? base]) || null,
     priorBaseSha: baseShaOf(lastActedHandBack(ticket, events) ?? { record_id: '', event_type: '' }),
     siblings,
   };
@@ -246,17 +271,19 @@ export function refreshBranch(
 
 export function handBackComment(b: ConflictBounce, merged: boolean): string {
   const list = b.paths.length ? b.paths.map((p) => `\`${p}\``).join(', ') : 'files this branch and the base both changed';
+  const from = b.from ?? b.base;
+  const fetch = b.from ? `\`git fetch ${b.from.slice(0, -(b.base.length + 1))}\`, then merge` : 'Merge';
   return `${BOUNCE_MARKER}
 
 **Back with the dev lane — this branch no longer merges.**
 
 \`${b.branch}\` was verified, but squash-merging it into \`${b.base}\` conflicts in ${list}. ${b.siblings?.length
-    ? `This conflicts with ${b.siblings.map((x) => `${x.key} (\`${x.branch}\`)`).join(', ')}, merged earlier in the same release, not with a \`${b.base}\` that moved: merging \`${b.base}\` in will change nothing. Merge ${b.siblings.length === 1 ? 'that branch' : 'those branches'} into this one (or move this change onto ${b.siblings.length === 1 ? 'it' : 'one of them'}), resolve, and push.`
+    ? `This conflicts with ${b.siblings.map((x) => `${x.key} (\`${x.branch}\`)`).join(', ')}, merged earlier in the same release, and now on \`${from}\` as ${b.siblings.length === 1 ? 'a squash commit' : 'squash commits'}. Merge \`${from}\` into this branch, not ${b.siblings.length === 1 ? 'that branch' : 'those branches'}: the squash is a different commit, so merging a sibling's branch would leave the next release conflicting on the same lines.`
     : `Work that landed on \`${b.base}\` after this branch was cut has changed the same lines.`}
 
 ${merged
-    ? `\`${b.base}\` has been merged into \`${b.branch}\` in its worktree and the conflict is left in place, so \`git status\` there shows exactly what disagrees. Resolve it, commit, push as a plain fast-forward (the branch is pushed, so rebasing it is not an option) and hand back to QA as usual — \`git merge --abort\` backs the merge out if you would rather start differently.`
-    : `This ship has no worktree for \`${b.branch}\`, so nothing has been merged for you. Merge \`${b.base}\` into the branch wherever it lives, resolve the conflict, and commit.`}
+    ? `\`${from}\` has been merged into \`${b.branch}\` in its worktree and the conflict is left in place, so \`git status\` there shows exactly what disagrees. Resolve it, commit, push as a plain fast-forward (the branch is pushed, so rebasing it is not an option) and hand back to QA as usual — \`git merge --abort\` backs the merge out if you would rather start differently.`
+    : `This ship has no worktree for \`${b.branch}\`, so nothing has been merged for you. ${fetch} \`${from}\` into the branch wherever it lives, resolve the conflict, commit and push.`}
 
 ${b.baseSha ? `Base tip: \`${b.baseSha}\`\n\n` : ''}Nothing was written to \`${b.base}\`: the failed merge was rewound, and the rest of the release shipped without this ticket. Re-verifying is what puts it back in the merge queue.`;
 }
@@ -357,6 +384,16 @@ export async function applyConflictBounce(
   dryRun: boolean,
 ): Promise<ConflictOutcome> {
   const t = { ticket: b.ticket.issue_id, step: 'merge' };
+  const from = b.from ?? b.base;
+
+  if (b.waiting) {
+    log.emit(
+      `${displayKey(b.ticket)} conflicts only with a branch whose squash never reached ${b.base} — ` +
+        'leaving it verified for the next release',
+      t,
+    );
+    return { kind: 'waiting' };
+  }
 
   // A hand-back that was answered by merging the base it named is not a failed
   // resolution when the base has moved again since (CREW-2379): treat it as a
@@ -395,7 +432,7 @@ export async function applyConflictBounce(
 
   if (dryRun) {
     log.emit(
-      `would merge ${b.base} into ${b.branch}` +
+      `would merge ${from} into ${b.branch}` +
         `${b.worktree ? ` in ${b.worktree}` : ' — no worktree on this ship'}` +
         `, and hand back to ${contract.statuses.building} if it conflicts`,
       t,
@@ -405,12 +442,12 @@ export async function applyConflictBounce(
 
   let merged = false;
   if (b.worktree) {
-    const r = refreshBranch(b.worktree, b.base);
+    const r = refreshBranch(b.worktree, from);
     if (r.clean) {
       // Stale, not conflicting. The branch now contains the base, so the next
       // cycle's squash applies cleanly and the ticket stays verified — nobody
       // is woken and nothing is written to the board.
-      log.emit(`merged ${b.base} into ${b.branch} cleanly — it was stale, not conflicting`, t);
+      log.emit(`merged ${from} into ${b.branch} cleanly — it was stale, not conflicting`, t);
       return { kind: 'refreshed' };
     }
     if (r.behind) {
@@ -420,7 +457,7 @@ export async function applyConflictBounce(
       return { kind: 'failed', why: r.why ?? 'branch behind its remote' };
     }
     merged = r.paths.length > 0;
-    if (r.why) log.warn(`could not merge ${b.base} into ${b.branch}: ${r.why}`, t);
+    if (r.why) log.warn(`could not merge ${from} into ${b.branch}: ${r.why}`, t);
     if (r.paths.length) b.paths = r.paths;   // the branch's own view, more precise than the squash's
   }
 
