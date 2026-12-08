@@ -1,0 +1,421 @@
+/**
+ * Crew repairs its own bookkeeping during a cycle (CREW-4038, EPIC-107 Map §1).
+ *
+ * A repair qualifies only when it is idempotent, uses the key the ship already
+ * holds, touches data crew owns (its stored snapshot, lock rows, seat links, its
+ * own Ships and Crew rows) and makes no choice for the operator. Choosing among
+ * candidates is never a repair: it raises a `pick_seat` item.
+ *
+ * Once per occurrence: a failed attempt is remembered with the signature of the
+ * condition it was made for, and nothing is retried until that signature
+ * changes, the condition ends, or `crew connect` succeeds for the route. A
+ * failure that says the tracker was not reached (network, 429, 502-504) is not
+ * an attempt; the outage has its own item and the next cycle tries again.
+ *
+ * Every success is one `self_repair` event and one entry of `ship.repairs`.
+ */
+
+import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { PERSONA_NAME, RELEASE_AGENT_NAME } from './agents.ts';
+import { ROLE_NAMES, resolveApiKey, resolvedPathFor, type ResolvedIds, type Route, type Ship } from './config.ts';
+import type { Emitter } from './events.ts';
+import { refreshable, refreshInterfaceSnapshot } from './interface-refresh.ts';
+import { ensureMachineId, matchShipRows } from './machine-id.ts';
+import { isTransientError } from './outage.ts';
+import type { Remedy } from './remedy.ts';
+import { clearShipAttention, raiseShipAttention, type ShipAttentionItem } from './ship-attention.ts';
+import { ensureShipSshKeypair } from './ssh-keys.ts';
+import type { SelfRepair, State } from './state.ts';
+import { getterFor, mappingKey, type InterfaceState } from './tracker-interface-read.ts';
+import type { CrewRow, ShipRow } from './tracker.ts';
+
+/** How long a repair stays in `ship.repairs`. */
+export const REPAIR_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface RepairContext {
+  route: Route;
+  ship: Ship;
+  state: State;
+  emit: Emitter;
+}
+
+/** Repairs of the last seven days, most recent first. */
+export function recentRepairs(state: State, nowMs = Date.now()): SelfRepair[] {
+  return state.repairs().previous()
+    .filter((r) => nowMs - Date.parse(r.at) < REPAIR_RETENTION_MS)
+    .sort((a, b) => b.at.localeCompare(a.at));
+}
+
+export function recordRepair(
+  o: { state: State; emit: Emitter }, r: { route: string; what: string; cause: string }, nowMs = Date.now(),
+): void {
+  const entry: SelfRepair = { at: new Date(nowMs).toISOString(), ...r };
+  o.state.repairs().persist([entry, ...recentRepairs(o.state, nowMs)]);
+  o.emit.emit(`repaired: ${r.what} (${r.cause})`, {
+    step: 'sweep', data: { event: 'self_repair', route: r.route, repaired: r.what, cause: r.cause },
+  });
+}
+
+export const selfRepairKey = (route: string, condition: string): string => `self_repair_failed:${route}:${condition}`;
+
+function statusOf(e: unknown): number | undefined {
+  const s = (e as { status?: unknown } | null)?.status;
+  return typeof s === 'number' ? s : undefined;
+}
+
+const unreached = (e: unknown): boolean => isTransientError(e) || [429, 502, 503, 504].includes(statusOf(e) ?? 0);
+
+function remedyFor(route: string, e: unknown): Remedy {
+  const status = statusOf(e);
+  if (status === 401) return { action: 'sign_in', route };
+  if (status === 403) return { action: 'needs_admin', route, detail: "give this ship's key write access to the workspace's tracker tables" };
+  return { action: 'reconnect', route };
+}
+
+export function selfRepairItem(route: string, condition: string, message: string, remedy: Remedy): ShipAttentionItem {
+  return {
+    kind: 'self_repair_failed', key: selfRepairKey(route, condition), since: new Date().toISOString(),
+    message: `${route}: ${message}`, remedy,
+  };
+}
+
+function forget(state: State, key: string): void {
+  const all = state.repairFailures().previous();
+  if (!(key in all)) return;
+  delete all[key];
+  state.repairFailures().persist(all);
+}
+
+/** The condition is over: whatever was remembered or raised about it goes. */
+export function settleCondition(state: State, route: string, condition: string): void {
+  const key = selfRepairKey(route, condition);
+  forget(state, key);
+  clearShipAttention(state, key);
+}
+
+/** A successful `crew connect` for the route: every condition may be tried afresh. */
+export function clearSelfRepairs(state: State, route: string): void {
+  const prefix = selfRepairKey(route, '');
+  const all = state.repairFailures().previous();
+  for (const key of new Set([...Object.keys(all), ...state.shipAttention().previous().map((i) => i.key)])) {
+    if (!key.startsWith(prefix)) continue;
+    delete all[key];
+    clearShipAttention(state, key);
+  }
+  state.repairFailures().persist(all);
+}
+
+export interface RepairSpec {
+  condition: string;
+  /** What this occurrence looks like; a different value is a new occurrence. */
+  signature: string;
+  what: string;
+  cause: string;
+  run: () => Promise<void>;
+  /** The item's text when the attempt fails; null when another item already reports the condition. */
+  failure: string | null;
+}
+
+/** Runs one repair, at most once per occurrence. True when the condition was repaired. */
+export async function attemptRepair(o: RepairContext, spec: RepairSpec): Promise<boolean> {
+  const route = o.route.route;
+  const key = selfRepairKey(route, spec.condition);
+  if (o.state.repairFailures().previous()[key] === spec.signature) return false;
+  try {
+    await spec.run();
+  } catch (e) {
+    if (unreached(e)) return false;
+    o.state.repairFailures().persist({ ...o.state.repairFailures().previous(), [key]: spec.signature });
+    o.emit.warn(`could not repair ${spec.what}: ${(e as Error).message}`, { step: 'sweep' });
+    if (spec.failure) await raiseShipAttention(o, selfRepairItem(route, spec.condition, spec.failure, remedyFor(route, e)));
+    return false;
+  }
+  settleCondition(o.state, route, spec.condition);
+  recordRepair(o, { route, what: spec.what, cause: spec.cause });
+  return true;
+}
+
+/** A condition only a person can settle: nothing is attempted. */
+async function needsChoice(o: RepairContext, condition: string, role: string, message: string): Promise<void> {
+  const route = o.route.route;
+  await raiseShipAttention(o, selfRepairItem(route, condition, message, { action: 'pick_seat', route, role }));
+}
+
+/**
+ * Lays `change` over the route's resolved file (atomic, `.bak` kept) and then
+ * over the running route. Only the keys `change` touches differ.
+ */
+function patchResolved(o: RepairContext, change: (target: ResolvedIds) => void): void {
+  const path = resolvedPathFor(o.ship.stateDir, o.route.route);
+  try {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as ResolvedIds;
+    change(raw);
+    copyFileSync(path, `${path}.bak`);
+    const tmp = `${path}.tmp${process.pid}`;
+    writeFileSync(tmp, `${JSON.stringify(raw, null, 2)}\n`);
+    renameSync(tmp, path);
+  } catch (e) {
+    // Rewrapped: a corrupt file's SyntaxError would otherwise read as an unreachable tracker.
+    throw new Error(`${path} could not be rewritten (${(e as NodeJS.ErrnoException).code ?? 'invalid content'})`);
+  }
+  change(o.route.resolved!);
+}
+
+// ---- the stored work-tracker mapping ---------------------------------------
+
+/**
+ * The stored snapshot follows the app's declaration. A failure raises nothing
+ * of its own: `checkTrackerInterface` reports the mismatch (remedy `reconnect`).
+ */
+export async function repairInterfaceMapping(
+  o: RepairContext, live: InterfaceState, listModels?: () => Promise<Array<{ id: string; name: string }>>,
+): Promise<void> {
+  const r = o.route.resolved;
+  if (!r?.projectId || !refreshable(live)) return;
+  const list = listModels ?? (() => getterFor(o.route, o.ship)<Array<{ id: string; name: string }>>(`/data-models?projectId=${r.projectId}`));
+  const want = mappingKey(live.mapping);
+  if (r.trackerInterface?.mappingKey === want) {
+    settleCondition(o.state, o.route.route, 'tracker_mapping');
+    // Same mapping, but a part this crew has since learned is unresolved (CREW-3922).
+    const patch = await refreshInterfaceSnapshot({ route: o.route, stateDir: o.ship.stateDir }, live, list);
+    if (patch) recordRepair(o, { route: o.route.route, what: 'the stored work-tracker mapping', cause: 'a part of the app’s declaration was not resolved' });
+    return;
+  }
+  await attemptRepair(o, {
+    condition: 'tracker_mapping', signature: want,
+    what: 'the stored work-tracker mapping', cause: 'it no longer matched the app’s declaration',
+    failure: null,
+    run: async () => {
+      let refused: unknown;
+      await refreshInterfaceSnapshot(
+        { route: o.route, stateDir: o.ship.stateDir, retry: true }, live,
+        () => list().catch((e: unknown) => { refused = e; throw e; }),
+      );
+      if (refused) throw refused;
+      if (o.route.resolved?.trackerInterface?.mappingKey !== want) throw new Error('the stored snapshot could not be rewritten');
+    },
+  });
+}
+
+// ---- the cached list of the tracker's repositories ------------------------
+
+type RepoListRow = { id: string; name?: string | null; remote?: string | null; forge_host?: string | null };
+type RepoList = Pick<ResolvedIds, 'repoNames' | 'repoRemotes' | 'repoForgeHosts'>;
+
+const sorted = (m: Record<string, string> | undefined): Array<[string, string]> =>
+  Object.entries(m ?? {}).sort(([a], [b]) => a.localeCompare(b));
+const listSignature = (l: RepoList): string => JSON.stringify([sorted(l.repoNames), sorted(l.repoRemotes), sorted(l.repoForgeHosts)]);
+
+function repoListOf(rows: RepoListRow[]): RepoList {
+  const map = (value: (r: RepoListRow) => string | undefined) =>
+    Object.fromEntries(rows.flatMap((r) => { const v = value(r); return v === undefined ? [] : [[r.id, v] as const]; }));
+  const remotes = map((r) => r.remote || undefined);
+  const hosts = map((r) => r.forge_host?.trim().toLowerCase() || undefined);
+  return {
+    repoNames: map((r) => r.name ?? ''),
+    ...(Object.keys(remotes).length ? { repoRemotes: remotes } : {}),
+    ...(Object.keys(hosts).length ? { repoForgeHosts: hosts } : {}),
+  };
+}
+
+/** `rows` is every `Repos` row; an empty list is not trusted to mean "forget them all". */
+export async function repairRepoList(o: RepairContext, rows: RepoListRow[]): Promise<void> {
+  const r = o.route.resolved;
+  if (!r?.reposModelId || rows.length === 0 || !existsSync(resolvedPathFor(o.ship.stateDir, o.route.route))) return;
+  const next = repoListOf(rows);
+  const signature = listSignature(next);
+  if (listSignature(r) === signature) { settleCondition(o.state, o.route.route, 'repo_list'); return; }
+  await attemptRepair(o, {
+    condition: 'repo_list', signature,
+    what: 'the cached list of the tracker’s repositories', cause: 'the Repos table had changed',
+    failure: 'the stored list of the tracker’s repositories is out of date and could not be rewritten',
+    run: async () => patchResolved(o, (t) => {
+      delete t.repoRemotes;
+      delete t.repoForgeHosts;
+      Object.assign(t, next);
+    }),
+  });
+}
+
+// ---- seat links, the release seat, the operator, the ship's key -----------
+
+export interface RowRepairInput extends RepairContext {
+  crewRows: CrewRow[];
+  ships: ShipRow[];
+}
+
+const request = async (o: RepairContext, path: string, body: Record<string, unknown>): Promise<void> => {
+  const res = await fetch(`${o.route.baseUrl.replace(/\/+$/, '')}/api${path}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${resolveApiKey(o.route)}`, 'User-Agent': o.ship.userAgent, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw Object.assign(new Error(`PATCH ${path} -> ${res.status}`), { status: res.status });
+};
+
+function machineIdOf(ship: Ship): string | undefined {
+  try { return ensureMachineId(ship.stateDir); } catch { return undefined; }
+}
+
+/** This machine's one Ships row, or undefined when there is none or it is ambiguous. */
+function myRow(o: RowRepairInput): { row: ShipRow; claims?: string } | undefined {
+  if (o.ships.length === 0) return undefined;
+  const machineId = machineIdOf(o.ship);
+  const { rows, by } = matchShipRows(o.ships, o.ship.name, machineId);
+  const row = rows.length === 1 ? rows[0]! : undefined;
+  if (!row) return undefined;
+  if (by === 'machine_id') return { row };
+  // A row carrying another machine's id only shares this hostname.
+  if (row.machine_id && machineId) return undefined;
+  return { row, ...(machineId && 'machine_id' in row ? { claims: machineId } : {}) };
+}
+
+type AgentRows = Array<{ id: string; name?: string | null }>;
+
+/** The workspace's Agents rows, read at most once and only when a repair needs them; undefined when unreadable. */
+function agentsReader(o: RepairContext): () => Promise<AgentRows | undefined> {
+  let read: Promise<AgentRows | undefined> | undefined;
+  return () => (read ??= (async () => {
+    try {
+      const get = getterFor(o.route, o.ship);
+      const model = await get<{ id: string }>(`/data-models/agents?workspaceId=${o.route.resolved!.workspaceId}`);
+      return await get<AgentRows>(`/data-models/${model.id}/records?limit=200`);
+    } catch { return undefined; }
+  })());
+}
+
+/** A seat kept by its stored id whose Crew row references no Agents row is linked to its role's. */
+async function repairSeatLinks(o: RowRepairInput, agents: () => Promise<AgentRows | undefined>, shipId: string | undefined): Promise<void> {
+  const resolved = o.route.resolved!;
+  for (const role of ROLE_NAMES) {
+    const condition = `seat_link:${role}`;
+    const seatId = resolved.seats[role];
+    const row = seatId ? o.crewRows.find((c) => c.id === seatId) : undefined;
+    // No `agent_id` key at all is a Crew table without the field: schema, not a link.
+    if (!row || !('agent_id' in row) || row.agent_id) { settleCondition(o.state, o.route.route, condition); continue; }
+    if (row.ship_id && row.ship_id !== shipId) continue;
+    const agentId = (await agents())?.find((a) => a.name === PERSONA_NAME[role])?.id;
+    if (!agentId) continue;
+    const rivals = o.crewRows.filter((c) => c.id !== row.id && c.agent_id === agentId && (c.ship_id ?? null) === (row.ship_id ?? null));
+    if (rivals.length > 0) {
+      await needsChoice(o, condition, role, `the ${role} seat is not linked to its agent and another Crew row of this ship already is, so a person has to choose which row is the seat`);
+      continue;
+    }
+    await attemptRepair(o, {
+      condition, signature: `${row.id}>${agentId}`,
+      what: `the ${role} seat’s link to its agent`, cause: 'its Crew row referenced no Agents row',
+      failure: `the ${role} seat is not linked to its agent and the link could not be written`,
+      run: async () => {
+        await request(o, `/data-models/${resolved.models.crew}/records/${row.id}`, { agent_id: agentId });
+        row.agent_id = agentId;
+      },
+    });
+  }
+}
+
+/**
+ * The route stores no release seat although the Crew table has this ship's row:
+ * the one linked to the release agent, else the one crew itself would have
+ * created (its name, no agent). Two of them are a person's choice.
+ */
+async function repairReleaseSeat(o: RowRepairInput, agents: () => Promise<AgentRows | undefined>, shipId: string | undefined): Promise<void> {
+  const resolved = o.route.resolved!;
+  const condition = 'release_seat';
+  if (resolved.releaseSeat || !shipId) { settleCondition(o.state, o.route.route, condition); return; }
+  if (!existsSync(resolvedPathFor(o.ship.stateDir, o.route.route))) return;
+  const seats = new Set(Object.values(resolved.seats));
+  const mine = o.crewRows.filter((c) => c.ship_id === shipId && !seats.has(c.id));
+  if (mine.length === 0) { settleCondition(o.state, o.route.route, condition); return; }
+  const agentRows = await agents();
+  if (!agentRows) return;
+  const releaseAgent = agentRows.find((a) => a.name === RELEASE_AGENT_NAME)?.id;
+  const linked = releaseAgent ? mine.filter((c) => c.agent_id === releaseAgent) : [];
+  const candidates = linked.length ? linked : mine.filter((c) => !c.agent_id && !c.user_id && c.name === RELEASE_AGENT_NAME);
+  if (candidates.length === 0) { settleCondition(o.state, o.route.route, condition); return; }
+  if (candidates.length > 1) {
+    await needsChoice(o, condition, 'release', `${candidates.length} Crew rows of this ship could be its release seat, so a person has to choose one`);
+    return;
+  }
+  const id = candidates[0]!.id;
+  await attemptRepair(o, {
+    condition, signature: id,
+    what: 'the release seat', cause: 'the Crew table had this ship’s row and the route stored none',
+    failure: 'this ship’s release seat is not stored and could not be written',
+    run: async () => patchResolved(o, (t) => {
+      t.releaseSeat = id;
+      if (t.holds) t.holds = t.holds.filter((h) => h.id !== id);
+    }),
+  });
+}
+
+/** The operator's Crew row carries no `user_id`, so their comments read as nobody's. */
+async function repairOperatorLink(o: RowRepairInput): Promise<void> {
+  const resolved = o.route.resolved!;
+  const condition = 'operator_link';
+  const row = o.crewRows.find((c) => c.id === resolved.operator);
+  if (!row || !('user_id' in row) || row.user_id || row.agent_id) { settleCondition(o.state, o.route.route, condition); return; }
+  let me: { id?: string; email?: string };
+  try { me = await getterFor(o.route, o.ship)(`/auth/me?workspaceId=${resolved.workspaceId}`); } catch { return; }
+  if (!me.id) return;
+  const other = o.crewRows.some((c) => c.user_id === me.id);
+  const differs = !!row.email && !!me.email && row.email.trim().toLowerCase() !== me.email.trim().toLowerCase();
+  if (other || differs) {
+    await needsChoice(o, condition, 'operator', other
+      ? 'the operator’s Crew row is not linked and this ship’s account is already linked to another row, so a person has to choose which is the operator'
+      : 'the operator’s Crew row is not linked and carries another email address than this ship’s account, so a person has to choose the operator');
+    return;
+  }
+  await attemptRepair(o, {
+    condition, signature: `${row.id}>${me.id}`,
+    what: 'the operator’s Crew row', cause: 'it was not linked to their account',
+    failure: 'the operator’s Crew row is not linked to their account and the link could not be written',
+    run: async () => {
+      const body = { user_id: me.id!, ...(!row.email && me.email ? { email: me.email } : {}) };
+      await request(o, `/data-models/${resolved.models.crew}/records/${row.id}`, body);
+      Object.assign(row, body);
+    },
+  });
+}
+
+/**
+ * The ship's public key is not on its Ships row. A row matched by name alone is
+ * claimed in the same write, so the key and the machine id always agree.
+ */
+async function repairShipKey(o: RowRepairInput, mine: ReturnType<typeof myRow>): Promise<void> {
+  const condition = 'ship_key';
+  const model = o.route.resolved!.shipsModelId;
+  if (!model || !mine || !('ssh_public_key' in mine.row)) return;
+  let publicKey: string;
+  try { publicKey = ensureShipSshKeypair(o.ship.stateDir).publicKey; } catch { return; }
+  if (mine.row.ssh_public_key === publicKey) { settleCondition(o.state, o.route.route, condition); return; }
+  await attemptRepair(o, {
+    condition, signature: `${mine.row.id}>${publicKey}`,
+    what: 'the ship’s key on its Ships row', cause: 'the row did not carry it',
+    failure: 'this ship’s key is not on its Ships row and could not be written',
+    run: async () => {
+      const body = { ssh_public_key: publicKey, ...(mine.claims ? { machine_id: mine.claims } : {}) };
+      await request(o, `/data-models/${model}/records/${mine.row.id}`, body);
+      Object.assign(mine.row, body);
+    },
+  });
+}
+
+/**
+ * Every repair of a tracker row or seat, before the route's work. The rows
+ * passed in are updated in place, so this cycle already sees the repair.
+ */
+export async function repairRows(o: RowRepairInput): Promise<void> {
+  if (!o.route.resolved) return;
+  const agents = agentsReader(o);
+  const mine = myRow(o);
+  const steps = [
+    () => repairSeatLinks(o, agents, mine?.row.id),
+    () => repairReleaseSeat(o, agents, mine?.row.id),
+    () => repairOperatorLink(o),
+    () => repairShipKey(o, mine),
+  ];
+  for (const step of steps) {
+    // A repair is never a reason to lose the cycle.
+    try { await step(); } catch (e) { o.emit.warn(`self-repair failed: ${(e as Error).message}`, { step: 'sweep' }); }
+  }
+}

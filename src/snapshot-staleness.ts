@@ -77,7 +77,8 @@ export function compareSnapshot(resolved: ResolvedIds, live: LiveSnapshot): Snap
 }
 
 export const isStale = (d: SnapshotDiff): boolean =>
-  d.added.length > 0 || d.removed.length > 0 || d.releaseSeatNew || d.shipRowLacksMachineId;
+  // A release seat the workspace has and the snapshot lacks is not staleness: the cycle repairs it (CREW-4038).
+  d.added.length > 0 || d.removed.length > 0 || d.shipRowLacksMachineId;
 
 /** `3 days`, `2 hours`, `just now` — for doctor's verbose line. */
 export function snapshotAge(connectedAt: string | undefined, now: Date = new Date()): string {
@@ -98,7 +99,6 @@ export function staleSnapshotMessage(route: string, d: SnapshotDiff): string | u
   const parts: string[] = [];
   if (d.added.length) parts.push(`new in the workspace: ${d.added.join(', ')}`);
   if (d.removed.length) parts.push(`no longer in the workspace: ${d.removed.join(', ')}`);
-  if (d.releaseSeatNew) parts.push('this ship\'s Release seat row exists');
   if (d.shipRowLacksMachineId) parts.push('the Ships row has no machine_id (it predates machine ids; connect writes it)');
   return `${route}: the connect snapshot for this route is out of date (${parts.join('; ')}) — run \`crew connect ${route}\` then \`crew reload\` (or \`crew doctor ${route} --fix\`)`;
 }

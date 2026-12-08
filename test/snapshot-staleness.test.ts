@@ -29,10 +29,12 @@ test('an unchanged snapshot is not stale and says nothing', () => {
   assert.equal(staleSnapshotMessage('w/p', d), undefined);
 });
 
-test('a new release seat and a Ships row without machine_id are part of the finding', () => {
+test('a Ships row without machine_id is a finding; a new release seat alone is not (the cycle repairs it)', () => {
   const d = compareSnapshot(base(), { models: [], releaseSeat: 'r', shipRowHasMachineId: false });
   assert.ok(d.releaseSeatNew && d.shipRowLacksMachineId);
-  assert.match(staleSnapshotMessage('w/p', d)!, /Release seat.*machine_id/);
+  assert.match(staleSnapshotMessage('w/p', d)!, /machine_id/);
+  assert.doesNotMatch(staleSnapshotMessage('w/p', d)!, /Release seat/);
+  assert.equal(isStale(compareSnapshot(base(), { models: [], releaseSeat: 'r', shipRowHasMachineId: true })), false);
 });
 
 test("liveReleaseSeat finds this ship's Release row only", () => {

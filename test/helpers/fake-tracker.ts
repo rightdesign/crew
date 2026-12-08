@@ -24,6 +24,8 @@ export class FakeTracker {
   /** Every event posted to a ticket's event log (CREW-1574), in order. */
   readonly events: Array<{ model: string; recordId: string; body: Record<string, unknown> }> = [];
   port = 0;
+  /** What `GET /api/auth/me` answers; unset is a 404. */
+  me?: { id: string; email?: string };
   /** Like the real route's cap on a page (`MAX_LIST_LIMIT`); a request for more gets this many. */
   pageCap = Infinity;
   /** Every `GET .../records` the crew made, as `{ model, limit, offset, filters }`. */
@@ -81,6 +83,7 @@ export class FakeTracker {
         res.end(JSON.stringify(body));
       };
 
+      if (parts[1] === 'auth' && parts[2] === 'me' && this.me) return send(200, this.me);
       if (parts[1] !== 'data-models') return send(404, { message: 'not found' });
       const model = parts[2] ?? '';
       const rows = this.tables.get(model);
@@ -153,6 +156,12 @@ export class FakeTracker {
       req.on('data', (c) => { body += c; });
       req.on('end', () => {
         const parsed = body ? (JSON.parse(body) as Record<string, unknown>) : {};
+        if (req.method === 'DELETE' && parts[4]) {
+          const at = rows.findIndex((r) => r.id === parts[4]);
+          if (at < 0) return send(404, { message: 'no such record' });
+          rows.splice(at, 1);
+          return send(200, {});
+        }
         if (req.method === 'PATCH' && parts[4]) {
           if (this.refusedPatches.has(model)) return send(403, { message: 'Forbidden' });
           const row = rows.find((r) => r.id === parts[4]);

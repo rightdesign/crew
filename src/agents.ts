@@ -990,7 +990,7 @@ export function describeCrewLink(o: CrewLinkOutcome): string {
     case 'already_linked': return `${label}: Crew row already references its Agents row`;
     case 'no_seat': return `${label}: no seat configured for this role — skipped linking`;
     case 'no_agent_field': return `${label}: ${CREW_FIELD_MISSING_NOTE}`;
-    case 'no_agents_row': return `${label}: no Agents row to link yet — a workspace admin's \`crew agents sync\` creates it; run it here afterwards to link this seat`;
+    case 'no_agents_row': return `${label}: no Agents row to link yet — a workspace admin's \`crew agents sync\` creates it; crew links this seat on its next cycle after that`;
     case 'seat_missing': return `${label}: ${SEAT_MISSING_NOTE}`;
     case 'persona_diverged': return `${label}: persona has local edits and was not synced this pass — skipped linking until it's resolved`;
   }

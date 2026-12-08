@@ -226,7 +226,8 @@ export async function checkTrackerInterface(
   if (o.route.contractAuthored) await raiseShipAttention(o, overrideItem(name));
   else clearShipAttention(o.state, overrideKey);
 
-  const stop = blockingStop(state, r.trackerInterface?.mappingKey);
+  // Read through the route: the read above may have re-resolved the snapshot (CREW-4038).
+  const stop = blockingStop(state, o.route.resolved?.trackerInterface?.mappingKey);
   if (stop) {
     await raiseShipAttention(o, mismatchItem(name, stop));
     return withHint(stop.message, stop.remedy);
@@ -291,7 +292,7 @@ export function interfaceReport(
   else if (unresolved) lines.push({
     line: refreshed
       ? `work tracker interface: ${unresolved} — the Questions and Answers tables the app maps were not found in this project, so a refresh cannot resolve them; fix the app's mapping`
-      : `work tracker interface: ${unresolved} — the daemon refreshes it on its next poll, or run \`crew connect\``,
+      : `work tracker interface: ${unresolved} — the daemon refreshes it on its next poll`,
     problem: true,
   });
   else lines.push({ line: `work tracker interface ${versionLabel(state.version)}: ${state.conforms ? 'conforms' : 'declared (conformance not visible to this key)'}`, problem: false });

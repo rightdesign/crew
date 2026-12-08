@@ -257,7 +257,7 @@ test('CREW-4026: a Locks table with no row for the repo gets one created, then t
     .start();
   try {
     const out = await ship(t, { resolvedExtra: `      locksModelId: ${LOCKS}\n` }).run('run', 'test/proj');
-    assert.match(out, /created the missing Locks row for test\/proj\/project/);
+    assert.match(out, /repaired: the release lock row for project/);
     assert.match(out, /took board lock test\/proj\/project/);
     assert.equal(t.writes.filter((w) => w.model === LOCKS && w.method === 'POST').length, 1, 'exactly one row created');
   } finally { await t.stop(); }

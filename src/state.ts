@@ -22,6 +22,14 @@ export const EPOCH = '1970-01-01T00:00:00.000Z';
  */
 const watermarkFile = (scope?: string): string => (scope ? `.poll-watermark-${scope}` : '.poll-watermark');
 
+/** One repair crew made by itself (CREW-4038). */
+export interface SelfRepair {
+  at: string;
+  route: string;
+  what: string;
+  cause: string;
+}
+
 export class State {
   readonly dir: string;
   constructor(dir: string) {
@@ -524,6 +532,42 @@ export class State {
         }
       },
       persist: (next: ShipAttentionItem[]): void => {
+        writeFileSync(this.path(file), JSON.stringify(next));
+      },
+    };
+  }
+
+  /** What crew repaired by itself (CREW-4038); `self-repair.ts` prunes it. */
+  repairs() {
+    const file = '.self-repairs.json';
+    return {
+      previous: (): SelfRepair[] => {
+        try {
+          const parsed: unknown = JSON.parse(readFileSync(this.path(file), 'utf8'));
+          return Array.isArray(parsed) ? (parsed as SelfRepair[]) : [];
+        } catch {
+          return [];
+        }
+      },
+      persist: (next: SelfRepair[]): void => {
+        writeFileSync(this.path(file), JSON.stringify(next));
+      },
+    };
+  }
+
+  /** Failed repairs, item key -> the occurrence that was tried (CREW-4038), so none is tried twice. */
+  repairFailures() {
+    const file = '.self-repair-failed.json';
+    return {
+      previous: (): Record<string, string> => {
+        try {
+          const parsed: unknown = JSON.parse(readFileSync(this.path(file), 'utf8'));
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, string>) : {};
+        } catch {
+          return {};
+        }
+      },
+      persist: (next: Record<string, string>): void => {
         writeFileSync(this.path(file), JSON.stringify(next));
       },
     };

@@ -31,8 +31,8 @@ import { dirForRepo, reposOf } from './config.ts';
 import { planFootprintsFor, readFootprintEvents, type FootprintEvents } from './footprint-run.ts';
 import { footprintDigestSection, footprintOf, type FootprintPlan } from './footprint.ts';
 import { checkCrewFloor } from './crew-floor.ts';
-import { checkTrackerInterface, readForRoute, type InterfaceState } from './tracker-interface-read.ts';
-import { refreshForRoute } from './interface-refresh.ts';
+import { checkTrackerInterface, readForRoute } from './tracker-interface-read.ts';
+import { repairInterfaceMapping, repairRepoList, repairRows } from './self-repair.ts';
 import { refreshRepoRows } from './repo-refresh.ts';
 import { diskFullStop } from './sandbox-hygiene.ts';
 import { signOutStops, ticketSeatStop } from './toolchain-attention.ts';
@@ -104,6 +104,8 @@ export interface CycleOptions {
   state: State;
   emit: Emitter;
   roles?: RoleName[];
+  /** A dry run repairs nothing (CREW-4038). */
+  dryRun?: boolean;
 }
 
 /**
@@ -113,19 +115,12 @@ export interface CycleOptions {
  * slicing: a blocker can belong to another role's slice, so a per-role
  * computation would read a cross-role dependency as resolved.
  */
-/**
- * CREW-3922: the interface read this cycle already makes, then a refresh of the
- * snapshot's interface-derived fields when it is older than the declaration.
- * No extra declaration read; the file rewrite makes the daemon reload.
- */
-async function readAndRefresh(route: Route, ship: Ship): Promise<InterfaceState> {
-  const s = await readForRoute(route, ship);
-  await refreshForRoute(route, ship, true, s);
-  return s;
-}
-
 export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   const { route, ship, state, emit } = o;
+  // CREW-4038: the app's declaration is read, and the stored mapping repaired,
+  // before the Tracker is built from it.
+  const iface = await readForRoute(route, ship);
+  if (!o.dryRun) await repairInterfaceMapping({ route, ship, state, emit }, iface);
   const tracker = new Tracker(route, ship);
   tracker.onReadFailure = (m) => emit.warn(m);
   emit.enter('poll');
@@ -141,12 +136,16 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   };
   // CREW-3453: the ticket query is built from the work modes and the Crew rows,
   // so those are read first (both are small) and the tickets after.
-  const [crewRows, projectModes] = await Promise.all([
+  const [crewRows, projectModes, ships] = await Promise.all([
     tracker.crewRows(),
     optional('project work modes', tracker.projectWorkModes(), new Map()),
+    optional('ships', tracker.shipRows(), []),
   ]);
+  // CREW-4038: crew's own bookkeeping, repaired before anything is decided from it.
+  if (!o.dryRun) await repairRows({ route, ship, state, emit, crewRows, ships });
   // CREW-4260: settings changed on a Repos row take effect from this cycle on.
   const repoRows = await refreshRepoRows({ route, stateDir: ship.stateDir, columns: tracker.contract.repos, fetchRows: () => tracker.repoRowsForMap() });
+  if (!o.dryRun && repoRows) await repairRepoList({ route, ship, state, emit }, repoRows);
   // CREW-3689: a seat left idle by an earlier version still names its last ticket.
   await clearStaleIdleSeats(tracker, route, crewRows, liveRuns(state.dir), emit);
   const scopeHolds = new Set(holdIds(buildRoster(configuredMembers(route), crewRows)));
@@ -155,10 +154,9 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
     agentAssignees: agentAssigneeIds(crewRows, (id) => scopeHolds.has(id)),
     triageSeat: route.resolved?.seats.triage,
   };
-  const [tickets, epicRows, ships, stalledEvents] = await Promise.all([
+  const [tickets, epicRows, stalledEvents] = await Promise.all([
     tracker.openTickets(scope),
     optional('epics', tracker.epicRows(), []),
-    optional('ships', tracker.shipRows(), []),
     tracker.events('stalled'),
   ]);
   const comments = await tracker.commentsForTickets(tickets.map((t) => t.id));
@@ -366,7 +364,7 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   // EPIC-053 §4: below the workspace's crew floor nothing is picked; the
   // heartbeat and sweeps still run, and the item clears the cycle it is met.
   // CREW-3579: an app declaring an interface this crew cannot read, or not conforming to it, stops the same way.
-  const floorStop = (await checkCrewFloor({ state, emit, route, ship })) ?? (await checkTrackerInterface({ state, emit, route, ship }, { read: (r) => readAndRefresh(r, ship) }));
+  const floorStop = (await checkCrewFloor({ state, emit, route, ship })) ?? (await checkTrackerInterface({ state, emit, route, ship }, { read: async () => iface }));
   const itemStop = repoStopFor(openShipAttention(state), route);
   // CREW-3034: a full docker host stops every repo, not one.
   const diskStop = diskFullStop(state);

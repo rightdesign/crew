@@ -108,6 +108,24 @@ The ship's name lives in two places: `ship.name` in `crew.yaml` and the `name` o
 
 The row is matched by `machine_id`. A workspace whose Ships table has no `machine_id` column has nothing to compare, so nothing syncs there; the name in `crew.yaml` stays the name. `crew status --json` reports `ship.name`, `ship.rowName` and `ship.nameDrift` (`none`, `row`, `local` or `both`) without writing anything.
 
+### Self-repair
+
+At the start of each cycle of a route (not on `--dry-run`), crew repairs its own bookkeeping with the key the ship already holds. Work proceeds in the same cycle.
+
+| Condition | Repair |
+| --- | --- |
+| The stored work-tracker mapping no longer matches the app's declaration | the stored snapshot is re-resolved |
+| A seat's Crew row references no Agents row | the row is linked to the role's agent |
+| The route stores no release seat and the Crew table has this ship's row | the row is stored as the release seat |
+| The operator's Crew row has no User | it is linked to the signed-in account |
+| The ship's public key is not on its Ships row | the key is written there |
+| The cached list of the tracker's repositories is out of date | the list is rewritten |
+| A repository's release lock row is missing (found by the release) | the row is created |
+
+A person's choice is never made for them: two rows that could be the same seat, or an operator row that carries another email address, raise a `pick_seat` item instead. A repair is tried once per occurrence. A failed one raises an item ([`self_repair_failed`](/remedies), or the condition's own item) and is not tried again until the condition changes or `crew connect` succeeds for the route; a tracker that could not be reached is not counted as a try.
+
+Each repair is one event with `data.event: "self_repair"` (`route`, `repaired`, `cause`). `crew status --json` lists the last seven days' repairs, newest first, as `ship.repairs` (`at`, `route`, `what`, `cause`).
+
 ## Personas and skills
 
 | Command | What it does |

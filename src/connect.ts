@@ -1074,7 +1074,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
         out.seats[role] = id;
         const rowShip = rows.find((r) => r.id === id)?.ship_id ?? shipRowId ?? undefined;
         (out.seatRows ??= []).push({ role, id, action: seatAction, ...(rowShip ? { shipId: rowShip } : {}) });
-        if (pick.via === 'stored') (out.notes ??= []).push(`${role} seat kept by its stored id; it is not linked to its Agent — run \`crew agents sync\` to link it`);
+        if (pick.via === 'stored') (out.notes ??= []).push(`${role} seat kept by its stored id; it is not linked to its Agent yet, and crew links it on its next cycle`);
       } else if (!agentId) {
         problems.push(`${role} seat: ${agentsGap(role)}, so no Crew row can be matched or created for it (seats are never matched by name) — run \`crew agents sync\`, then connect again`);
       } else problems.push(`no Crew row on this ship is linked to the ${PERSONA_NAME[role]} agent for the ${role} seat — link one, or omit that role`);
@@ -1096,7 +1096,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
       problems.push(`${pairPick.ambiguous.length} Crew rows are linked to the Pair agent, so the pair seat is ambiguous: ${listRows(pairPick.ambiguous)} — unlink all but one`);
     } else if (pairPick.id) {
       out.seats.pair = pairPick.id;
-      if (pairPick.via === 'stored') (out.notes ??= []).push('pair seat kept by its stored id; it is not linked to its Agent — run `crew agents sync` to link it');
+      if (pairPick.via === 'stored') (out.notes ??= []).push('pair seat kept by its stored id; it is not linked to its Agent yet, and crew links it on its next cycle');
     }
     // The per-ship "Release" row (CREW-1371 D5): release-phase comments and
     // failure tickets are written as this row, not the Developer agent. Only

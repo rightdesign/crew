@@ -184,6 +184,7 @@ import { mcpUrlFor } from './claude-mcp.ts';
 import { pairInstallerFor, harnessPromptNote, isPairHarness } from './pair-install.ts';
 import { adapterFor, resolveSeat, resolveToolchain, shipToolchains, toolchainVendor, isOriLauncher, isOmlxLauncher } from './toolchain.ts';
 import { launcherExecutable, readOmlxSettings, interpretOmlxProbe, omlxModelPresent } from './launcher.ts';
+import { clearSelfRepairs, recentRepairs, recordRepair } from './self-repair.ts';
 import { refreshForRoute as refreshSnapshotFor } from './interface-refresh.ts';
 import { compareSnapshot, isStale, liveReleaseSeat, snapshotAge, staleSnapshotMessage, type SnapshotDiff } from './snapshot-staleness.ts';
 import { gatherHealth, planFix, planEnable, routesInScope, schedulerInstalled } from './doctor-fix.ts';
@@ -2775,7 +2776,7 @@ async function releasePhase(
       }
       // The row exists (or was just created): whatever the claim's outcome, the item no longer holds.
       try { clearShipAttention(state, releaseLockMissingKey(scope)); } catch { /* attention is a convenience */ }
-      if (got.ok && got.created) remit.emit(`created the missing Locks row for ${scope}`, { step: 'release' });
+      if (got.ok && got.created) recordRepair({ state, emit: remit }, { route: c.route, what: `the release lock row for ${target.name}`, cause: 'it was missing' });
       if (!got.ok) {
         const why = got.reason === 'held' ? `held by ${got.heldBy ?? 'another ship'}` : 'claimed by another ship mid-check';
         remit.emit(`release for ${scope} is ${why} on the board — skipping`, { step: 'release' });
@@ -3682,7 +3683,7 @@ switch (command) {
       break;
     }
     // CREW-4037: as the daemon does. Only a cycle that gets through clears the item, so an outage leaves it.
-    const decision = await decideCycle({ route, ship: cfg.ship, state, emit }).catch(async (e: unknown) => {
+    const decision = await decideCycle({ route, ship: cfg.ship, state, emit, dryRun }).catch(async (e: unknown) => {
       if (!dryRun) await noteRouteStop({ state, ship: cfg.ship, newEmitter: () => emit }, route, e);
       throw e;
     });
@@ -5568,6 +5569,8 @@ switch (command) {
         writeFileSync(tmpPath, `${JSON.stringify(resolved, null, 2)}\n`);
         renameSync(tmpPath, resolvedPath);
         emit.note(`Resolved ids written to ${resolvedPath}`);
+        // CREW-4038: a successful connect lets every failed repair be tried again.
+        clearSelfRepairs(new State(cfg.ship.stateDir), route);
       }
       // CREW-1603: seats already linked to Agents rows get their agent keys now;
       // a first connect has none linked yet, and `crew agents sync` mints them.
@@ -7628,7 +7631,7 @@ switch (command) {
       const attention = openShipAttention(state);
       if (flag('json')) {
         process.stdout.write(`${JSON.stringify({
-          version: 1, configFile: cfg.configFile, ship: { name: cfg.ship.name, platform: cfg.ship.platform },
+          version: 1, configFile: cfg.configFile, ship: { name: cfg.ship.name, platform: cfg.ship.platform, repairs: recentRepairs(state) },
           route: route.route, attention, error: e.message,
         }, null, 2)}\n`);
       } else {
@@ -7769,6 +7772,8 @@ switch (command) {
           // Additive (CREW-1373): open ship-level items, including the
           // derived `release_stale`. `version` stays 1.
           attention: mergeSeatAttention(openShipAttention(state), route, seatProbes),
+          // Additive (CREW-4038): what crew repaired by itself in the last seven days, newest first.
+          repairs: recentRepairs(state),
           // Additive (CREW-2495): this ship's Ships-row name and whether it has drifted from `name`.
           ...(nameSync ? { rowName: nameSync.rowName ?? null, nameDrift: nameSync.drift } : {}),
           // Additive (CREW-2803): the relay URL this route's tunnel is reachable at, or null.
@@ -8437,10 +8442,10 @@ switch (command) {
           route.resolved?.releaseSeat
             ? 'release seat:    this ship has its own Release Crew row\n'
             : snapDiff?.releaseSeatNew
-              ? 'release seat:    the workspace has this ship\'s Release row but the connect snapshot does not — see the connect snapshot line above\n'
+              ? 'release seat:    the workspace has this ship\'s Release row; crew stores it on its next cycle\n'
             : flag('offline')
               ? `release seat:    none in the snapshot${offlineNote}\n`
-            : 'release seat:    none — release comments are credited to the dev seat; run `crew connect` once the Crew table has this ship\'s row\n',
+            : 'release seat:    none — release comments are credited to the dev seat until the Crew table has this ship\'s row\n',
         );
 
         // CREW-1797: the key's role decides which hints below make sense. A
@@ -8546,7 +8551,7 @@ switch (command) {
           } else if (!row.user_id) {
             R.line(
               `operator identity: ERROR Crew row "${row.name ?? op}" has no user_id — their UI comments will read ` +
-                '"(no identity)"; re-run `crew connect` to link it\n',
+                '"(no identity)"; crew links it on its next cycle, and raises an item if it cannot\n',
             );
             process.exitCode = 1;
           } else {
@@ -8813,7 +8818,7 @@ switch (command) {
       if (!keygenOk) {
         R.line(
           '                   `ssh-keygen` is required to mint this ship\'s tunnel identity — install OpenSSH, ' +
-            'then re-run `crew connect` to sync a key onto this workspace\'s Ships row.\n',
+            'and crew writes it onto this workspace\'s Ships row on its next cycle.\n',
         );
       }
       if (cfg.ship.relayHost) {

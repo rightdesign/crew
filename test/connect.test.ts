@@ -1660,7 +1660,7 @@ test('discover() with no readable Agents table keeps the stored seat and creates
     storedSeats: () => ({ seats: { dev: 'seat-dev' }, releaseSeat: 'release-1' }),
   });
   assert.equal(found.seats.dev, 'seat-dev');
-  assert.ok(found.notes?.some((n) => n.includes('dev seat kept by its stored id') && n.includes('crew agents sync')));
+  assert.ok(found.notes?.some((n) => n.includes('dev seat kept by its stored id') && n.includes('crew links it on its next cycle')));
   assert.deepEqual(createsOf(calls), [], 'no row that could never be matched again');
   assert.ok(found.problems.some((p) => p.includes('design seat') && p.includes('Agents table could not be read') && p.includes('never matched by name')));
 });

@@ -122,14 +122,15 @@ const attempted = new Set<string>();
  * tables could not be listed.
  */
 export async function refreshInterfaceSnapshot(
-  o: { route: Route; stateDir: string; write?: boolean },
+  o: { route: Route; stateDir: string; write?: boolean; retry?: boolean },
   state: InterfaceState,
   listModels: () => Promise<Array<{ id: string; name: string }>>,
 ): Promise<RefreshPatch | null> {
   const r = o.route.resolved;
   if (!r || !refreshable(state) || snapshotCurrent(r, state)) return null;
   const attemptKey = `${o.stateDir}|${o.route.route}|${mappingKey(state.mapping)}`;
-  if (attempted.has(attemptKey)) return null;
+  // `retry`: the caller keeps its own record of attempts (`self-repair.ts`).
+  if (!o.retry && attempted.has(attemptKey)) return null;
   let models: Array<{ id: string; name: string }>;
   try { models = await listModels(); } catch { return null; }
   attempted.add(attemptKey);

@@ -519,14 +519,14 @@ export function planRepoClone(i: CloneInput): ClonePlan {
   const id = Object.keys(names).find((k) => names[k]!.toLowerCase() === i.name.toLowerCase());
   if (!id) {
     const known = Object.values(names);
-    throw new ReposError(`the tracker has no Repos row named "${i.name}" for route ${i.route}${known.length ? ` (known: ${known.join(', ')})` : ' — run `crew connect` to refresh them'}`);
+    throw new ReposError(`the tracker has no Repos row named "${i.name}" for route ${i.route}${known.length ? ` (known: ${known.join(', ')})` : ' — crew reads the Repos table again on its next cycle'}`);
   }
   const name = names[id]!;
   const remote = normalizeRemote(i.resolved?.repoRemotes?.[id]);
   if (!remote) {
     throw new ReposError(
       `the Repos row "${name}" has no remote to clone from — attach an existing checkout with ` +
-        `\`crew repos add ${i.route} ${name} <path>\`, or set the row's remote in the tracker and re-run \`crew connect\``,
+        `\`crew repos add ${i.route} ${name} <path>\`, or set the row's remote in the tracker, which crew reads on its next cycle`,
     );
   }
   const doc = parseDocument(i.text);

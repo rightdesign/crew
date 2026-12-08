@@ -1,3 +1,4 @@
+import { selfRepairItem } from '../src/self-repair.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -88,6 +89,7 @@ function allItems(): sa.ShipAttentionItem[] {
     ff.releaseStoppedItem('w/p', 'app', 'a deploy failed; force it with `crew deploy`', undefined, NOW),
     ff.checkoutFailedItem('w/p', 'app', new Error('clone failed — run `crew doctor`'), NOW),
     ff.routeStoppedItem('w/p', new Error('route has no resolved ids — run `crew connect` to discover them'), undefined, NOW),
+    selfRepairItem('w/p', 'ship_key', 'the key could not be written', { action: 'reconnect', route: 'w/p' }),
     ff.unplaceableItem('w/p', { noRepo: ['CREW-1'], unknownRepo: [], notServed: [] }, NOW)!,
   ];
 }

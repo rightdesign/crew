@@ -111,7 +111,7 @@ export async function decideFleet(o: FleetOptions): Promise<FleetDecision> {
       // cli.ts), but this route is one of several polled concurrently here —
       // its events must carry ITS OWN route, not whichever route happened to
       // be first in crew.yaml.
-      const decision = await (o.decide ?? decideCycle)({ route: route, ship: o.ship, state: o.state, emit: o.emit.forRoute(route.route) });
+      const decision = await (o.decide ?? decideCycle)({ route: route, ship: o.ship, state: o.state, emit: o.emit.forRoute(route.route), dryRun: o.dryRun });
       const sel = decision.selection;
       if (!sel.selected) return { route, decision, rank: NOTHING_ACTIONABLE };
       const rawRank = sel.ranks[sel.selected] ?? NOTHING_ACTIONABLE;
