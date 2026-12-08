@@ -166,7 +166,7 @@ import {
   type SessionStore,
 } from '@tablation/client';
 import { getSessionStore, describeKeyStore, describeSecretStore } from './secret-store.ts';
-import { mintMissingSeatKeys, describeMintOutcome, type MintOutcome, revokeSeatKeys, describeRevokeOutcome, canMintAgentKeys, mintRefusalDetail, withFoundSeats, resolveSeatKey, resolveReleaseKey, SEAT_KEY_ROLES } from './seat-keys.ts';
+import { mintMissingSeatKeys, describeMintOutcome, type MintOutcome, revokeSeatKeys, describeRevokeOutcome, canMintAgentKeys, mintRefusalDetail, withFoundSeats, resolveSeatKey, resolveReleaseKey, SEAT_KEY_ROLES, describeStoreError } from './seat-keys.ts';
 import { checkCapabilities, describeCapability, missLine, capabilityStep } from './capability-check.ts';
 import { ConnectSteps, CREW_WRITE_FAILURE } from './connect-attention.ts';
 import { routeAvatarFailures } from './persona-avatars.ts';
@@ -5153,6 +5153,10 @@ switch (command) {
     // failure (no Secret Service, no Credential Manager reachable) is
     // reported lazily, per call, since it can't be told apart from "not
     // logged in yet" until the call is actually made.
+    const storeLabel = (): string => {
+      const r = describeSecretStore();
+      return r.kind === 'file' && r.dir ? `the key store under ${r.dir}` : 'the OS keychain';
+    };
     let store: SessionStore | undefined;
     try {
       store = getSessionStore();
@@ -5333,10 +5337,10 @@ switch (command) {
           emit.note(`API key stored in the OS keychain for ${hostFromUrl(baseUrl)}/${address}.`);
         } catch (e) {
           emit.warn(withFix(
-            `could not store the key in the OS keychain — ${(e as Error).message} — falling back to a key file`,
+            `could not store the key in ${storeLabel()} — ${describeStoreError(e, describeSecretStore().kind)} — falling back to a key file`,
             '`crew doctor`',
           ));
-          steps.fail({ step: 'key_store', message: 'the key could not be stored in the OS keychain, so it is kept in a file', action: 'none' });
+          steps.fail({ step: 'key_store', message: `the key could not be stored in ${storeLabel()}, so it is kept in a file`, action: 'none' });
         }
       } else {
         emit.warn('no OS keychain support on this platform — falling back to a key file');
@@ -5357,7 +5361,7 @@ switch (command) {
                 await store.set(host, slug, newSession);
               }
             } catch (e) {
-              emit.warn(`could not replace the key stored for ${host}/${slug} — ${(e as Error).message}`);
+              emit.warn(`could not replace the key stored for ${host}/${slug} — ${describeStoreError(e, describeSecretStore().kind)}`);
             }
           }
           const applied = applySignInKey({
@@ -5861,10 +5865,6 @@ switch (command) {
       }
       // CREW-3451: a key handed in by flag or environment goes into the key store
       // the same way a device sign-in's does, so the route needs no key lines.
-      const storeLabel = (): string => {
-        const r = describeSecretStore();
-        return r.kind === 'file' && r.dir ? `the key store under ${r.dir}` : 'the OS keychain';
-      };
       const keyFromFlag = givenKeySource === 'flag' && !mintedFromDevice && !!apiKey;
       if (keyFromFlag && !keychainBacked && store) {
         if (dryRun) {
@@ -5880,7 +5880,7 @@ switch (command) {
             rememberSession(cfg.ship.stateDir, hostFromUrl(baseUrl), found.workspaceSlug);
             routineLine(`API key stored in ${storeLabel()} for ${hostFromUrl(baseUrl)}/${found.workspaceSlug}.`);
           } catch (e) {
-            emit.warn(withFix(`could not store the key in ${storeLabel()} — ${(e as Error).message} — falling back to a key file`, '`crew doctor`'));
+            emit.warn(withFix(`could not store the key in ${storeLabel()} — ${describeStoreError(e, describeSecretStore().kind)} — falling back to a key file`, '`crew doctor`'));
             steps.fail({ step: 'key_store', message: `the key could not be stored in ${storeLabel()}, so it is kept in a file`, action: 'none' });
           }
         }

@@ -14,6 +14,8 @@ export interface MockOptions {
   /** What a device approval hands back; absent, the person denies it. */
   approve?: { key: string; workspaceId?: string; slug?: string };
   crew?: CrewRow[];
+  /** The workspace's full address, when it differs from its slug. */
+  path?: string;
 }
 
 export interface Mock { url: string; auths: string[]; patches: Array<{ path: string; body: any }>; close(): Promise<void> }
@@ -46,7 +48,7 @@ export async function mockTracker(o: MockOptions): Promise<Mock> {
       const auth = String(req.headers.authorization ?? '');
       auths.push(auth);
       if ((o.refuse ?? []).some((k) => auth === `Bearer ${k}`)) return send(401, { message: 'Unauthorized' });
-      if (path === '/workspaces/ws') return send(200, { id: 'w1', slug: 'ws', name: 'WS' });
+      if (path === '/workspaces/ws') return send(200, { id: 'w1', slug: 'ws', name: 'WS', ...(o.path ? { path: o.path } : {}) });
       if (path === '/auth/me') return send(200, { role: 'WORKSPACE_ADMIN', email: 'me@x.test', id: 'me1', name: 'Me' });
       const project = { id: 'p-issues', slug: 'issues', name: 'ISSUES' };
       if (path === '/projects') return send(200, [project]);
@@ -92,12 +94,13 @@ export function tempShip(_url: string, routes: string): Ship {
 
 export interface Run { code: number | null; events: Array<Record<string, any>>; stdout: string; stderr: string }
 
-export async function runConnect(args: string[], ship: Ship): Promise<Run> {
+/** `security` replaces the body of the `security` stub, which by default refuses everything. */
+export async function runConnect(args: string[], ship: Ship, security = 'exit 1'): Promise<Run> {
   const stubs = join(ship.dir, 'stubs');
   mkdirSync(stubs, { recursive: true });
   // No real keychain or Docker: see connect-json.test.ts (CREW-2524, CREW-2544).
   for (const name of ['security', 'secret-tool', 'docker']) {
-    writeFileSync(join(stubs, name), '#!/bin/sh\nexit 1\n');
+    writeFileSync(join(stubs, name), `#!/bin/sh\n${name === 'security' ? security : 'exit 1'}\n`);
     chmodSync(join(stubs, name), 0o755);
   }
   const child = spawn(process.execPath, ['--experimental-strip-types', join(import.meta.dirname, '..', '..', 'src', 'cli.ts'), 'connect', ...args], {

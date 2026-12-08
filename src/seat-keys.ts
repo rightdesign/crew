@@ -167,9 +167,14 @@ export function keychainExitCode(reason: string): number | undefined {
  * CREW-1800: a keychain error must never reach the terminal as-is. The macOS
  * store shells out to `security add-generic-password ... -w <session json>`,
  * and Node's `execFile` error message is `Command failed: <full argv>`, so the
- * freshly minted key is inside it. Only a fixed reason is ever returned.
+ * freshly minted key is inside it. Only a fixed reason is ever returned, plus,
+ * for the file store, the filesystem's error code (CREW-4505).
  */
-export function describeStoreError(e: unknown): string {
+export function describeStoreError(e: unknown, kind: 'os' | 'file' = 'os'): string {
+  if (kind === 'file') {
+    const code = (e as NodeJS.ErrnoException | undefined)?.code;
+    return typeof code === 'string' ? `could not write the key file (${code})` : 'could not write the key file';
+  }
   const msg = e instanceof Error ? e.message : String(e);
   if (/User interaction is not allowed/i.test(msg)) {
     return 'keychain unavailable (User interaction is not allowed — run from a logged-in session, or `security unlock-keychain` first)';
