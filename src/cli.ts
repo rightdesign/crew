@@ -7,7 +7,7 @@
  * until an operator arms it deliberately.
  */
 
-import { splitHint, withHint } from './remedy.ts';
+import { splitHint, withHint, type Remedy } from './remedy.ts';
 import { doctorBaseReport } from './doctor-repo.ts';
 import { openDoctorTracker, trackerUnreachable } from './doctor-tracker.ts';
 import { ciProviderFor, ciRemoteOf, isQueryableCiProvider, describeCiFailure } from './ci-provider.ts';
@@ -125,7 +125,7 @@ import { Tracker, type Ticket, displayKey, referenceKeys } from './tracker.ts';
 import { discoverForRoute, linkDoctorLines } from './pr-links.ts';
 import { copyRepoConfig, copyRepoId, fileCopyTicketsForRoute, writeStyleGuideCopy } from './style-guide-copy.ts';
 import { recordOverriddenSettings } from './repo-settings-overridden.ts';
-import { reportStartFailure, clearStartFailure, fallbackStateDir } from './daemon-start-failure.ts';
+import { reportStartFailure, clearStartFailure, fallbackStateDir, unreadyRemedy, type UnreadyRoute } from './daemon-start-failure.ts';
 import { buildRoutesAvailable, formatRoutesAvailable } from './routes-available.ts';
 import { buildProjectsReport, formatProjectsReport, createProject, offerFirstProject, ProjectsError } from './projects-cmd.ts';
 import { runCredential, runForge } from './forge-cmd.ts';
@@ -854,7 +854,7 @@ if (command === 'passenger-sync-daemon') {
  * published on every enabled route whose key resolves, best effort.
  */
 async function failDaemonStart(o: {
-  stateDir: string; reason: string; fix?: string; code: number;
+  stateDir: string; reason: string; fix?: string; remedy?: Remedy; code: number;
   routes?: Array<ReturnType<typeof findRoute>>; ship?: Ship; logFile?: string;
 }): Promise<never> {
   const failEmit = new Emitter({
@@ -863,7 +863,7 @@ async function failDaemonStart(o: {
   const failState = new State(o.stateDir);
   const ship = o.ship;
   await reportStartFailure({
-    state: failState, stateDir: o.stateDir, emit: failEmit, reason: o.reason, fix: o.fix,
+    state: failState, stateDir: o.stateDir, emit: failEmit, reason: o.reason, fix: o.fix, remedy: o.remedy,
     logPath: o.logFile ? schedulerLogFor(o.logFile, 'run') : undefined,
     publish: ship ? async () => {
       await Promise.all((o.routes ?? []).filter((r) => r.enabled).map(async (r) => {
@@ -4252,15 +4252,19 @@ switch (command) {
     // from: the daemon would run, doing nothing, and say so only in the scheduler
     // log. When no route can run a pass at all, that is a startup failure.
     const unready: string[] = [];
+    const faults: UnreadyRoute[] = [];
     const ready = servable.filter((r) => {
-      if (!r.resolved) { unready.push(`route ${r.route} has no resolved ids`); return false; }
-      try { resolveApiKey(r); } catch (e) { unready.push(`route ${r.route}: ${e instanceof Error ? e.message : String(e)}`); return false; }
-      return true;
+      let keyError: string | undefined;
+      try { resolveApiKey(r); } catch (e) { keyError = e instanceof Error ? e.message : String(e); }
+      if (r.resolved && !keyError) return true;
+      unready.push(r.resolved ? `route ${r.route}: ${keyError}` : `route ${r.route} has no resolved ids${keyError ? ' and no readable API key' : ''}`);
+      faults.push({ route: r.route, missing: keyError ? 'key' : 'ids' });
+      return false;
     });
     if (!ready.length) {
       await failDaemonStart({
         stateDir: cfg.ship.stateDir, reason: `no route can run a pass (${unready.join('; ')})`,
-        fix: 'Run `crew connect` for a route without ids, or restore its API key file or `apiKeyVar`', code: 1,
+        remedy: unreadyRemedy(faults), code: 1,
         routes: daemonRoutes, ship: cfg.ship, logFile: cfg.ship.logFile,
       });
     }

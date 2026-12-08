@@ -50,7 +50,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `ci_run_failed` | `none` | `release` while the version is not live |
 | `connect_incomplete` | per step: `needs_admin` for a refused write, a missing table or column, or missing agent rows; `pick_seat` when a person has to choose a row; `sign_in` on a 401 or with no operator; `reconnect` when running connect again can complete it; else `none` | `route`, `seat` or `release` when the missing piece stops it, else nothing |
 | `crew_outdated` | `none` | `ship` |
-| `daemon_start_failed` | `none` | `ship` |
+| `daemon_start_failed` | when no route can run a pass: `reconnect` for a route that has a key but no resolved ids, else `sign_in` for a route with no readable key; any other start failure `none` | `ship` |
 | `disk_full` | `none` | `ship` |
 | `disk_low` | `none` | `route` (repo) |
 | `disk_pressure` | `none` | |

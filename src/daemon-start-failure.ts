@@ -12,7 +12,7 @@
  * pass.
  */
 
-import { splitHint, stripCommandHint, withHint } from './remedy.ts';
+import { splitHint, stripCommandHint, withHint, type Remedy } from './remedy.ts';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Emitter } from './events.ts';
@@ -70,7 +70,22 @@ export function startFailureDelayMs(count: number): number {
   return count >= BACKOFF_AFTER_FAILURES ? START_FAILURE_BACKOFF_MS : 0;
 }
 
-export function startFailureItem(record: StartFailureRecord, o: { fix?: string; logPath?: string } = {}): ShipAttentionItem {
+/** A route that cannot run a pass: its key does not resolve, or (with a readable key) it has no resolved ids. */
+export interface UnreadyRoute { route: string; missing: 'key' | 'ids' }
+
+/**
+ * CREW-4565: the one action to offer when no route can run a pass. One ready
+ * route is enough for the daemon to start, so a reconnect, which needs no
+ * person, wins over a sign-in.
+ */
+export function unreadyRemedy(unready: UnreadyRoute[]): Remedy | undefined {
+  const reconnect = unready.find((u) => u.missing === 'ids');
+  if (reconnect) return { action: 'reconnect', route: reconnect.route };
+  const first = unready[0];
+  return first && { action: 'sign_in', route: first.route };
+}
+
+export function startFailureItem(record: StartFailureRecord, o: { fix?: string; remedy?: Remedy; logPath?: string } = {}): ShipAttentionItem {
   const reason = splitHint(record.reason);
   const parts = [`The daemon cannot start: ${stripCommandHint(reason.message)}`];
   if (o.logPath) parts.push(`Unit log: ${o.logPath}`);
@@ -78,7 +93,7 @@ export function startFailureItem(record: StartFailureRecord, o: { fix?: string; 
   const detail = o.fix ?? reason.hint;
   return {
     kind: 'daemon_start_failed', key: DAEMON_START_FAILED_KEY, message: parts.join('. ').replace(/\.\./g, '.'), since: record.firstAt,
-    remedy: { action: 'none', ...(detail ? { detail } : {}) },
+    remedy: o.remedy ?? { action: 'none', ...(detail ? { detail } : {}) },
     blocks: { scope: 'ship' },
   };
 }
@@ -97,6 +112,8 @@ export interface ReportStartFailure {
   emit: Emitter;
   reason: string;
   fix?: string;
+  /** What a client can offer; without one the item is `none`, with `fix` as the terminal hint. */
+  remedy?: Remedy;
   logPath?: string;
   route?: Route;
   ship?: Ship;
@@ -112,7 +129,7 @@ export interface ReportStartFailure {
  */
 export async function reportStartFailure(o: ReportStartFailure): Promise<number> {
   const record = noteStartFailure(o.stateDir, o.reason, o.nowMs);
-  const item = startFailureItem(record, { fix: o.fix, logPath: o.logPath });
+  const item = startFailureItem(record, { fix: o.fix, remedy: o.remedy, logPath: o.logPath });
   // One error event per run of identical failures: the item stays open, and the relaunches that follow must not flood the stream either.
   if (record.count === 1) o.emit.error(withHint(item.message, item.remedy), { step: 'poll' });
   try {

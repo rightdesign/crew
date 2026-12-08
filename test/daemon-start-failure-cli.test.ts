@@ -60,6 +60,39 @@ test('a route with a missing key file exits the daemon with a daemon_start_faile
   assert.ok(parsed.ship.attention.some((i) => i.kind === 'daemon_start_failed'), status.stdout);
 });
 
+// CREW-4565: the item names the action that fixes the route, so a client can offer it.
+function remedyAfterDaemon(edit: (yaml: string) => string, withKey: boolean): unknown {
+  const { cfg, home } = config(withKey);
+  writeFileSync(cfg, edit(readFileSync(cfg, 'utf8')));
+  const r = daemon(cfg);
+  assert.equal(r.status, 1, r.stderr);
+  const items = JSON.parse(readFileSync(join(home, 'state', '.ship-attention.json'), 'utf8')) as Array<{ kind: string; remedy?: { action: string; route?: string } }>;
+  const remedy = items.find((i) => i.kind === 'daemon_start_failed')?.remedy;
+  return remedy && { action: remedy.action, route: remedy.route };
+}
+
+const withoutIds = (yaml: string): string => yaml.slice(0, yaml.indexOf('    resolved:'));
+
+test('a start failure for a missing key carries sign_in for the route', () => {
+  assert.deepEqual(remedyAfterDaemon((y) => y, false), { action: 'sign_in', route: 'one/issues' });
+});
+
+test('a start failure for missing ids carries reconnect for the route', () => {
+  assert.deepEqual(remedyAfterDaemon(withoutIds, true), { action: 'reconnect', route: 'one/issues' });
+});
+
+test('a route with neither key nor ids needs a sign-in', () => {
+  assert.deepEqual(remedyAfterDaemon(withoutIds, false), { action: 'sign_in', route: 'one/issues' });
+});
+
+test('with one route lacking a key and another only ids, the fix that needs no person is offered', () => {
+  const two = (yaml: string): string => {
+    const block = withoutIds(yaml.slice(yaml.indexOf('  - route:')));
+    return `${yaml.replace('apiKeyVar: KEY', 'apiKeyVar: ABSENT')}${block.replace('one/issues', 'two/issues')}`;
+  };
+  assert.deepEqual(remedyAfterDaemon(two, true), { action: 'reconnect', route: 'two/issues' });
+});
+
 // CREW-3475: a `ci_run_failed` item's structured `ci` fields reach `crew status --json` intact, and stay absent on other kinds.
 test('crew status --json carries ci on a ci_run_failed attention item and leaves other kinds unchanged', () => {
   const { cfg, home } = config(false); // no key: `status` takes its local-attention path
