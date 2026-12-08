@@ -9,6 +9,7 @@
  * Single-repo. The multi-repo DAG (ISSUE-331) is a follow-up.
  */
 
+import { hookMissingItem, releaseMergeFailedItem, ciRunFailedItem } from './ship-attention.ts';
 import { baseAttention, baseStaleKey, type ShipAttentionItem } from './ship-attention.ts';
 import { describeCiFailure, type CiProvider, type CiQuery, type CiRunFailure } from './ci-provider.ts';
 import { readFileSync, writeFileSync, existsSync, copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -585,13 +586,12 @@ const hook = async (o: ReleaseRunOptions, name: 'setup' | 'test' | 'build' | 'de
   if (o.attention && !o.dryRun) {
     const key = `hook_missing:${o.scope ?? 'release'}/${name}`;
     if (result.code === 127) {
-      await o.attention.raise({
-        kind: 'hook_missing',
-        key,
+      const command = /([\w.+-]+): (?:command )?not found/.exec(result.output)?.[1];
+      await o.attention.raise(hookMissingItem({
+        key, hook: name, command, repo: o.repoName,
         message: `${o.scope ?? 'release'}: the ${name} hook exited 127 — a command it runs is not on the scheduler PATH ` +
-          `(${lastLines(result.output, 1).trim() || 'command not found'}); add its directory to ship.extraPath in crew.yaml`,
-        since: new Date().toISOString(),
-      });
+          `(${lastLines(result.output, 1).trim() || 'command not found'})`,
+      }));
     } else if (result.code === 0) {
       o.attention.clear(key);
     }
@@ -897,12 +897,10 @@ function mergeOne(o: ReleaseRunOptions, c: MergeCandidate): MergeResult {
     // so where the operator looks (CREW-2954).
     if (!isConflict(message, paths)) {
       if (o.attention) {
-        void o.attention.raise({
-          kind: 'release_merge_failed',
-          key: `release_merge_failed:${o.scope ?? 'release'}`,
-          message: `${o.scope ?? 'release'}: could not merge ${c.branch} (${displayKey(c.ticket)}) — not a conflict, so the ticket stays verified and is retried: ${message.slice(0, 400)}`,
-          since: new Date().toISOString(),
-        });
+        void o.attention.raise(releaseMergeFailedItem(
+          o.scope ?? 'release', o.repoName,
+          `${o.scope ?? 'release'}: could not merge ${c.branch} (${displayKey(c.ticket)}) — not a conflict, so the ticket stays verified and is retried: ${message.slice(0, 400)}`,
+        ));
       }
       return { error: message };
     }
@@ -1054,13 +1052,11 @@ async function sweepCi(o: ReleaseRunOptions, w: CiWatch, live: boolean): Promise
   w.failures = w.failures.filter((f) => failed.some((r) => r.id === f.run.id));
   if (o.attention) {
     const url = w.failures.find((f) => f.run.url)?.run.url;
-    await o.attention.raise({
-      kind: 'ci_run_failed',
-      key: ciKey(o, w.version),
-      message: `${o.scope ?? 'release'}: CI failed for ${w.version} — ${w.failures.map(describeCiFailure).join('; ')}`,
-      since: new Date().toISOString(),
-      ci: { ...(url ? { url } : {}), blocking: !live, repo: o.scope ?? 'release', version: w.version },
-    });
+    await o.attention.raise(ciRunFailedItem(
+      ciKey(o, w.version),
+      `${o.scope ?? 'release'}: CI failed for ${w.version} — ${w.failures.map(describeCiFailure).join('; ')}`,
+      { ...(url ? { url } : {}), blocking: !live, repo: o.scope ?? 'release', version: w.version },
+    ));
   }
 }
 

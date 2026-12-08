@@ -409,7 +409,9 @@ export function sandboxImageMissing(state: SandboxImageState, repo: string | nul
 export function sandboxMissingItem(repo: string, nowIso = new Date().toISOString()): ShipAttentionItem {
   return {
     kind: 'sandbox_build_failed', key: sandboxFailedKey(repo), since: nowIso,
-    message: `${repo}: its sandbox image has not been built on this ship, so its tickets are skipped until it is (the build runs between passes; \`crew sandbox build\` forces it)`,
+    message: `${repo}: its sandbox image has not been built on this ship, so its tickets are skipped until it is (the build runs between passes)`,
+    remedy: { action: 'none', repo, detail: '`crew sandbox build` forces the build' },
+    blocks: { scope: 'route', repo },
   };
 }
 
@@ -536,7 +538,8 @@ export const sandboxFailedKey = (repo: string): string => `sandbox_build_failed:
 export function sandboxFailedItem(repo: string, tag: string, layer: string, logPath: string, nowIso = new Date().toISOString()): ShipAttentionItem {
   return {
     kind: 'sandbox_build_failed', key: sandboxFailedKey(repo), since: nowIso,
-    message: `${repo}: sandbox image ${tag} failed to build at the ${layer} layer (log: ${logPath}); sandboxes keep running the previous image. Retries automatically after the declaration changes or in an hour; \`crew sandbox build\` forces it`,
+    message: `${repo}: sandbox image ${tag} failed to build at the ${layer} layer (log: ${logPath}); sandboxes keep running the previous image. Retries automatically after the declaration changes or in an hour`,
+    remedy: { action: 'none', repo, detail: '`crew sandbox build` forces a retry' },
   };
 }
 

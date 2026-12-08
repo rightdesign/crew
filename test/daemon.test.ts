@@ -698,7 +698,7 @@ test('runOnePass: a park raises role_parked once with one sweep event; a later s
 test('runOnePass: a role held by seat_cannot_write is not dispatched until its probe passes, then the item clears (CREW-2963)', async () => {
   const { opts, state } = rig();
   const decision = fakeDecision(['dev']);
-  const item = { kind: 'seat_cannot_write' as const, key: 'seat_cannot_write:dev', message: 'dev seat: x', since: '2026-11-02T00:00:00Z' };
+  const item = { remedy: { action: 'none' as const }, kind: 'seat_cannot_write' as const, key: 'seat_cannot_write:dev', message: 'dev seat: x', since: '2026-11-02T00:00:00Z' };
   state.shipAttention().persist([item]);
   let refused = true;
   let spawns = 0;

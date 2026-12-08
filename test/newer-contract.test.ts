@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { withHint, remedyHint } from '../src/remedy.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -71,7 +72,7 @@ test('a refused newer contract tells the operator to upgrade, not that it resume
   try { parseRepoConfig(contract({ min: '0.200.0', verify: 'futureGate: 1' }), file, { crewVersion: '0.167.0' }); } catch (e) { msg = (e as Error).message; }
   const item = repoContractRefusedItem('crew', msg);
   assert.match(item.message, /older than its repo contract needs/);
-  assert.match(item.message, /Upgrade crew to resume/);
+  assert.match(withHint(item.message, item.remedy), /upgrade crew to resume/);
   assert.doesNotMatch(item.message, /Resumes automatically/);
 });
 

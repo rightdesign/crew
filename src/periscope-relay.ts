@@ -106,9 +106,8 @@ export function periscopeTunnelRejectedItem(ticket: string, quickExits: number, 
     kind: 'tunnel_rejected',
     key: periscopeTunnelKey(ticket),
     since: nowIso,
-    message:
-      `the relay preview tunnel for periscope ${ticket} exited before settling on ${quickExits} consecutive passes; its link does not work. ` +
-      'Check that the relay supports the `preview` tunnel kind (crew-relay) and that the route key is accepted, or end the periscope.',
+    message: `the relay preview tunnel for periscope ${ticket} exited before settling on ${quickExits} consecutive passes; its link does not work.`,
+    remedy: { action: 'none', detail: 'check that the relay supports the `preview` tunnel kind (crew-relay) and that the route key is accepted, or end the periscope' },
   };
 }
 

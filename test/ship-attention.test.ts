@@ -13,7 +13,7 @@ import { INTERVAL_SECONDS } from '../src/install.ts';
 import { readFileSync } from 'node:fs';
 
 const item = (key: string, over: Partial<ShipAttentionItem> = {}): ShipAttentionItem => ({
-  kind: 'role_parked', key, message: `m:${key}`, since: '2026-10-05T00:00:00.000Z', ...over,
+  remedy: { action: 'none' }, kind: 'role_parked', key, message: `m:${key}`, since: '2026-10-05T00:00:00.000Z', ...over,
 });
 
 test('upsert adds a new key and keeps the original `since` when the same key is raised again', () => {
@@ -263,8 +263,8 @@ test('clearShipAttentionKind with a key prefix leaves another repository\'s item
 
 test('CREW-3475: upsert flips ci.blocking on the same ci_run_failed key and keeps `since`', () => {
   const key = 'ci_run_failed:release/1.3.0';
-  const raised = upsert([], { kind: 'ci_run_failed', key, message: 'CI failed', since: '2026-11-16T10:00:00.000Z', ci: { url: 'https://ci/1', blocking: true, repo: 'release', version: '1.3.0' } });
-  const flipped = upsert(raised, { kind: 'ci_run_failed', key, message: 'CI failed', since: '2026-11-16T11:00:00.000Z', ci: { url: 'https://ci/1', blocking: false, repo: 'release', version: '1.3.0' } });
+  const raised = upsert([], { remedy: { action: 'none' }, kind: 'ci_run_failed', key, message: 'CI failed', since: '2026-11-16T10:00:00.000Z', ci: { url: 'https://ci/1', blocking: true, repo: 'release', version: '1.3.0' } });
+  const flipped = upsert(raised, { remedy: { action: 'none' }, kind: 'ci_run_failed', key, message: 'CI failed', since: '2026-11-16T11:00:00.000Z', ci: { url: 'https://ci/1', blocking: false, repo: 'release', version: '1.3.0' } });
   assert.equal(flipped.length, 1);
   assert.equal(flipped[0]!.since, '2026-11-16T10:00:00.000Z');
   assert.equal(flipped[0]!.ci?.blocking, false);

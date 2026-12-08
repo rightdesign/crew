@@ -147,12 +147,15 @@ export function daemonProblem(d: DaemonLiveness, route: string): DoctorProblem |
   if (d.state === 'running') return null;
   const kind = d.state === 'exited' ? 'daemon_not_running' : d.state === 'not_installed' ? 'daemon_not_installed' : d.state === 'loaded' ? 'daemon_not_running' : 'daemon_unreadable';
   const text = daemonLineText(d).replace(/^(FAIL|WARN) /, '');
+  const split = d.state === 'loaded' || d.state === 'not_installed' ? /^(.*?); (.*)$/.exec(text) : null;
+  const unreadable = kind === 'daemon_unreadable';
   return {
     severity: d.state === 'exited' ? 'blocker' : 'attention',
     kind,
     route,
-    message: text,
-    ...(d.state === 'not_installed' ? { remedy: 'run `crew install`' } : {}),
+    message: split?.[1] ?? text,
+    remedy: { action: unreadable ? 'none' : 'install_scheduler', ...(split ? { detail: split[2]! } : {}) },
+    ...(unreadable ? {} : { blocks: { scope: 'ship' as const } }),
   };
 }
 

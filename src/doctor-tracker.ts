@@ -18,10 +18,15 @@ export function describeRequestError(e: unknown): string {
 }
 
 export function trackerUnreachable(route: Route, e: unknown): DoctorProblem {
+  const status = (e as { status?: unknown } | null)?.status;
   return {
     severity: 'blocker', kind: 'tracker_unreachable', route: route.route,
     message: `${route.route}: a request to the tracker at ${route.baseUrl} failed (${describeRequestError(e)}), so the checks that need it were skipped`,
-    remedy: 'check baseUrl, the network and the route\'s key, then re-run `crew doctor`',
+    // A 401 is the tracker no longer accepting the key; anything else may be the network or the URL.
+    remedy: status === 401
+      ? { action: 'sign_in', route: route.route }
+      : { action: 'none', route: route.route, detail: 'check baseUrl, the network and the route\'s key, then re-run `crew doctor`' },
+    blocks: { scope: 'route', route: route.route },
   };
 }
 
@@ -37,7 +42,8 @@ export async function openDoctorTracker<T>(
       problem: {
         severity: 'blocker', kind: 'route_not_connected', route: route.route,
         message: `${route.route} has no resolved ids, so the checks that need the tracker were skipped`,
-        remedy: `crew connect ${route.route}`,
+        remedy: { action: 'reconnect', route: route.route },
+        blocks: { scope: 'route', route: route.route },
       },
     };
   }
@@ -50,7 +56,8 @@ export async function openDoctorTracker<T>(
       problem: {
         severity: 'blocker', kind: 'route_no_api_key', route: route.route,
         message: `${describeRequestError(e)}, so the checks that need the tracker were skipped`,
-        remedy: `crew connect ${route.route}`,
+        remedy: { action: 'sign_in', route: route.route },
+        blocks: { scope: 'route', route: route.route },
       },
     };
   }

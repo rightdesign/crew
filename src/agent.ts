@@ -7,6 +7,7 @@
  * without launching it.
  */
 
+import type { Remedy } from './remedy.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync, createWriteStream, openSync, closeSync, readSync, renameSync, type WriteStream } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
@@ -438,7 +439,13 @@ export class AgentSpawnError extends AgentError {}
  * seat that would fall back to the ship key, or a route `crew connect` has not resolved, is
  * refused rather than sent to the endpoint to fail. The daemon turns it into an attention item.
  */
-export class WorkspaceAuthRefused extends AgentSpawnError {}
+export class WorkspaceAuthRefused extends AgentSpawnError {
+  readonly remedy?: Remedy;
+  constructor(message: string, remedy?: Remedy) {
+    super(message);
+    this.remedy = remedy;
+  }
+}
 
 /**
  * The endpoint refused a call because the workspace is past its AI allowance (CREW-2796). The
@@ -607,7 +614,7 @@ export function planAgentRun(o: PlanOptions): AgentPlan {
       throw new WorkspaceAuthRefused(`${o.role}: toolchain ${toolchain.name} has auth: workspace, which needs the seat's own agent key — this seat would fall back to the ship key (run \`crew agents sync\`)`);
     }
     if (!o.route.resolved) {
-      throw new WorkspaceAuthRefused(`${o.role}: toolchain ${toolchain.name} has auth: workspace, but route ${o.route.route} is not connected (run \`crew connect\`)`);
+      throw new WorkspaceAuthRefused(`${o.role}: toolchain ${toolchain.name} has auth: workspace, but route ${o.route.route} is not connected (run \`crew connect\`)`, { action: 'reconnect', route: o.route.route, role: o.role });
     }
     workspaceRunId = o.runId ?? randomUUID();
     toolchain = { ...toolchain, inference: { baseUrl: inferenceBaseUrl(o.route.baseUrl, o.route.resolved.workspaceId), token: o.apiKey, ticket: o.ticket, runId: workspaceRunId } };

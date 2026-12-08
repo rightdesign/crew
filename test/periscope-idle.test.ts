@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { withHint, remedyHint } from '../src/remedy.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync, utimesSync } from 'node:fs';
@@ -86,7 +87,8 @@ test('the pass stops the server and raises periscope_idle once expired; the row 
   const item = h.items()[0]!;
   assert.equal(item.kind, 'periscope_idle');
   for (const part of ['CREW-9', '(crew)', '2h 10m', 'down 9 --keep', 'down 9 --discard', 'up --resume 9']) {
-    assert.ok(item.message.includes(part), `message names ${part}: ${item.message}`);
+    const shown = withHint(item.message, item.remedy);
+    assert.ok(shown.includes(part), `the shown line names ${part}: ${shown}`);
   }
 });
 

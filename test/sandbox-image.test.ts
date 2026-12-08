@@ -350,7 +350,7 @@ test('CREW-3014: a declared repository with no recorded image blocks a run; an u
 
 test('CREW-3275: a daemon that does not answer raises its one item, builds nothing and records no failure', async () => {
   const h = harness();
-  const item = { kind: 'docker_missing' as const, key: 'docker_missing:daemon', message: 'down', since: 's' };
+  const item = { remedy: { action: 'none' as const }, kind: 'docker_missing' as const, key: 'docker_missing:daemon', message: 'down', since: 's' };
   const repos = [{ name: 'a', decl: { packages: [], setup: ['ok'] } }, { name: 'b', decl: { packages: [], setup: ['ok'] } }];
   assert.equal(await sandboxBuildTick(repos, { ...h.deps, daemonDown: () => item }), null);
   assert.equal(h.builds.length, 0);

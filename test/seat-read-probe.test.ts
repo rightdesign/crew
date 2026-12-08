@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { withHint, remedyHint } from '../src/remedy.ts';
 import assert from 'node:assert/strict';
 import type { SessionStore, StoredSession } from '@tablation/client';
 import type { Route } from '../src/config.ts';
@@ -62,7 +63,7 @@ test('isForbiddenError recognises the client status and the message form', () =>
 test('seatForbiddenItem carries the remedy under a stable key', () => {
   const i = seatForbiddenItem();
   assert.equal(i.kind, 'seat_forbidden');
-  assert.ok(i.message.includes(SEAT_NO_READ_REMEDY));
+  assert.ok(withHint(i.message, i.remedy).includes(SEAT_NO_READ_REMEDY));
 });
 
 const SHIPS_403 = new Error('PATCH /data-models/ships-model/records/r1 -> 403: No WRITE access to this model');
@@ -76,16 +77,16 @@ test('a WRITE refusal on Ships names Ships, PATCH and the grant, not the re-mint
   const i = seatForbiddenItem(new Date(), SHIPS_403, route());
   assert.ok(i.message.includes('PATCH'));
   assert.ok(i.message.includes('PATCH Ships -> 403 No WRITE access'));
-  assert.ok(i.message.includes('grant WRITE on Ships'));
+  assert.ok(withHint(i.message, i.remedy).includes('grant WRITE on Ships'));
   assert.ok(!i.message.includes('ships-model'));
-  assert.ok(!i.message.includes('re-mint'));
+  assert.ok(!withHint(i.message, i.remedy).includes('re-mint'));
 });
 
 test('READ refusal on Issues keeps the project-role remedy; other tables get a grant remedy', () => {
   assert.equal(remedyFor({ table: 'Issues', verb: 'READ' }), SEAT_NO_READ_REMEDY);
   assert.equal(remedyFor({ table: 'Comments', verb: 'READ' }), 'grant READ on Comments to the agent role');
   const i = seatForbiddenItem(new Date(), new Error('GET /data-models/issues-model/records -> 403: No READ access to this model'), route());
-  assert.ok(i.message.includes('re-mint'));
+  assert.ok(withHint(i.message, i.remedy).includes('re-mint'));
 });
 
 test('describeSeatTables lists each probed table', () => {

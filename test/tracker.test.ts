@@ -548,7 +548,7 @@ test('beatShip() carries the open attention items when the Ships table has the c
   const { State } = await import('../src/state.ts');
   const dir = mkdtempSync(join(tmpdir(), 'crew-trk-att-'));
   new State(dir).shipAttention().persist([
-    { kind: 'role_parked', key: 'role_parked:qa', message: 'qa parked', since: '2026-10-05T00:00:00.000Z' },
+    { remedy: { action: 'none' }, kind: 'role_parked', key: 'role_parked:qa', message: 'qa parked', since: '2026-10-05T00:00:00.000Z' },
   ]);
 
   const originalFetch = globalThis.fetch;

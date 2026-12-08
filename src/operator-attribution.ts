@@ -42,12 +42,13 @@ export async function operatorAttribution(o: {
   if (!o.columnPresent) return { state: 'skipped' };
   const name = o.route.route;
   const id = o.route.resolved?.operator;
-  const raise = (kind: string, message: string, remedy: string): OperatorAttribution =>
-    ({ state: 'raised', problem: { severity: 'attention', kind, route: name, message, remedy } });
+  const raise = (kind: string, message: string, action: 'sign_in' | 'reconnect', detail: string): OperatorAttribution =>
+    ({ state: 'raised', problem: { severity: 'attention', kind, route: name, message, remedy: { action, route: name, detail } } });
   if (!id) {
     return raise(
       OPERATOR_NONE_KEY,
       `route ${name}: this machine has no operator, so tickets filed from it carry no Operator`,
+      'sign_in',
       'run `crew connect` signed in as the person who owns the machine',
     );
   }
@@ -61,6 +62,7 @@ export async function operatorAttribution(o: {
     return raise(
       OPERATOR_ROW_GONE_KEY,
       `route ${name}: the operator's Crew row ${id} no longer exists, so tickets filed from this machine carry no Operator`,
+      'reconnect',
       'run `crew connect` to create it again',
     );
   }
@@ -70,6 +72,7 @@ export async function operatorAttribution(o: {
     return raise(
       OPERATOR_NO_USER_KEY,
       `route ${name}: the operator's Crew row ${label} has no User, so tickets filed from this machine carry no Operator`,
+      'reconnect',
       `run \`crew connect\`; if it reports it cannot link the row, ask a workspace admin to set User on the Crew row ${label}`,
     );
   }

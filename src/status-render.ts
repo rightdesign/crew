@@ -1,4 +1,5 @@
 import { since } from './fleet.ts';
+import { withHint, type Remedy } from './remedy.ts';
 import { describeFiles } from './footprint.ts';
 
 /**
@@ -11,7 +12,7 @@ import { describeFiles } from './footprint.ts';
 /** How many waiting tickets the default view lists before pointing at `--verbose`. */
 export const WAITING_SHOWN = 5;
 
-export interface StatusAttention { kind: string; message: string; since?: string }
+export interface StatusAttention { kind: string; message: string; since?: string; remedy?: Remedy }
 
 export interface StatusRun {
   role: string; ticket: string | null; repo?: string | null; pid: number; spawnedAt: string; deadline?: string;
@@ -122,7 +123,7 @@ export function renderStatus(v: StatusView, opts: { verbose: boolean; now?: numb
   const deferred = v.deferredReleases ?? [];
   if (own.length || others.length || unsafe.length || v.heldReleases.length || deferred.length || v.starved) {
     out.push('needs attention:');
-    for (const i of own) out.push(`  ${i.kind} — ${i.message}`);
+    for (const i of own) out.push(`  ${i.kind} — ${withHint(i.message, i.remedy)}`);
     for (const r of unsafe) out.push(`  base ${r.name} — UNSAFE, no worktree cuts or releases: ${r.unsafeDetail}`);
     for (const l of v.heldReleases) out.push(`  release: ${l}`);
     for (const l of deferred) out.push(`  deferred: ${l}`);
@@ -130,7 +131,7 @@ export function renderStatus(v: StatusView, opts: { verbose: boolean; now?: numb
       out.push(`  waiting: ${v.starved.ticket} for ${since(v.starved.since, now)} (passed over ${plural(v.starved.streak, 'cycle')} running)`);
     }
     for (const s of others) {
-      if (verbose) for (const i of s.attention) out.push(`  ship ${s.name}: ${i.kind} — ${i.message}`);
+      if (verbose) for (const i of s.attention) out.push(`  ship ${s.name}: ${i.kind} — ${withHint(i.message, i.remedy)}`);
       else out.push(`  ship ${s.name}: ${plural(s.attention.length, 'item')} (\`crew status --verbose\` lists them)`);
     }
   }

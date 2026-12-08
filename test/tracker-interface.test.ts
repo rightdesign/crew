@@ -140,13 +140,13 @@ test('an unaccepted version names both versions and which side updates', async (
   });
   assert.match(stopNewer!, /2\.0/);
   assert.match(stopNewer!, /1\.0 or a later 1\.x/);
-  assert.match(stopNewer!, /Update crew/);
+  assert.match(stopNewer!, /update crew/);
   const older = fresh();
   const stopOlder = await checkTrackerInterface({ ...older, route: mkRoute(), ship }, {
     read: async () => declared({ version: { major: 0, minor: 9 }, accepted: false }),
   });
   assert.match(stopOlder!, /0\.9/);
-  assert.match(stopOlder!, /Update the app/);
+  assert.match(stopOlder!, /update the app/);
 });
 
 test('an undeclared app keeps working and only raises the non-blocking item', async () => {
@@ -172,7 +172,7 @@ test('a crew.yaml contract override is reported ignored once the app declares', 
 test('a mapping changed since connect stops claiming until connect reruns', async () => {
   const { state, emit } = fresh();
   const o = { state, emit, route: mkRoute({}, 'stale'), ship };
-  assert.match((await checkTrackerInterface(o, { read: async () => declared() }))!, /rerun `crew connect`/);
+  assert.match((await checkTrackerInterface(o, { read: async () => declared() }))!, /run `crew connect`/);
 });
 
 test('a declared and an undeclared route keep one standing undeclared item and warn once across cycles', async () => {
@@ -209,8 +209,8 @@ test('a blocking item for one route survives another route reading clean and cle
 test('items an older crew left under the ship-wide keys are dropped', async () => {
   const { state, emit } = fresh();
   state.shipAttention().persist([
-    { kind: 'tracker_interface', key: INTERFACE_UNDECLARED_KEY, since: 'then', message: 'old' },
-    { kind: 'tracker_interface', key: INTERFACE_MISMATCH_KEY, since: 'then', message: 'old' },
+    { remedy: { action: 'none' }, kind: 'tracker_interface', key: INTERFACE_UNDECLARED_KEY, since: 'then', message: 'old' },
+    { remedy: { action: 'none' }, kind: 'tracker_interface', key: INTERFACE_MISMATCH_KEY, since: 'then', message: 'old' },
   ]);
   await checkTrackerInterface({ state, emit, route: mkRoute(), ship }, { read: async () => declared() });
   assert.equal(openShipAttention(state).filter((i) => i.kind === 'tracker_interface').length, 0);

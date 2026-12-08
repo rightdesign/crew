@@ -7,6 +7,7 @@
  * until an operator arms it deliberately.
  */
 
+import { splitHint, withHint } from './remedy.ts';
 import { doctorBaseReport } from './doctor-repo.ts';
 import { openDoctorTracker, trackerUnreachable } from './doctor-tracker.ts';
 import { ciProviderFor, ciRemoteOf, isQueryableCiProvider, describeCiFailure } from './ci-provider.ts';
@@ -19,7 +20,7 @@ import { periscopesForStatus, portListening, urlPort, writePeriscopeSidecar, rem
 import { openPreviewTunnel, stopRecordedTunnel, type PreviewRelay } from './periscope-relay.ts';
 import { SHELLS, shellFor, shellInitScript } from './shell-init.ts';
 import { dockerGate } from './passengers-cycle.ts';
-import { noProjectsFinding, unworkedProjectFindings, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, styleGuideProblems, type DoctorProblem } from './doctor-problems.ts';
+import { finishProblem, noProjectsFinding, unworkedProjectFindings, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, styleGuideProblems, type DoctorProblem } from './doctor-problems.ts';
 import { sandboxHookGaps, imageHasBinary, imageStoreProblem } from './sandbox-hooks.ts';
 import {
   planSandbox, shipSandboxRef, SHIP_SANDBOX_KEY, readBridgeBundle, readWarmFiles, type WarmFiles, readSandboxState, sandboxImageFor, sandboxBuildTick, sandboxImageStatus, spawnBuildRunner, engineHasImage, engineRemoveImage,
@@ -220,7 +221,7 @@ import {
 import {
   syncPassengerTunnels, startPreviewTunnel, generateTunnelSlug, readPersistedTunnel, isPidAlive, publicUrlFor, relayBaseUrlFor, rotatePersistedSlug, updatePersistedTunnel, type TunnelPlan,
   TUNNEL_REJECTED_KEY, TUNNEL_REJECTED_AFTER, tunnelRejectedMessage, rejectedTunnels, deadTunnels,
-  RELAY_CONTROL_UNSUPPORTED_KEY, relayControlUnsupportedMessage, controlRefusedTunnels, staleTunnelAttentionKeys,
+  RELAY_CONTROL_UNSUPPORTED_KEY, relayControlUnsupportedMessage, tunnelRejectedItem, relayControlUnsupportedItem, TUNNEL_REJECTED_REMEDY, RELAY_CONTROL_REMEDY, controlRefusedTunnels, staleTunnelAttentionKeys,
 } from './tunnel.ts';
 import {
   reconcileEndpoint, unregisterEndpoint, probeEndpointAccess, REGISTER_MCP_ENDPOINTS_HINT,
@@ -233,7 +234,7 @@ import { startWorktreeIntel } from './intel-worktree.ts';
 import { materializeMirrorCheckouts } from './passenger-mirror.ts';
 import { describeCause, TRACKER_OUTAGE_KEY } from './outage.ts';
 import { contractFixers } from './contract-refusal.ts';
-import { reconcileHeldWorktrees, openShipAttention, raiseShipAttention, clearShipAttention, clearShipAttentionKind, hookCommand, baseAttention, seatKeyUnreadableItem, seatKeyUnreadableKey, repoContractRefusedItem, repoContractRefusedKey, repoContractNewerItem, repoContractNewerKey, repoPlatformUnreleasableItem, repoPlatformUnreleasableKey, releaseLockMissingItem, releaseLockMissingKey, staleReleaseLockKeys, dockerDaemonItem, DOCKER_DAEMON_KEY, DOCKER_REMEDY } from './ship-attention.ts';
+import { reconcileHeldWorktrees, openShipAttention, raiseShipAttention, clearShipAttention, clearShipAttentionKind, hookCommand, baseAttention, seatKeyUnreadableItem, seatKeyUnreadableKey, repoContractRefusedItem, repoContractRefusedKey, repoContractNewerItem, repoContractNewerKey, repoPlatformUnreleasableItem, repoPlatformUnreleasableKey, releaseLockMissingItem, releaseLockMissingKey, staleReleaseLockKeys, dockerDaemonItem, DOCKER_DAEMON_KEY, DOCKER_REMEDY, hookMissingItem, dockerPathItem, sandboxCacheItem, trackerOutageItem, normalizeItem, seatBlocks } from './ship-attention.ts';
 import {
   runDaemonLoop, runFleetPass, makeStaleChecker, SpawnBreaker,
   reloadSentinelFor, readReloadRequestedAt, noteDaemonStarted, readDaemonStarted, configChangedAfter,
@@ -1378,16 +1379,12 @@ async function syncShipTunnels(
         // CREW-2932: a tunnel that keeps dying before it settles was refused.
         const rejectedKey = `${TUNNEL_REJECTED_KEY}:${workspaceId}`;
         if ((info?.quickExits ?? 0) >= TUNNEL_REJECTED_AFTER) {
-          pending.push(raiseShipAttention({ state, emit, route: owningRoute, ship: cfg.ship }, {
-            kind: TUNNEL_REJECTED_KEY, key: rejectedKey, message: tunnelRejectedMessage(workspaceId, info!.quickExits!), since: new Date().toISOString(),
-          }).then(() => undefined).catch(() => undefined));
+          pending.push(raiseShipAttention({ state, emit, route: owningRoute, ship: cfg.ship }, tunnelRejectedItem(workspaceId, info!.quickExits!)).then(() => undefined).catch(() => undefined));
         } else if (status === 'connected') clearShipAttention(state, rejectedKey);
         // CREW-2939: the relay refused the control forward; passengers carry on without it.
         const controlKey = `${RELAY_CONTROL_UNSUPPORTED_KEY}:${workspaceId}`;
         if (info?.controlRefusedAt) {
-          pending.push(raiseShipAttention({ state, emit, route: owningRoute, ship: cfg.ship }, {
-            kind: RELAY_CONTROL_UNSUPPORTED_KEY, key: controlKey, message: relayControlUnsupportedMessage(workspaceId), since: new Date().toISOString(),
-          }).then(() => undefined).catch(() => undefined));
+          pending.push(raiseShipAttention({ state, emit, route: owningRoute, ship: cfg.ship }, relayControlUnsupportedItem(workspaceId)).then(() => undefined).catch(() => undefined));
         } else if (status === 'connected') clearShipAttention(state, controlKey);
       },
     });
@@ -2034,7 +2031,7 @@ function buildSandboxCachePass(c: typeof route, ship: Ship, state: State, emit: 
     cache: new SandboxCache(settings), volume: settings.volume,
     repos: () => sandboxCacheRepos(c, ship),
     lock: (dir) => acquireCheckoutLock(dir),
-    fail: (key, message, failedAt) => raiseShipAttention({ state, emit, route: c, ship }, { kind: 'sandbox_cache', key, message, since: failedAt, lastFailedAt: failedAt }).then(() => undefined),
+    fail: (key, message, failedAt) => raiseShipAttention({ state, emit, route: c, ship }, sandboxCacheItem(key, message, failedAt)).then(() => undefined),
     ok: (key) => clearShipAttention(state, key),
   });
   // CREW-2807: right after a mirror refresh, passengers get the same tip.
@@ -2600,7 +2597,7 @@ async function releasePhase(
       remit.warn(`${scope}: ${detail}`, { step: 'release' });
       try {
         await raiseShipAttention({ state: new State(cfg.ship.stateDir), emit: remit, route: c, ship: cfg.ship },
-          seatKeyUnreadableItem(releaseRouteSlug, 'release', releaseIdentity.storeError));
+          seatKeyUnreadableItem(releaseRouteSlug, 'release', releaseIdentity.storeError, new Date().toISOString(), c.route));
       } catch { /* the warn line above still says it */ }
       return { scope, tests: 'skipped', outcome: 'skipped', detail };
     }
@@ -4180,9 +4177,7 @@ switch (command) {
       onOutage: ({ err, downMs }) => {
         const msg = `tracker unreachable for ${Math.max(1, Math.round(downMs / 60_000))} minutes: ${describeCause(err)}`;
         emit.error(msg);
-        void raiseShipAttention({ state, emit, route, ship: cfg.ship }, {
-          kind: 'tracker_unreachable', key: TRACKER_OUTAGE_KEY, message: msg, since: new Date().toISOString(),
-        });
+        void raiseShipAttention({ state, emit, route, ship: cfg.ship }, trackerOutageItem(route.route, msg, new Date().toISOString(), TRACKER_OUTAGE_KEY));
       },
       onRecovered: ({ downMs }) => {
         clearShipAttention(state, TRACKER_OUTAGE_KEY);
@@ -7552,7 +7547,7 @@ switch (command) {
         }, null, 2)}\n`);
       } else {
         process.stdout.write(`crew: ${e.message}\n`);
-        for (const i of attention) process.stdout.write(`attention:  ${i.kind} — ${i.message}\n`);
+        for (const i of attention) process.stdout.write(`attention:  ${i.kind} — ${withHint(i.message, i.remedy)}\n`);
       }
       process.exit(1);
     }
@@ -7773,7 +7768,7 @@ switch (command) {
           engagedSince: s.engaged_since ?? null,
           engagedRoute: s.engaged_connection ?? null,
           engagedTicket: s.engaged_ticket_id ? issueLabelById.get(s.engaged_ticket_id) ?? null : null,
-          attention: s.attention ?? [],
+          attention: (s.attention ?? []).map(normalizeItem),
         })) }),
       }, null, 2)}\n`);
       break;
@@ -7830,7 +7825,7 @@ switch (command) {
       reloadRequestedSecondsAgo: reloadWaitingAt === null ? null : Math.max(0, Math.round((Date.now() - reloadWaitingAt) / 1000)),
       runs: runs.map((x) => ({ role: x.role, ticket: tagOf(x.route, x.ticket), repo: x.repo, pid: x.pid, spawnedAt: x.spawnedAt, deadline: x.deadline })),
       lastRuns: lastRunView,
-      attention: shipAttention.map((i) => ({ kind: i.kind, message: i.message, since: i.since })),
+      attention: shipAttention.map((i) => ({ kind: i.kind, message: i.message, since: i.since, remedy: i.remedy })),
       waiting: todo.map((i) => ({
         key: displayKey(i.ticket), title: i.ticket.title, reasons: i.reasons, updatedAt: i.ticket.updated_at,
       })),
@@ -7842,7 +7837,7 @@ switch (command) {
       ships: shipRows.map((s) => ({
         name: s.name ?? '(unnamed)',
         line: renderShipLine(s, issueLabelById),
-        attention: (s.attention ?? []).map((i) => ({ kind: i.kind, message: i.message })),
+        attention: (s.attention ?? []).map(normalizeItem).map((i) => ({ kind: i.kind, message: i.message, remedy: i.remedy })),
       })),
     }, { verbose: flag('verbose') })) process.stdout.write(`${line}\n`);
     break;
@@ -7910,7 +7905,7 @@ switch (command) {
       for (const c of [route]) {
         const { settled: repos, errors } = await settleRepos(reposOf(c), (t) => t.name, (t) => resolveOneRepo(c, t));
         for (const e of errors) {
-          problems.push({ severity: 'blocker', kind: 'repo_config_invalid', route: c.route, repo: e.repo, message: `could not resolve this repo's configuration: ${e.detail}`, remedy: "fix the repo's .crew.yaml" });
+          problems.push({ severity: 'blocker', kind: 'repo_config_invalid', route: c.route, repo: e.repo, message: `could not resolve this repo's configuration: ${e.detail}`, remedy: { action: 'none', route: c.route, repo: e.repo, detail: "fix the repo's .crew.yaml" }, blocks: { scope: 'route', route: c.route, repo: e.repo } });
         }
         for (const r of repos) {
           const f = repoFindings({
@@ -7943,13 +7938,13 @@ switch (command) {
       if (!flag('offline') && reach.tracker) {
         for (const p of await probeSeatReads(route, { userAgent: cfg.ship.userAgent })) {
           if (p.state === 'forbidden') {
-            problems.push({ severity: 'blocker', kind: 'seat_cannot_read_issues', route: route.route, message: `${p.role} agent key refused on ${p.tables.filter((t) => t.state === 'forbidden').map((t) => t.table).join(', ')} (403)`, remedy: describeSeatForbidden(p.role, p.tables).replace(/^.*?— /, '') });
+            problems.push({ severity: 'blocker', kind: 'seat_cannot_read_issues', route: route.route, message: `${p.role} agent key refused on ${p.tables.filter((t) => t.state === 'forbidden').map((t) => t.table).join(', ')} (403)`, remedy: { action: 'needs_admin', route: route.route, role: p.role, detail: describeSeatForbidden(p.role, p.tables).replace(/^.*?— /, '') }, blocks: seatBlocks(route.route, p.role) });
           } else if (p.state === 'ok') passed++;
         }
         // CREW-2963: reading is not enough; a hand-off writes status, assignee and the Crew/Ships rows.
         for (const w of await probeSeatWrites(route, { userAgent: cfg.ship.userAgent })) {
           if (w.state === 'forbidden') {
-            problems.push({ severity: 'blocker', kind: 'seat_cannot_write', route: route.route, message: seatCannotWriteMessage(w.role, w.tables), remedy: SEAT_NO_WRITE_REMEDY });
+            problems.push({ severity: 'blocker', kind: 'seat_cannot_write', route: route.route, message: seatCannotWriteMessage(w.role, w.tables), remedy: { action: 'needs_admin', route: route.route, role: w.role, detail: SEAT_NO_WRITE_REMEDY }, blocks: seatBlocks(route.route, w.role) });
           } else if (w.state === 'ok') passed++;
         }
       }
@@ -7958,34 +7953,40 @@ switch (command) {
         if (np) problems.push(np); else passed++;
         problems.push(...await unworkedProjectNotices(new Tracker(route, cfg.ship), route.route));
       }
-      for (const message of roleCapWarnings(cfg.ship)) problems.push({ severity: 'note', kind: 'role_cap_above_ship_cap', message });
+      for (const message of roleCapWarnings(cfg.ship)) problems.push({ severity: 'note', kind: 'role_cap_above_ship_cap', message, remedy: { action: 'none' } });
       problems.push(...styleGuideProblems(route.route, styleGuideFailures(styleGuideRoot(cfg.ship.stateDir, route.route))));
       // CREW-3117: a bundled persona image that failed to upload is a warning, not a failure.
-      for (const f of routeAvatarFailures(cfg.ship.stateDir, route.route)) problems.push({ severity: 'note', kind: 'persona_avatar_upload_failed', route: route.route, message: `${f.role} persona avatar failed to upload: ${f.detail}`, remedy: 'run `crew agents sync` again' });
+      for (const f of routeAvatarFailures(cfg.ship.stateDir, route.route)) problems.push({ severity: 'note', kind: 'persona_avatar_upload_failed', route: route.route, message: `${f.role} persona avatar failed to upload: ${f.detail}`, remedy: { action: 'none', route: route.route, role: f.role, detail: 'run `crew agents sync` again' } });
       if (daemonLiveness) {
         const dp = daemonProblem(daemonLiveness, route.route);
         if (dp) problems.push(dp); else passed++;
       }
-      if (staleBundle) problems.push({ severity: 'blocker', kind: 'stale_bundle', message: staleBundle.message, remedy: 'npm run build' });
+      if (staleBundle) problems.push({ severity: 'blocker', kind: 'stale_bundle', message: staleBundle.message, remedy: { action: 'none', detail: 'npm run build' }, blocks: { scope: 'ship' } });
       const runtimeDir = runtimeDirWarning(process.platform, process.getuid?.() ?? null, existsSync, userInfo().username);
-      if (runtimeDir) problems.push({ severity: 'attention', kind: 'runtime_dir_missing', message: runtimeDir });
+      if (runtimeDir) {
+        const { message, hint } = splitHint(runtimeDir);
+        problems.push({ severity: 'attention', kind: 'runtime_dir_missing', message, remedy: { action: 'needs_admin', ...(hint ? { detail: hint } : {}) }, blocks: { scope: 'ship' } });
+      }
       if (!flag('offline')) {
         const shipKind = await doctorShipKind(route, cfg.ship);
-        for (const message of managedRuntimeWarnings(shipKind, cfg.ship)) problems.push({ severity: 'attention', kind: 'managed_runtime_default', message });
-        for (const message of managedGitIdentityWarnings(shipKind, readGlobalGitIdentity())) problems.push({ severity: 'attention', kind: 'managed_git_identity', message });
+        for (const message of managedRuntimeWarnings(shipKind, cfg.ship)) problems.push({ severity: 'attention', kind: 'managed_runtime_default', message, remedy: { action: 'none' } });
+        for (const warning of managedGitIdentityWarnings(shipKind, readGlobalGitIdentity())) {
+          const { message, hint } = splitHint(warning);
+          problems.push({ severity: 'attention', kind: 'managed_git_identity', message, remedy: { action: 'none', ...(hint ? { detail: hint } : {}) }, blocks: { scope: 'ship' } });
+        }
       }
       // CREW-2961: on a sandbox ship, a served repository with no mirror cannot be cloned by any run.
       const cacheSettings = cfg.ship.runner === 'sandbox' ? cacheSettingsOf(cfg.ship.sandbox) : null;
       if (cacheSettings && !flag('offline')) {
         try {
           const missing = unmirroredRepos(sandboxCacheRepos(route, cfg.ship), await new SandboxCache(cacheSettings).list());
-          for (const r of missing) problems.push({ severity: 'attention', kind: 'sandbox_cache_unmirrored', route: route.route, message: `${r} has no mirror in the cache volume ${cacheSettings.volume}, so sandboxed runs cannot clone it`, remedy: 'see `crew sandbox cache` for the last refresh failure' });
+          for (const r of missing) problems.push({ severity: 'attention', kind: 'sandbox_cache_unmirrored', route: route.route, message: `${r} has no mirror in the cache volume ${cacheSettings.volume}, so sandboxed runs cannot clone it`, remedy: { action: 'none', route: route.route, repo: r, detail: 'see `crew sandbox cache` for the last refresh failure' }, blocks: { scope: 'route', route: route.route, repo: r } });
           // CREW-2966/3013: the gateway refuses to mount a volume that is not attachable or whose workspace label differs from the one sandboxes are created in.
           const cache = new SandboxCache(cacheSettings);
           const labels = await cache.volumeLabels();
           if (labels && !cache.labelsOk(labels)) {
             const kind = labels.attachable === 'true' && labels.workspace !== null ? 'sandbox_cache_workspace_mismatch' : 'sandbox_cache_unlabeled';
-            problems.push({ severity: 'blocker', kind, route: route.route, message: cache.labelProblem(labels), remedy: 'run `crew sandbox cache --reset` to recreate the volume with the right labels' });
+            problems.push({ severity: 'blocker', kind, route: route.route, message: cache.labelProblem(labels), remedy: { action: 'none', detail: 'run `crew sandbox cache --reset` to recreate the volume with the right labels' }, blocks: { scope: 'ship' } });
           }
         } catch { /* the container engine being down is reported by its own check */ }
       }
@@ -7993,16 +7994,19 @@ switch (command) {
       if (dockerDownJson) problems.push(dockerDownJson);
       problems.push(...deadTunnelFindings(deadTunnels(cfg.ship.stateDir), Boolean(dockerDownJson)));
       for (const t of rejectedTunnels(cfg.ship.stateDir)) {
-        problems.push({ severity: 'attention', kind: TUNNEL_REJECTED_KEY, message: tunnelRejectedMessage(t.workspaceId, t.quickExits), remedy: 'rotate the slug with `crew rotate-passenger-url`' });
+        problems.push({ severity: 'attention', kind: TUNNEL_REJECTED_KEY, message: tunnelRejectedMessage(t.workspaceId, t.quickExits), remedy: TUNNEL_REJECTED_REMEDY });
       }
       for (const workspaceId of controlRefusedTunnels(cfg.ship.stateDir)) {
-        problems.push({ severity: 'attention', kind: RELAY_CONTROL_UNSUPPORTED_KEY, message: relayControlUnsupportedMessage(workspaceId), remedy: 'deploy crew-relay 0.2.0 or later (scripts/deploy-relay.sh in the crew-relay repository)' });
+        problems.push({ severity: 'attention', kind: RELAY_CONTROL_UNSUPPORTED_KEY, message: relayControlUnsupportedMessage(workspaceId), remedy: RELAY_CONTROL_REMEDY });
       }
       const previewProblem = await previewHostProblem(cfg);
       if (previewProblem) problems.push(previewHostFinding(previewProblem));
       const jsonDiff = await snapshotDiffFor(route);
       const jsonStale = jsonDiff ? staleSnapshotMessage(route.route, jsonDiff) : undefined;
-      if (jsonStale) problems.push({ severity: 'attention', kind: 'connect_snapshot_stale', route: route.route, message: jsonStale, remedy: `crew connect ${route.route} && crew reload` });
+      if (jsonStale) {
+        const { message, hint } = splitHint(jsonStale);
+        problems.push({ severity: 'attention', kind: 'connect_snapshot_stale', route: route.route, message, remedy: { action: 'reconnect', route: route.route, ...(hint ? { detail: hint } : {}) } });
+      }
       if (cfg.routes.some((x) => x.route === route.route && x.enabled && x.hostPeriscopes)) {
         const { settled } = await settleRepos(reposOf(route), (t) => t.name, (t) => resolveOneRepo(route, t));
         const tablePresent = flag('offline') || !reach.tracker ? undefined : (await new Tracker(route, cfg.ship).periscopesStatus().catch(() => ({ present: true }))).present;
@@ -8012,7 +8016,7 @@ switch (command) {
       // CREW-3332: git on the scheduler PATH that cannot run (the text report's `git:` line says the same).
       const jsonGit = findOnPath('git', doctorSchedulerPath) ? probeGit({ ...process.env, PATH: doctorSchedulerPath }) : undefined;
       if (jsonGit && !jsonGit.ok) {
-        problems.push({ severity: 'blocker', kind: 'git_unrunnable', message: `git failed to run: ${jsonGit.detail}`, remedy: 'fix the git on the scheduler PATH (on macOS, install the Xcode command line tools), then re-run `crew doctor`' });
+        problems.push({ severity: 'blocker', kind: 'git_unrunnable', message: `git failed to run: ${jsonGit.detail}`, remedy: { action: 'locate_tool', tool: 'git', detail: 'fix the git on the scheduler PATH (on macOS, install the Xcode command line tools), then re-run `crew doctor`' }, blocks: { scope: 'ship' } });
       }
       if (!flag('offline') && route.resolved) {
         problems.push(...seatMissingProblems(route, await probeSeats(route, (id) => new Tracker(route, cfg.ship).crewRow(id))));
@@ -8027,7 +8031,7 @@ switch (command) {
       }
       problems.push(...attentionProblems(openShipAttention(state), problems));
       if (problems.some((p) => p.severity === 'blocker')) process.exitCode = 1;
-      process.stdout.write(`${JSON.stringify({ offline: flag('offline'), pushAuth, tools: toolRows, daemon: daemonLiveness, problems, passed }, null, 2)}\n`);
+      process.stdout.write(`${JSON.stringify({ offline: flag('offline'), pushAuth, tools: toolRows, daemon: daemonLiveness, problems: problems.map(finishProblem), passed }, null, 2)}\n`);
       break;
     }
     // CREW-3272: every check below hands its line to `R`; the report is printed once, at the end.
@@ -8045,17 +8049,17 @@ switch (command) {
     const dockerFinding = dockerDaemonFinding({ needed: await shipNeedsDocker(), up: dockerAvailable() });
     const dockerNote = dockerFinding ? ' (consequence of the Docker finding above)' : '';
     if (dockerFinding) {
-      R.line(`docker:            BLOCKER ${dockerFinding.message} — ${dockerFinding.remedy}\n`);
+      R.line(`docker:            BLOCKER ${withHint(dockerFinding.message, dockerFinding.remedy)}\n`);
       process.exitCode = 1;
     }
     for (const f of deadTunnelFindings(deadTunnels(cfg.ship.stateDir), Boolean(dockerFinding))) {
-      R.line(`tunnel:            DEAD ${f.message} — ${f.remedy}\n`);
+      R.line(`tunnel:            DEAD ${withHint(f.message, f.remedy)}\n`);
     }
     for (const w of roleCapWarnings(cfg.ship)) R.line(`role concurrency: WARN ${w}\n`);
     for (const r of cfg.routes) for (const f of routeAvatarFailures(cfg.ship.stateDir, r.route)) R.line(`persona avatar:    WARN ${r.route}: ${f.role} avatar failed to upload (${f.detail}); run \`crew agents sync\` again\n`);
 
-    for (const t of rejectedTunnels(cfg.ship.stateDir)) R.line(`relay tunnel:      ATTENTION ${tunnelRejectedMessage(t.workspaceId, t.quickExits)}\n`);
-    for (const workspaceId of controlRefusedTunnels(cfg.ship.stateDir)) R.line(`relay tunnel:      ATTENTION ${relayControlUnsupportedMessage(workspaceId)}\n`);
+    for (const t of rejectedTunnels(cfg.ship.stateDir)) R.line(`relay tunnel:      ATTENTION ${withHint(tunnelRejectedMessage(t.workspaceId, t.quickExits), TUNNEL_REJECTED_REMEDY)}\n`);
+    for (const workspaceId of controlRefusedTunnels(cfg.ship.stateDir)) R.line(`relay tunnel:      ATTENTION ${withHint(relayControlUnsupportedMessage(workspaceId), RELAY_CONTROL_REMEDY)}\n`);
 
     // EPIC-077: periscopes need a host to send a Passenger to.
     R.line(`periscopes:        ${periscopeSummary(cfg)}\n`);
@@ -8154,7 +8158,7 @@ switch (command) {
     const reach = await openDoctorTracker(route, () => new Tracker(route, cfg.ship), (t) => t.crewRows());
     const tracker = reach.tracker;
     const reportTrackerProblem = (p: DoctorProblem) => {
-      R.line(`tracker:           BLOCKER ${p.message} — ${p.remedy}\n`);
+      R.line(`tracker:           BLOCKER ${withHint(p.message, p.remedy)}\n`);
       process.exitCode = 1;
     };
     if (reach.problem) reportTrackerProblem(reach.problem);
@@ -8324,11 +8328,11 @@ switch (command) {
             route: route.route, hosts: true, tablePresent: flag('offline') ? undefined : periscopes.present, snapshotStale: snapStale,
             repos: settled.map((r) => ({ name: r.name, hasPreviewHook: !!r.config.hooks.preview })),
           })) {
-            R.line(`periscopes:      ${f.severity.toUpperCase()} ${f.message}\n`);
+            R.line(`periscopes:      ${f.severity.toUpperCase()} ${withHint(f.message, f.remedy)}\n`);
           }
           if (!flag('offline')) {
             for (const f of await duplicateLivePeriscopeProblems(route, cfg.ship)) {
-              R.line(`periscopes:      ${f.severity.toUpperCase()} ${f.message}\n`);
+              R.line(`periscopes:      ${f.severity.toUpperCase()} ${withHint(f.message, f.remedy)}\n`);
             }
           }
         }
@@ -8403,8 +8407,8 @@ switch (command) {
           // CREW-3359: a read that fails is the seat probes' to report, not a missing project.
           const projectRows = await tracker.projectRows().catch(() => undefined);
           const np = projectRows ? noProjectsFinding(route.route, projectRows.length) : null;
-          if (np) R.line(`projects:         WARN ${np.message} — ${np.remedy}\n`);
-          for (const n of await unworkedProjectNotices(tracker, route.route)) R.line(`projects:         NOTE ${n.message} — ${n.remedy}\n`);
+          if (np) R.line(`projects:         WARN ${withHint(np.message, np.remedy)}\n`);
+          for (const n of await unworkedProjectNotices(tracker, route.route)) R.line(`projects:         NOTE ${withHint(n.message, n.remedy)}\n`);
         }
 
         const [ships, crewRows] = await Promise.all([tracker.shipRows(), tracker.crewRows()]);
@@ -8627,16 +8631,15 @@ switch (command) {
             const gap = gaps.find((g) => g.hook === name);
             if (!gap) { clearShipAttention(state, key); continue; }
             R.line(`hook ${c.route}/${r.name} ${name}: \`${cmd}\` NOT FOUND in the sandbox image\n`, { repo: r.name });
-            await raiseShipAttention({ state, emit, route: c, ship: cfg.ship }, { kind: 'hook_missing', key, message: gap.message, since: new Date().toISOString() });
+            await raiseShipAttention({ state, emit, route: c, ship: cfg.ship }, hookMissingItem({ key, message: gap.message, hook: name, route: c.route, repo: r.name, command: cmd, sandboxFix: gap.remedy }));
             continue;
           }
           if (findOnPath(cmd, schedulerPath)) { clearShipAttention(state, key); continue; }
           R.line(`hook ${c.route}/${r.name} ${name}: \`${cmd}\` NOT FOUND on the scheduler PATH\n`, { repo: r.name });
-          await raiseShipAttention({ state, emit, route: c, ship: cfg.ship }, {
-            kind: 'hook_missing', key,
-            message: `${c.route}/${r.name}: the ${name} hook runs \`${cmd}\`, which is not on the scheduler PATH — add its directory to ship.extraPath in crew.yaml`,
-            since: new Date().toISOString(),
-          });
+          await raiseShipAttention({ state, emit, route: c, ship: cfg.ship }, hookMissingItem({
+            key, hook: name, route: c.route, repo: r.name, command: cmd,
+            message: `${c.route}/${r.name}: the ${name} hook runs \`${cmd}\`, which is not on the scheduler PATH`,
+          }));
         }
       }
     }
@@ -8646,7 +8649,7 @@ switch (command) {
         try {
           const tracker = new Tracker(r, cfg.ship);
           for (const p of seatMissingProblems(r, await probeSeats(r, (id) => tracker.crewRow(id)))) {
-            R.line(`seat:              BLOCKER ${p.message} — ${p.remedy}\n`);
+            R.line(`seat:              BLOCKER ${withHint(p.message, p.remedy)}\n`);
             process.exitCode = 1;
           }
         } catch { /* a route with no usable key is reported elsewhere */ }
@@ -8659,13 +8662,13 @@ switch (command) {
         try {
           const tracker = new Tracker(r, cfg.ship);
           const a = await operatorAttribution({ route: r, columnPresent: (await tracker.authorshipProbe()).issueOperator, userColumn: tracker.contract.crew.userId, read: (id) => tracker.crewRow(id) });
-          if (a.state === 'raised') R.line(`operator:          ATTENTION ${a.problem.message} — ${a.problem.remedy}\n`);
+          if (a.state === 'raised') R.line(`operator:          ATTENTION ${withHint(a.problem.message, a.problem.remedy)}\n`);
           else if (a.state === 'passed') R.line(`operator:          ${r.route}: tickets filed from this machine can be attributed to its operator\n`);
         } catch { /* a route with no usable key is reported elsewhere */ }
       }
     }
     for (const i of visibleAttention(openShipAttention(state), Boolean(dockerFinding)).filter((x) => x.kind !== 'seat_missing')) {
-      R.line(`attention:         ${i.kind} — ${i.message} (since ${i.since})\n`);
+      R.line(`attention:         ${i.kind} — ${withHint(i.message, i.remedy)} (since ${i.since})\n`);
     }
 
     // Foreign launchd units (CREW-1376): another checkout's, or a stale one
@@ -8700,11 +8703,7 @@ switch (command) {
       const dockerKey = 'docker_missing';
       if (dockerPathIssue) {
         R.line(`docker on scheduler PATH: NOT FOUND — ${dockerPathIssue}\n`);
-        await raiseShipAttention({ state, emit, route: passengerRoutes[0]!, ship: cfg.ship }, {
-          kind: 'docker_missing', key: dockerKey,
-          message: `Host Passengers is on but ${dockerPathIssue}`,
-          since: new Date().toISOString(),
-        });
+        await raiseShipAttention({ state, emit, route: passengerRoutes[0]!, ship: cfg.ship }, dockerPathItem(dockerPathIssue));
       } else {
         clearShipAttention(state, dockerKey);
       }

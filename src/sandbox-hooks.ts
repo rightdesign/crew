@@ -47,7 +47,7 @@ export function sandboxHookGaps(o: {
       : `${o.repo} declares no sandbox: section, so it runs in the ship's crew image; add a sandbox: section to its .crew.yaml providing \`${command}\``;
     gaps.push({
       hook, command, remedy,
-      message: `${o.route}/${o.repo}: the ${hook} hook runs \`${command}\`, which is not in its sandbox image ${o.image} — ${remedy}`,
+      message: `${o.route}/${o.repo}: the ${hook} hook runs \`${command}\`, which is not in its sandbox image ${o.image}`,
     });
   }
   return gaps;

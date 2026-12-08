@@ -102,10 +102,11 @@ export function periscopeIdleItem(ticket: string, repo: string, number: string, 
     kind: 'periscope_idle',
     key: periscopeIdleKey(ticket),
     since: nowIso,
-    message:
-      `Periscope ${ticket} (${repo}) has been idle for ${fmtIdle(idleMs)}; its server is stopped and the worktree is untouched. ` +
-      `End it with \`crew periscope down ${number} --keep\` (push the work) or \`crew periscope down ${number} --discard\`, ` +
-      `or bring the server back with \`crew periscope up --resume ${number}\`.`,
+    message: `Periscope ${ticket} (${repo}) has been idle for ${fmtIdle(idleMs)}; its server is stopped and the worktree is untouched.`,
+    remedy: {
+      action: 'none', repo,
+      detail: `end it with \`crew periscope down ${number} --keep\` (push the work) or \`crew periscope down ${number} --discard\`, or bring the server back with \`crew periscope up --resume ${number}\``,
+    },
   };
 }
 

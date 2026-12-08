@@ -4,6 +4,7 @@
  * read-side: which routes host periscopes, and whether the host a Passenger
  * would be sent to is set and resolves.
  */
+import type { Blocks, Remedy } from './remedy.ts';
 import { lookup } from 'node:dns/promises';
 import type { CrewConfig } from './config.ts';
 
@@ -43,6 +44,8 @@ export interface PeriscopeProblem {
   route?: string;
   repo?: string;
   message: string;
+  remedy: Remedy;
+  blocks?: Blocks;
 }
 
 /**
@@ -64,21 +67,24 @@ export function routePeriscopeProblems(o: {
   for (const r of o.repos) {
     if (!r.hasPreviewHook) {
       out.push({ severity: 'note', kind: 'preview_hook_missing', route: o.route, repo: r.name,
-        message: `${o.route}/${r.name}: hostPeriscopes is on but ${r.name} declares no \`preview\` hook, so it cannot be opened as a periscope` });
+        message: `${o.route}/${r.name}: hostPeriscopes is on but ${r.name} declares no \`preview\` hook, so it cannot be opened as a periscope`,
+        remedy: { action: 'none', route: o.route, repo: r.name, detail: `add a \`preview\` hook to ${r.name}'s .crew.yaml` } });
     }
   }
   if (o.tablePresent === false && !o.snapshotStale) {
     out.push({ severity: 'blocker', kind: 'periscopes_table_missing', route: o.route,
-      message: `${o.route}: hostPeriscopes is on but this workspace has no Periscopes table (confirmed against the workspace) — a workspace admin updates the Issues app to add it, then run \`crew connect\`` });
+      message: `${o.route}: hostPeriscopes is on but this workspace has no Periscopes table (confirmed against the workspace)`,
+      remedy: { action: 'needs_admin', route: o.route, detail: 'update the Issues app to add the Periscopes table, then run `crew connect`' } });
   }
   return out;
 }
 
 /** A preview host problem as a doctor finding: an unset host blocks hosting, one that does not resolve is attention. */
 export function previewHostFinding(message: string): PeriscopeProblem {
+  const remedy: Remedy = { action: 'none', detail: 'set ship.previewHost in crew.yaml to a name Passengers can reach' };
   return /does not resolve/.test(message)
-    ? { severity: 'attention', kind: 'preview_host_unresolvable', message }
-    : { severity: 'blocker', kind: 'preview_host', message };
+    ? { severity: 'attention', kind: 'preview_host_unresolvable', message, remedy }
+    : { severity: 'blocker', kind: 'preview_host', message, remedy };
 }
 
 /** A Periscopes row's reference to its ticket, as the board returns it: an id or `{ id }`. */
@@ -106,7 +112,8 @@ export function duplicateLivePeriscopes(
     if (rs.length < 2) continue;
     out.push({
       severity: 'attention', kind: 'periscope_duplicate_live', ...(route ? { route } : {}),
-      message: `${tagOf(t)} has ${rs.length} live Periscopes rows (${rs.map((r) => `${r.id} on ${shipName(r.ship_id)}${r.url ? ` ${r.url}` : ''}`).join('; ')}) — the periscope_url rollup assumes one; end all but one with \`crew periscope down\``,
+      message: `${tagOf(t)} has ${rs.length} live Periscopes rows (${rs.map((r) => `${r.id} on ${shipName(r.ship_id)}${r.url ? ` ${r.url}` : ''}`).join('; ')}) — the periscope_url rollup assumes one`,
+      remedy: { action: 'none', ...(route ? { route } : {}), detail: 'end all but one with `crew periscope down`' },
     });
   }
   return out;

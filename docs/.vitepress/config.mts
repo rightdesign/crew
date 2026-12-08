@@ -35,6 +35,7 @@ export default defineConfig({
       { text: 'Install', link: '/install' },
       { text: 'Getting started', link: '/getting-started' },
       { text: 'Command reference', link: '/commands' },
+      { text: 'Attention items and remedies', link: '/remedies' },
       { text: 'Host Passengers', link: '/host-passengers' },
       { text: 'Using the agent chat as a Passenger', link: '/passenger-chat' },
       { text: 'Periscope', link: '/periscope' },

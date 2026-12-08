@@ -9,6 +9,7 @@
  * per condition, not repeated while open, cleared the cycle it is resolved.
  */
 
+import { withHint, type Remedy } from './remedy.ts';
 import type { ResolvedIds, Route, Ship } from './config.ts';
 import { resolveApiKey } from './config.ts';
 import {
@@ -102,53 +103,88 @@ export function mappingKey(m: InterfaceMapping): string {
 
 // ---- the messages --------------------------------------------------------
 
+/** Why crew claims nothing, and what would resolve it. */
+export interface InterfaceStop { message: string; remedy: Remedy }
+
+function versionStop(v: InterfaceVersion): InterfaceStop {
+  return {
+    message: `the app declares work-tracker interface ${versionLabel(v)} but this crew reads ${acceptedLabel()} — no ticket will be picked. Resumes automatically once the versions agree`,
+    remedy: sideToUpdate(v) === 'crew'
+      ? { action: 'none', detail: 'update crew (`npm install -g @tablation/crew`, or the Crew app)' }
+      : { action: 'needs_admin', detail: 'update the app: apply the newest Issues template to the project' },
+  };
+}
+
 export function versionMismatchMessage(v: InterfaceVersion): string {
-  const side = sideToUpdate(v);
-  return `the app declares work-tracker interface ${versionLabel(v)} but this crew reads ${acceptedLabel()} — no ticket will be picked. ` +
-    (side === 'crew'
-      ? 'Update crew (`npm install -g @tablation/crew`, or the Crew app).'
-      : 'Update the app: apply the newest Issues template to the project.') +
-    ' Resumes automatically once the versions agree';
+  const stop = versionStop(v);
+  return withHint(stop.message, stop.remedy);
+}
+
+function nonConformingStop(unmet: readonly UnmetRoleLike[]): InterfaceStop {
+  return {
+    message: `the app declares the work-tracker interface but does not conform — no ticket will be picked. ${describeDifferences(unmet).join('; ')}. Resumes automatically once it conforms`,
+    remedy: { action: 'needs_admin', detail: 'fix the app’s tables or its mapping (Settings → Interfaces)' },
+  };
 }
 
 export function nonConformingMessage(unmet: readonly UnmetRoleLike[]): string {
-  return `the app declares the work-tracker interface but does not conform — no ticket will be picked. ` +
-    `${describeDifferences(unmet).join('; ')}. Fix the app’s tables or its mapping (Settings → Interfaces). Resumes automatically once it conforms`;
+  const stop = nonConformingStop(unmet);
+  return withHint(stop.message, stop.remedy);
 }
 
-export const MAPPING_CHANGED_MESSAGE =
-  'the app’s work-tracker mapping changed since `crew connect` — no ticket will be picked until you rerun `crew connect`. Resumes automatically once the stored mapping matches';
+const MAPPING_CHANGED: InterfaceStop = {
+  message: 'the app’s work-tracker mapping changed since this ship connected — no ticket will be picked. Resumes automatically once the stored mapping matches',
+  remedy: { action: 'reconnect' },
+};
 
-export const UNDECLARED_MESSAGE =
-  'the app declares no work-tracker interface, so crew reads it from its built-in defaults by table name. ' +
-  'Ask the operator to update the app’s Issues template so it declares one; nothing is blocked meanwhile. Clears itself once the app declares it';
+const UNDECLARED_CONDITION = 'the app declares no work-tracker interface, so crew reads it from its built-in defaults by table name; nothing is blocked meanwhile. Clears itself once the app declares it';
+const UNDECLARED_FIX = 'ask the operator to update the app’s Issues template so it declares one';
+
+export const UNDECLARED_MESSAGE = `${UNDECLARED_CONDITION} — ${UNDECLARED_FIX}`;
 
 export const OVERRIDE_IGNORED_MESSAGE =
   'crew.yaml carries a `contract:` override for this route, but the app declares the work-tracker interface and its declaration wins — the override is ignored';
 
-/** The blocking message for a state, or null when crew may work the app. */
-export function blockingMessage(state: InterfaceState, storedMappingKey: string | undefined): string | null {
+/** What stops crew working the app, or null when it may. */
+export function blockingStop(state: InterfaceState, storedMappingKey: string | undefined): InterfaceStop | null {
   if (state.kind !== 'declared') return null;
-  if (!state.accepted) return versionMismatchMessage(state.version);
-  if (state.conforms === false) return nonConformingMessage(state.unmet);
-  if (storedMappingKey !== undefined && storedMappingKey !== mappingKey(state.mapping)) return MAPPING_CHANGED_MESSAGE;
+  if (!state.accepted) return versionStop(state.version);
+  if (state.conforms === false) return nonConformingStop(state.unmet);
+  if (storedMappingKey !== undefined && storedMappingKey !== mappingKey(state.mapping)) return MAPPING_CHANGED;
   return null;
+}
+
+/** The stop as one line with its fix, or null when crew may work the app. */
+export function blockingMessage(state: InterfaceState, storedMappingKey: string | undefined): string | null {
+  const stop = blockingStop(state, storedMappingKey);
+  return stop ? withHint(stop.message, stop.remedy) : null;
 }
 
 // ---- the per-cycle check -------------------------------------------------
 
-export function mismatchItem(route: string, message: string, nowIso = new Date().toISOString()): ShipAttentionItem {
-  return { kind: 'tracker_interface', key: interfaceKey(INTERFACE_MISMATCH_KEY, route), since: nowIso, message: routeLabel(route) + message };
+export function mismatchItem(route: string, stop: InterfaceStop, nowIso = new Date().toISOString()): ShipAttentionItem {
+  const at = route ? { route } : {};
+  return {
+    kind: 'tracker_interface', key: interfaceKey(INTERFACE_MISMATCH_KEY, route), since: nowIso, message: routeLabel(route) + stop.message,
+    remedy: { ...stop.remedy, ...at }, blocks: route ? { scope: 'route', route } : { scope: 'ship' },
+  };
 }
 export function undeclaredItem(route: string, nowIso = new Date().toISOString()): ShipAttentionItem {
-  return { kind: 'tracker_interface', key: interfaceKey(INTERFACE_UNDECLARED_KEY, route), since: nowIso, message: routeLabel(route) + UNDECLARED_MESSAGE };
+  return {
+    kind: 'tracker_interface', key: interfaceKey(INTERFACE_UNDECLARED_KEY, route), since: nowIso, message: routeLabel(route) + UNDECLARED_CONDITION,
+    remedy: { action: 'needs_admin', ...(route ? { route } : {}), detail: UNDECLARED_FIX },
+  };
 }
 export function overrideItem(route: string, nowIso = new Date().toISOString()): ShipAttentionItem {
-  return { kind: 'tracker_interface', key: interfaceKey(INTERFACE_OVERRIDE_KEY, route), since: nowIso, message: routeLabel(route) + OVERRIDE_IGNORED_MESSAGE };
+  return {
+    kind: 'tracker_interface', key: interfaceKey(INTERFACE_OVERRIDE_KEY, route), since: nowIso, message: routeLabel(route) + OVERRIDE_IGNORED_MESSAGE,
+    remedy: { action: 'none', ...(route ? { route } : {}) },
+  };
 }
 
 function open(state: RaiseOptions['state'], key: string): string | null {
-  return state.shipAttention().previous().find((i) => i.key === key)?.message ?? null;
+  const item = state.shipAttention().previous().find((i) => i.key === key);
+  return item ? withHint(item.message, item.remedy) : null;
 }
 
 /**
@@ -178,19 +214,22 @@ export async function checkTrackerInterface(
       await raiseShipAttention(o, undeclaredItem(name));
       return null;
     }
-    const message = 'the app declares no work-tracker interface and this crew requires one — no ticket will be picked. Update the app’s Issues template. Resumes automatically once it declares one';
-    await raiseShipAttention(o, mismatchItem(name, message));
-    return message;
+    const stop: InterfaceStop = {
+      message: 'the app declares no work-tracker interface and this crew requires one — no ticket will be picked. Resumes automatically once it declares one',
+      remedy: { action: 'needs_admin', detail: 'update the app’s Issues template' },
+    };
+    await raiseShipAttention(o, mismatchItem(name, stop));
+    return withHint(stop.message, stop.remedy);
   }
 
   clearShipAttention(o.state, undeclaredKey);
   if (o.route.contractAuthored) await raiseShipAttention(o, overrideItem(name));
   else clearShipAttention(o.state, overrideKey);
 
-  const message = blockingMessage(state, r.trackerInterface?.mappingKey);
-  if (message) {
-    await raiseShipAttention(o, mismatchItem(name, message));
-    return message;
+  const stop = blockingStop(state, r.trackerInterface?.mappingKey);
+  if (stop) {
+    await raiseShipAttention(o, mismatchItem(name, stop));
+    return withHint(stop.message, stop.remedy);
   }
   clearShipAttention(o.state, mismatchKey);
   return null;

@@ -12,6 +12,7 @@
  * pass.
  */
 
+import { splitHint, stripCommandHint, withHint } from './remedy.ts';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Emitter } from './events.ts';
@@ -70,11 +71,16 @@ export function startFailureDelayMs(count: number): number {
 }
 
 export function startFailureItem(record: StartFailureRecord, o: { fix?: string; logPath?: string } = {}): ShipAttentionItem {
-  const parts = [`The daemon cannot start: ${record.reason}`];
-  if (o.fix) parts.push(o.fix);
+  const reason = splitHint(record.reason);
+  const parts = [`The daemon cannot start: ${stripCommandHint(reason.message)}`];
   if (o.logPath) parts.push(`Unit log: ${o.logPath}`);
   parts.push('Resumes automatically once a daemon completes a pass.');
-  return { kind: 'daemon_start_failed', key: DAEMON_START_FAILED_KEY, message: parts.join('. ').replace(/\.\./g, '.'), since: record.firstAt };
+  const detail = o.fix ?? reason.hint;
+  return {
+    kind: 'daemon_start_failed', key: DAEMON_START_FAILED_KEY, message: parts.join('. ').replace(/\.\./g, '.'), since: record.firstAt,
+    remedy: { action: 'none', ...(detail ? { detail } : {}) },
+    blocks: { scope: 'ship' },
+  };
 }
 
 /** Removes the record and the attention item; called when a pass completes. Silent when there is nothing to clear. */
@@ -108,7 +114,7 @@ export async function reportStartFailure(o: ReportStartFailure): Promise<number>
   const record = noteStartFailure(o.stateDir, o.reason, o.nowMs);
   const item = startFailureItem(record, { fix: o.fix, logPath: o.logPath });
   // One error event per run of identical failures: the item stays open, and the relaunches that follow must not flood the stream either.
-  if (record.count === 1) o.emit.error(item.message, { step: 'poll' });
+  if (record.count === 1) o.emit.error(withHint(item.message, item.remedy), { step: 'poll' });
   try {
     await raiseShipAttention({ state: o.state, emit: o.emit, route: o.route, ship: o.ship }, item);
   } catch { /* the persisted file and the event above already say it */ }

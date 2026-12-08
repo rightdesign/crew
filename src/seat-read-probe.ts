@@ -13,6 +13,7 @@
 
 import type { SessionStore } from '@tablation/client';
 import type { RoleName, Route } from './config.ts';
+import { seatBlocks } from './ship-attention.ts';
 import { SEAT_KEY_ROLES, resolveReleaseKey, resolveSeatKey } from './seat-keys.ts';
 import type { ShipAttentionItem } from './ship-attention.ts';
 
@@ -166,7 +167,9 @@ export function seatForbiddenItem(now = new Date(), e?: unknown, route?: Route):
   return {
     kind: 'seat_forbidden',
     key: SEAT_FORBIDDEN_KEY,
-    message: `release seat: ${what} — ${remedyFor(d)}`,
+    message: `release seat: ${what}`,
+    remedy: { action: 'needs_admin', ...(route ? { route: route.route } : {}), role: 'release', detail: remedyFor(d) },
+    blocks: seatBlocks(route?.route, 'release'),
     since: now.toISOString(),
   };
 }
@@ -297,7 +300,11 @@ export const seatCannotWriteKey = (role: string): string => `seat_cannot_write:$
 
 /** The ship-attention item for a seat whose hand-off or status write was refused with 403. */
 export function seatCannotWriteItem(role: string, detail: string, nowIso = new Date().toISOString()): ShipAttentionItem {
-  return { kind: 'seat_cannot_write', key: seatCannotWriteKey(role), since: nowIso, message: `${role} seat: ${detail} (403) — ${SEAT_NO_WRITE_REMEDY}` };
+  return {
+    kind: 'seat_cannot_write', key: seatCannotWriteKey(role), since: nowIso, message: `${role} seat: ${detail} (403)`,
+    remedy: { action: 'needs_admin', role, detail: SEAT_NO_WRITE_REMEDY },
+    blocks: seatBlocks(undefined, role),
+  };
 }
 
 /**

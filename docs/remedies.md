@@ -1,0 +1,134 @@
+# Attention items and doctor problems
+
+`crew status --json` (`ship.attention`, and each `ships[].attention`) and `crew doctor --json` (`problems`) say, for every entry, what would resolve it and what is stopped while it is open. The `message` describes the condition only; it never tells the reader to run a command. The text output of `crew status` and `crew doctor` prints a hint derived from `remedy` after the message.
+
+## `remedy`
+
+```ts
+remedy: { action: RemedyAction; route?: string; repo?: string; role?: string; tool?: string; toolchain?: string; detail?: string }
+```
+
+| Action | Meaning |
+| --- | --- |
+| `sign_in` | The tracker refused or no longer accepts the ship's key, or a person has to sign in. |
+| `reconnect` | Rerunning connect for `route` resolves it and needs no input. |
+| `pick_seat` | A person has to choose a Crew row for `role` on `route`. |
+| `locate_tool` | `tool` is not on the scheduler's path. |
+| `vendor_login` | `toolchain` is signed out. |
+| `install_scheduler` | The scheduler job is missing, not running or out of date. |
+| `needs_admin` | Someone with more rights has to act. `detail` says what, in words that can be passed on. |
+| `none` | It clears by itself, or nothing can be done from here. |
+
+The list is closed, but a later crew may add to it: **a client that meets an action it does not know ignores it, shows the message and offers nothing.**
+
+`detail` is meant to be shown by a client only on `needs_admin`. On every other action it is the terminal user's hint, which may name a command.
+
+## `blocks`
+
+```ts
+blocks?: { scope: 'ship' | 'route' | 'seat' | 'release'; route?: string; role?: string; repo?: string }
+```
+
+`ship`: this ship's work, or a service it runs, is stopped. `route`: tickets of the route are not worked (`repo` narrows it to one repository). `seat`: `role`'s seat takes no runs. `release`: releases are not running (for `repo`, when given). Absent when nothing is stopped.
+
+## Other fields
+
+A doctor problem also carries `remedyText`, the terminal hint as one string, for a client that predates the structured `remedy`. It will be removed in a later release.
+
+An item stored by an older crew (on this ship or on another ship's row) reads `remedy: { action: "none" }` with no `blocks` until it is raised again.
+
+## Attention kinds
+
+| Kind | Action | Blocks |
+| --- | --- | --- |
+| `agent_log_refused` | `sign_in` on a 401; `needs_admin` on a 403; else `none` | |
+| `base_stale` | `none` | |
+| `base_unsafe` | `none` | `route` (repo) |
+| `ci_run_failed` | `none` | `release` while the version is not live |
+| `crew_outdated` | `none` | `ship` |
+| `daemon_start_failed` | `none` | `ship` |
+| `disk_full` | `none` | `ship` |
+| `disk_low` | `none` | `route` (repo) |
+| `disk_pressure` | `none` | |
+| `docker_missing` | `locate_tool` off the scheduler path; `none` when the daemon does not answer | `ship` |
+| `hook_missing` | `locate_tool`; `none` when missing from a sandbox image | `route` for `setup`, `release` for the other hooks |
+| `list_truncated` | `none` | |
+| `noop_runs` | `none` | |
+| `periscope_idle` | `none` | |
+| `relay_control_unsupported` | `needs_admin` | |
+| `release_lock_missing` | `needs_admin` when the write is forbidden, else `reconnect` | `release` |
+| `release_merge_failed` | `none` | `release` |
+| `release_stale` | `install_scheduler` | `release` |
+| `repo_contract_newer` | `none` | |
+| `repo_contract_refused` | `none` | `route` (repo) |
+| `repo_platform_unreleasable` | `none` | `release` |
+| `repo_unservable` | `none` | `route` (repo) |
+| `role_parked` | `locate_tool` when the binary is not found, else `none` | `seat` |
+| `sandbox_build_failed` | `none` | `route` (repo) when there is no image yet; nothing while the previous image runs |
+| `sandbox_cache` | `none` | |
+| `sandbox_leak` | `none` | |
+| `seat_cannot_write` | `needs_admin` | `seat`, or `release` for the release seat |
+| `seat_forbidden` | `needs_admin` | `release` |
+| `seat_key_unreadable` | `none` | `seat`, or `release` for the release seat |
+| `seat_missing` | `pick_seat` | `seat`, or `release` for the release seat |
+| `signed_out` | `vendor_login` | `seat` |
+| `stalled` | `none` | |
+| `tracker_interface` | mapping changed: `reconnect`; crew too old, or override ignored: `none`; app too old, not conforming or undeclared: `needs_admin` | `route`; nothing for the undeclared and override notices |
+| `tracker_unreachable` | `none`; on `crew doctor`, `sign_in` for a refused key | `route` |
+| `tunnel_rejected` | `none` | |
+| `workspace_allowance` | `needs_admin` | `seat` |
+| `workspace_auth` | `reconnect` when the route is not connected, else `none` | `seat` |
+| `worktree_held` | `none` | |
+
+## Doctor problem kinds
+
+`crew doctor --json` also repeats each open attention item above as a problem, with the same `remedy` and `blocks`.
+
+| Kind | Action | Blocks |
+| --- | --- | --- |
+| `base_unsafe` | `none` | `route` (repo) |
+| `connect_snapshot_stale` | `reconnect` | |
+| `daemon_not_installed` | `install_scheduler` | `ship` |
+| `daemon_not_running` | `install_scheduler` | `ship` |
+| `daemon_unreadable` | `none` | |
+| `docker_daemon_down` | `none` | `ship` |
+| `git_unrunnable` | `locate_tool` | `ship` |
+| `hook_missing` | `locate_tool`; `none` when missing from a sandbox image | `route` for `setup`, `release` for the other hooks |
+| `intel_hook_syntax` | `none` | |
+| `intel_prerequisite_missing` | `locate_tool` | |
+| `managed_git_identity` | `none` | `ship` |
+| `managed_runtime_default` | `none` | |
+| `map_file_missing` | `none` | |
+| `no_projects` | `none` | `route` |
+| `operator_missing` | `sign_in` | |
+| `operator_row_missing` | `reconnect` | |
+| `operator_row_no_user` | `reconnect` | |
+| `periscope_duplicate_live` | `none` | |
+| `periscopes_table_missing` | `needs_admin` | (hosting periscopes only) |
+| `persona_avatar_upload_failed` | `none` | |
+| `preview_hook_missing` | `none` | |
+| `preview_host` | `none` | (hosting periscopes only) |
+| `preview_host_unresolvable` | `none` | |
+| `project_unworked` | `none` | |
+| `release_note` | `none` | |
+| `relay_control_unsupported` | `needs_admin` | |
+| `repo_config_invalid` | `none` | `route` (repo) |
+| `repo_missing_checkout` | `none` | `route` (repo) |
+| `repo_row_overridden` | `none` | |
+| `repo_row_setting` | `none` | |
+| `role_cap_above_ship_cap` | `none` | |
+| `route_no_api_key` | `sign_in` | `route` |
+| `route_not_connected` | `reconnect` | `route` |
+| `runtime_dir_missing` | `needs_admin` | `ship` |
+| `sandbox_cache_unlabeled` | `none` | `ship` |
+| `sandbox_cache_unmirrored` | `none` | `route` (repo) |
+| `sandbox_cache_workspace_mismatch` | `none` | `ship` |
+| `sandbox_store_unwritable` | `none` | `route` (repo) |
+| `seat_cannot_read_issues` | `needs_admin` | `seat`, or `release` for the release seat |
+| `seat_cannot_write` | `needs_admin` | `seat`, or `release` for the release seat |
+| `seat_missing` | `pick_seat` | `seat`, or `release` for the release seat |
+| `stale_bundle` | `none` | `ship` |
+| `style_guide_build_failed` | `none` | |
+| `tracker_unreachable` | `sign_in` for a refused key (401), else `none` | `route` |
+| `tunnel_dead` | `none` | |
+| `tunnel_rejected` | `none` | |

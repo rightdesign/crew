@@ -119,7 +119,7 @@ import { fetchPersonaPrompt, personaPromptOptions, fetchSeatPersona, resolveAgen
 import { fetchSkillOverrides } from './skills.ts';
 import { isForbiddenError, forbiddenDetail, seatCannotWriteKey, seatCannotWriteItem, seatWriteStillRefused } from './seat-read-probe.ts';
 import { probeSeats, reconcileSeatAttention, missingRoles, SEAT_MISSING_REMEDY } from './seat-missing.ts';
-import { raiseShipAttention, clearShipAttention, openShipAttention, workspaceAuthKey, workspaceAllowanceKey, workspaceAllowanceItem, seatKeyUnreadableItem, seatKeyUnreadableKey } from './ship-attention.ts';
+import { raiseShipAttention, clearShipAttention, openShipAttention, workspaceAuthKey, workspaceAuthItem, roleParkedItem, workspaceAllowanceKey, workspaceAllowanceItem, seatKeyUnreadableItem, seatKeyUnreadableKey } from './ship-attention.ts';
 import { INTERVAL_SECONDS } from './install.ts';
 import { readPeriscopeSidecars, writePeriscopeSidecar, updatePeriscopeSidecar } from './periscope-state.ts';
 import { runPeriscopeTunnelPass, stopRecordedTunnel, isPreviewTunnel, staleTunnelKeys } from './periscope-relay.ts';
@@ -1028,7 +1028,7 @@ async function fillSlots(
             // The credential cannot work, so a run per cycle would only burn the cycle: hold the role.
             breaker.pause(role, SIGNED_OUT_PAUSE_MS);
             ctx.emit.warn(`${role} paused: ${message}`, { step: 'agent', role });
-            await raiseShipAttention({ state, emit: ctx.emit, route: ctx.route, ship: o.ship }, signedOutItem(e.toolchain, e.mode));
+            await raiseShipAttention({ state, emit: ctx.emit, route: ctx.route, ship: o.ship }, signedOutItem(e.toolchain, e.mode, new Date().toISOString(), { route: ctx.route.route, role }));
             return;
           }
           if (e instanceof WorkspaceAllowanceExhausted) {
@@ -1041,9 +1041,7 @@ async function fillSlots(
           if (e instanceof WorkspaceAuthRefused) {
             breaker.recordFailure(role, message);
             ctx.emit.warn(`${role} agent refused: ${message}`, { step: 'agent', role });
-            await raiseShipAttention({ state, emit: ctx.emit, route: ctx.route, ship: o.ship }, {
-              kind: 'workspace_auth', key: workspaceAuthKey(role), message: `${ctx.route.route}: ${message}`, since: new Date().toISOString(),
-            });
+            await raiseShipAttention({ state, emit: ctx.emit, route: ctx.route, ship: o.ship }, workspaceAuthItem(ctx.route.route, role, message, e.remedy));
             return;
           }
           if (!(e instanceof AgentSpawnError)) {
@@ -1062,12 +1060,8 @@ async function fillSlots(
                 'consecutive failed starts — check that ship.agent.bin is installed and on PATH',
             );
             // CREW-1373: visible from the board and `crew status`, not only this ship's log.
-            await raiseShipAttention({ state, emit: ctx.emit, route: ctx.route, ship: o.ship }, {
-              kind: 'role_parked',
-              key: `role_parked:${role}`,
-              message: `${role} agent is parked after ${report.failures} failed starts: ${message}`,
-              since: new Date().toISOString(),
-            });
+            await raiseShipAttention({ state, emit: ctx.emit, route: ctx.route, ship: o.ship },
+              roleParkedItem(ctx.route.route, role, report.failures, message, /cannot run (\S+):/.exec(message)?.[1]));
           }
         })
         .finally(() => { lock.release(); settle(undefined); });
@@ -1321,7 +1315,7 @@ async function runRoleAgentLocked(
     emit.warn(`${role} run refused: its agent key cannot be read (${identity.storeError})`, { step: 'agent', role });
     try {
       await raiseShipAttention({ state: ctx.state, emit, route, ship },
-        seatKeyUnreadableItem(routeSlug(route.route), role, identity.storeError));
+        seatKeyUnreadableItem(routeSlug(route.route), role, identity.storeError, new Date().toISOString(), route.route));
     } catch { /* the warn line above still says it */ }
     return;
   }

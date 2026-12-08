@@ -49,8 +49,8 @@ test('Docker up: clears the item and lets the cycle proceed without touching tun
 
 test('visibleAttention hides the Docker daemon item only when doctor prints the Docker finding', () => {
   const items: ShipAttentionItem[] = [
-    { kind: 'docker_missing', key: DOCKER_DAEMON_KEY, message: 'x', since: 't' },
-    { kind: 'hook_missing', key: 'hook_missing:r', message: 'y', since: 't' },
+    { remedy: { action: 'none' }, kind: 'docker_missing', key: DOCKER_DAEMON_KEY, message: 'x', since: 't' },
+    { remedy: { action: 'none' }, kind: 'hook_missing', key: 'hook_missing:r', message: 'y', since: 't' },
   ];
   assert.deepEqual(visibleAttention(items, true).map((i) => i.key), ['hook_missing:r']);
   assert.equal(visibleAttention(items, false).length, 2);

@@ -17,7 +17,7 @@ test('a binary the image lacks is one gap naming the image and the declaration t
   assert.equal(gaps.length, 1);
   assert.equal(gaps[0]!.hook, 'test');
   assert.match(gaps[0]!.message, /crew-sandbox-app:abc/);
-  assert.match(gaps[0]!.message, /sandbox\.packages/);
+  assert.match(gaps[0]!.remedy, /sandbox\.packages/);
   assert.doesNotMatch(gaps[0]!.message, /extraPath/);
 });
 

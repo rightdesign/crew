@@ -147,6 +147,14 @@ export interface StalledResult {
  * ship holds; `stalled:*` items not among them are the caller's to clear.
  * Best effort per ticket: one failed write never stops the rest.
  */
+export function stalledItem(issueId: string, key: string, quietMinutes: number, sinceIso: string): ShipAttentionItem {
+  return {
+    kind: 'stalled', key: stalledKey(issueId), since: sinceIso,
+    message: `${key} is held by this ship but has been quiet for ${quietMinutes} minutes with nothing engaged on it`,
+    remedy: { action: 'none' },
+  };
+}
+
 export async function applyStalled(
   writer: StalledWriter,
   stalled: Stalled[],
@@ -161,11 +169,10 @@ export async function applyStalled(
   for (const s of stalled) {
     const x = { ticket: s.ticket.issue_id, step: 'sweep' };
     if (s.holderShipId && s.holderShipId === myShipId) {
-      r.attention.push({
-        kind: 'stalled', key: stalledKey(s.ticket.issue_id),
-        message: `${displayKey(s.ticket)} is held by this ship but has been quiet for ${Math.round((now - s.lastActivityAt) / 60_000)} minutes with nothing engaged on it`,
-        since: new Date(s.lastActivityAt + STALLED_AFTER_MS).toISOString(),
-      });
+      r.attention.push(stalledItem(
+        s.ticket.issue_id, displayKey(s.ticket), Math.round((now - s.lastActivityAt) / 60_000),
+        new Date(s.lastActivityAt + STALLED_AFTER_MS).toISOString(),
+      ));
     }
     if (s.announced) continue;
     if (dryRun) {

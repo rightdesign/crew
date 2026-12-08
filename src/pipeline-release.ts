@@ -29,6 +29,7 @@
  * tested against stubs.
  */
 
+import { ciRunFailedItem } from './ship-attention.ts';
 import type { PipelineRole, PipelineSettings } from './repo-config.ts';
 import type { CiProvider, CiQuery, CiRun, CiRunFailure } from './ci-provider.ts';
 import { describeCiFailure } from './ci-provider.ts';
@@ -156,12 +157,10 @@ async function reportFailure(c: PipelineContext, rel: PipelineRelease, headline:
   if (!c.firstReport || c.firstReport(key)) {
     c.emit.error(`pipeline release ${label}: ${headline}${url ? ` (${url})` : ''} — its tickets stay verified`, { step: 'release', data: { sha: rel.sha, ...(url ? { url } : {}) } });
   }
-  await c.attention?.raise({
-    kind: 'ci_run_failed', key,
-    message: `${c.scope}: pipeline release ${label} — ${headline}`,
-    since: new Date().toISOString(),
-    ci: { ...(url ? { url } : {}), blocking: true, repo: c.scope, version: label },
-  });
+  await c.attention?.raise(ciRunFailedItem(
+    key, `${c.scope}: pipeline release ${label} — ${headline}`,
+    { ...(url ? { url } : {}), blocking: true, repo: c.scope, version: label },
+  ));
 }
 
 /**
@@ -295,12 +294,11 @@ export async function watchProduction(c: PipelineContext, ops: ProductionOps): P
     if (flagged.length) {
       const names = flagged.map(displayKey).join(', ');
       c.emit.warn(`production now reports ${prod.slice(0, 8)}, which does not contain the work of ${names} — they stay deployed; a person decides`, { step: 'release' });
-      await c.attention?.raise({
-        kind: 'ci_run_failed', key: rollbackKey(c),
-        message: `${c.scope}: production reports ${prod.slice(0, 8)}, which does not contain the work of ${names} (already deployed, left as they are)`,
-        since: new Date().toISOString(),
-        ci: { blocking: false, repo: c.scope, version: prod.slice(0, 8) },
-      });
+      await c.attention?.raise(ciRunFailedItem(
+        rollbackKey(c),
+        `${c.scope}: production reports ${prod.slice(0, 8)}, which does not contain the work of ${names} (already deployed, left as they are)`,
+        { blocking: false, repo: c.scope, version: prod.slice(0, 8) },
+      ));
     } else {
       c.attention?.clear(rollbackKey(c));
     }

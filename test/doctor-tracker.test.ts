@@ -1,4 +1,6 @@
 // CREW-4382: `crew doctor` reports a route it cannot read from the tracker, through the real CLI.
+import { REMEDY_ACTIONS } from '../src/remedy.ts';
+import type { DoctorProblem } from '../src/doctor-problems.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
@@ -117,4 +119,19 @@ for (const c of [
 test('--json --offline does not ask the tracker', async () => {
   const r = await doctor(['--json', '--offline']);
   assert.doesNotMatch(r.stdout, /tracker_unreachable/);
+});
+
+test('--json gives every problem a remedy action and no command in its message; the text report names the command (CREW-4035)', async () => {
+  const json = await doctor(['--json'], { resolved: false });
+  const problems = (JSON.parse(json.stdout) as { problems: DoctorProblem[] }).problems;
+  assert.ok(problems.length > 0);
+  for (const p of problems) {
+    assert.ok((REMEDY_ACTIONS as readonly string[]).includes(p.remedy.action), JSON.stringify(p));
+    assert.doesNotMatch(p.message, /run `crew/i);
+  }
+  const hit = problems.find((p) => p.kind === 'route_not_connected')!;
+  assert.deepEqual(hit.blocks, { scope: 'route', route: 'test/proj' });
+  assert.equal(hit.remedyText, 'run `crew connect test/proj`');
+  const text = await doctor([], { resolved: false });
+  assert.match(text.out, /run `crew connect test\/proj`/);
 });

@@ -60,6 +60,7 @@ test('periscopes blocker: suppressed when stale, kept (with who-can-fix) when co
   assert.deepEqual(routePeriscopeProblems({ ...o, tablePresent: false, snapshotStale: true }), []);
   const hard = routePeriscopeProblems({ ...o, tablePresent: false });
   assert.equal(hard[0]?.severity, 'blocker');
-  assert.match(hard[0]!.message, /workspace admin/);
+  assert.equal(hard[0]!.remedy.action, 'needs_admin');
+  assert.match(hard[0]!.remedy.detail!, /Periscopes table/);
   assert.deepEqual(routePeriscopeProblems({ ...o, tablePresent: undefined }), []);
 });

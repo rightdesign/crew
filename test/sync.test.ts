@@ -389,7 +389,7 @@ test('the poll keeps a base_stale item while the checkout is held back and clear
   pushElsewhere(reviewer);
   writeFileSync(join(ship.d, 'elsewhere.txt'), 'mine');
   const state = new State(mkdtempSync(join(tmpdir(), 'crew-stale-')));
-  state.shipAttention().persist([{ kind: 'base_stale', key: baseStaleKey('app'), message: 'behind', since: '2026-12-07T00:00:00.000Z' }]);
+  state.shipAttention().persist([{ remedy: { action: 'none' }, kind: 'base_stale', key: baseStaleKey('app'), message: 'behind', since: '2026-12-07T00:00:00.000Z' }]);
   const route = { route: 'w/p', dir: ship.d, repos: { app: ship.d }, resolved: { repoNames: { r1: 'app' } } } as never;
 
   recheckBaseStops(state, route);

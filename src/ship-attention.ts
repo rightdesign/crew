@@ -16,6 +16,7 @@
  */
 
 import type { Emitter } from './events.ts';
+import { splitHint, stripCommandHint, withHint, type Blocks, type Remedy } from './remedy.ts';
 import { rowSettingsFor, repoTargetFor, reposOf, type Route, type Ship } from './config.ts';
 import { notify } from './notify.ts';
 import { INTERVAL_SECONDS, findOnPath, pathFor, dockerPathProblem } from './install.ts';
@@ -31,7 +32,12 @@ export interface ShipAttentionItem {
   kind: ShipAttentionKind;
   /** Disambiguates within a kind: `role_parked:qa`, `hook_missing:crew/setup`. */
   key: string;
+  /** Describes the condition only; what to do about it is `remedy` (CREW-4035). */
   message: string;
+  /** What would resolve it. Every item has one; the per-kind assignment is in `docs/remedies.md`. */
+  remedy: Remedy;
+  /** What is stopped while the item is open; absent when nothing is. */
+  blocks?: Blocks;
   /** ISO time the condition was first raised; kept across re-raises of the same key. */
   since: string;
   /** Present on `sandbox_cache` items (CREW-2961): when the refresh last failed, which moves on every failing pass while `since` stays. */
@@ -71,6 +77,115 @@ export interface HeldWorktree {
 
 /** The release timer is stale once it has not run for this many intervals. */
 export const RELEASE_STALE_AFTER_INTERVALS = 3;
+
+/**
+ * An item as every surface shows it: one an older crew stored (in
+ * `.ship-attention.json` or on a Ships row) has no `remedy` and may still tell
+ * the reader to run a command. It reads `none` until it is raised again.
+ */
+export function normalizeItem(item: ShipAttentionItem): ShipAttentionItem {
+  const message = stripCommandHint(item.message);
+  if (item.remedy && message === item.message) return item;
+  return { ...item, message, remedy: item.remedy ?? { action: 'none' } };
+}
+
+/** The unsafe-base description split into what is wrong and how to reconcile it. */
+export function splitUnsafeBase(text: string): { message: string; hint?: string } {
+  const at = text.indexOf(' — reconcile it');
+  return at < 0 ? splitHint(text) : { message: text.slice(0, at), hint: text.slice(at + ' — '.length) };
+}
+
+/** What a seat's stop blocks: that role's seat, or releases for the release phase's own seat. */
+export function seatBlocks(route: string | undefined, role: string): Blocks {
+  return { scope: role === 'release' ? 'release' : 'seat', ...(route ? { route } : {}), role };
+}
+
+/** What a hook that cannot run stops: `setup` stops tickets being worked, the others stop releases. */
+export function hookBlocks(hook: string, route: string | undefined, repo: string | undefined): Blocks {
+  return { scope: hook === 'setup' ? 'route' : 'release', ...(route ? { route } : {}), ...(repo ? { repo } : {}) };
+}
+
+export function hookMissingItem(
+  o: { key: string; message: string; hook: string; route?: string; repo?: string; command?: string; sandboxFix?: string },
+  nowIso = new Date().toISOString(),
+): ShipAttentionItem {
+  const at = { ...(o.route ? { route: o.route } : {}), ...(o.repo ? { repo: o.repo } : {}) };
+  return {
+    kind: 'hook_missing', key: o.key, since: nowIso, message: o.message,
+    remedy: o.sandboxFix
+      ? { action: 'none', ...at, detail: o.sandboxFix }
+      : { action: 'locate_tool', ...at, ...(o.command ? { tool: o.command } : {}) },
+    blocks: hookBlocks(o.hook, o.route, o.repo),
+  };
+}
+
+/** CREW-1373: `docker` is off the scheduler PATH while Host Passengers is on; `problem` is `dockerPathProblem`'s text. */
+export function dockerPathItem(problem: string, nowIso = new Date().toISOString()): ShipAttentionItem {
+  const at = problem.indexOf('; ');
+  return {
+    kind: 'docker_missing', key: 'docker_missing', since: nowIso,
+    message: `Host Passengers is on but ${at < 0 ? stripCommandHint(problem) : problem.slice(0, at)}`,
+    remedy: { action: 'locate_tool', tool: 'docker', ...(at < 0 ? {} : { detail: problem.slice(at + 2) }) },
+    blocks: { scope: 'ship' },
+  };
+}
+
+export function workspaceAuthItem(route: string, role: string, reason: string, remedy?: Remedy, nowIso = new Date().toISOString()): ShipAttentionItem {
+  const { message, hint } = splitHint(reason);
+  return {
+    kind: 'workspace_auth', key: workspaceAuthKey(role), since: nowIso, message: `${route}: ${message}`,
+    remedy: remedy ?? { action: 'none', route, role, ...(hint ? { detail: hint } : {}) },
+    blocks: seatBlocks(route, role),
+  };
+}
+
+/** A role the spawn breaker parked (CREW-1373). A missing binary is something a client can locate. */
+export function roleParkedItem(
+  route: string, role: string, failures: number, reason: string, bin?: string, nowIso = new Date().toISOString(),
+): ShipAttentionItem {
+  const notFound = /ENOENT|not found/i.test(reason);
+  return {
+    kind: 'role_parked', key: `role_parked:${role}`, since: nowIso,
+    message: `${role} agent is parked after ${failures} failed starts: ${stripCommandHint(reason)}`,
+    remedy: notFound
+      ? { action: 'locate_tool', route, role, ...(bin ? { tool: bin } : {}) }
+      : { action: 'none', route, role, detail: 'check that ship.agent.bin is installed and on PATH' },
+    blocks: seatBlocks(route, role),
+  };
+}
+
+export const TRACKER_OUTAGE_ITEM_KEY = 'tracker_unreachable';
+
+export function trackerOutageItem(route: string | undefined, message: string, nowIso = new Date().toISOString(), key = TRACKER_OUTAGE_ITEM_KEY): ShipAttentionItem {
+  return {
+    kind: 'tracker_unreachable', key, since: nowIso, message: stripCommandHint(message),
+    remedy: { action: 'none', ...(route ? { route } : {}) },
+    blocks: route ? { scope: 'route', route } : { scope: 'ship' },
+  };
+}
+
+export function sandboxCacheItem(key: string, message: string, failedAt: string): ShipAttentionItem {
+  return { kind: 'sandbox_cache', key, message, since: failedAt, lastFailedAt: failedAt, remedy: { action: 'none' } };
+}
+
+/** A merge that failed for a reason that is not a conflict (CREW-2954): the ship's, so releases for the repo wait. */
+export function releaseMergeFailedItem(scope: string, repo: string | undefined, message: string, nowIso = new Date().toISOString()): ShipAttentionItem {
+  const at = repo ? { repo } : {};
+  return {
+    kind: 'release_merge_failed', key: `release_merge_failed:${scope}`, since: nowIso, message: stripCommandHint(message),
+    remedy: { action: 'none', ...at }, blocks: { scope: 'release', ...at },
+  };
+}
+
+export function ciRunFailedItem(
+  key: string, message: string, ci: NonNullable<ShipAttentionItem['ci']>, nowIso = new Date().toISOString(),
+): ShipAttentionItem {
+  return {
+    kind: 'ci_run_failed', key, since: nowIso, message, ci,
+    remedy: { action: 'none', repo: ci.repo },
+    ...(ci.blocking ? { blocks: { scope: 'release' as const, repo: ci.repo } } : {}),
+  };
+}
 
 /** Adds `item`, or refreshes the message of the same key while keeping its original `since`. */
 export function upsert(items: ShipAttentionItem[], item: ShipAttentionItem): ShipAttentionItem[] {
@@ -112,7 +227,9 @@ export function staleRelease(
   return {
     kind: 'release_stale',
     key: 'release_stale',
-    message: `This ship has not run a release cycle for ${minutes} minute${minutes === 1 ? '' : 's'} — check its release timer`,
+    message: `This ship has not run a release cycle for ${minutes} minute${minutes === 1 ? '' : 's'}`,
+    remedy: { action: 'install_scheduler', detail: 'check its release timer (`crew install` writes it)' },
+    blocks: { scope: 'release' },
     since: new Date(lastRunMs + limitMs).toISOString(),
   };
 }
@@ -142,16 +259,20 @@ export function baseAttention(
     return {
       raise: {
         kind: 'base_stale', key: baseStaleKey(repo), since: nowIso,
-        message: `${repo}: the primary checkout is out of date, so agent briefs read its old .crew.yaml and hooks — ${outcome.detail}. No ticket is stopped; commit, stash or move what holds it back (or return to ${base}), then run \`crew sync\``,
+        message: `${repo}: the primary checkout is out of date, so agent briefs read its old .crew.yaml and hooks — ${outcome.detail}. No ticket is stopped`,
+        remedy: { action: 'none', repo, detail: `commit, stash or move what holds it back (or return to ${base}), then run \`crew sync\`` },
       },
     };
   }
   if (baseBranchUnsafe(outcome)) {
+    const unsafe = splitUnsafeBase(describeUnsafeBase(outcome, remote, base));
     return {
       clear: [baseStaleKey(repo)],
       raise: {
         kind: 'base_unsafe', key: baseUnsafeKey(repo), since: nowIso,
-        message: `${repo}: no worktree can be cut until the primary checkout's ${base} is reconciled — ${describeUnsafeBase(outcome, remote, base)}. Resumes automatically once it is level with ${remote}/${base}`,
+        message: `${repo}: no worktree can be cut until the primary checkout's ${base} is reconciled — ${unsafe.message}. Resumes automatically once it is level with ${remote}/${base}`,
+        remedy: { action: 'none', repo, ...(unsafe.hint ? { detail: unsafe.hint } : {}) },
+        blocks: { scope: 'route', repo },
       },
     };
   }
@@ -168,10 +289,12 @@ export const seatKeyUnreadableKey = (route: string, seat: string): string => `se
  * writes to the ship's identity with nothing saying so. Cleared once the seat's
  * key resolves again.
  */
-export function seatKeyUnreadableItem(route: string, seat: string, storeError: string, nowIso = new Date().toISOString()): ShipAttentionItem {
+export function seatKeyUnreadableItem(route: string, seat: string, storeError: string, nowIso = new Date().toISOString(), routeName = route): ShipAttentionItem {
   return {
     kind: 'seat_key_unreadable', key: seatKeyUnreadableKey(route, seat), since: nowIso,
-    message: `${route}: the ${seat} seat's agent key cannot be read (${storeError}) — its runs are refused until the key store is readable. Resumes automatically once it is; \`crew doctor\` names the store in use`,
+    message: `${route}: the ${seat} seat's agent key cannot be read (${stripCommandHint(storeError)}) — its runs are refused until the key store is readable. Resumes automatically once it is`,
+    remedy: { action: 'none', route: routeName, role: seat, detail: '`crew doctor` names the key store in use' },
+    blocks: seatBlocks(routeName, seat),
   };
 }
 
@@ -188,12 +311,16 @@ export function repoContractRefusedItem(repo: string, detail: string, nowIso = n
   if (detail.includes(NEWER_CONTRACT_PHRASE)) {
     return {
       kind: 'repo_contract_refused', key: repoContractRefusedKey(repo), since: nowIso,
-      message: `${repo}: this crew is older than its repo contract needs and the repository is skipped — ${detail}. Upgrade crew to resume; \`crew doctor\` names the versions`,
+      message: `${repo}: this crew is older than its repo contract needs and the repository is skipped — ${stripCommandHint(detail)}`,
+      remedy: { action: 'none', repo, detail: 'upgrade crew to resume; `crew doctor` names the versions' },
+      blocks: { scope: 'route', repo },
     };
   }
   return {
     kind: 'repo_contract_refused', key: repoContractRefusedKey(repo), since: nowIso,
-    message: `${repo}: its repo contract is refused and the repository is skipped — ${detail}. Resumes automatically once the file is valid on its base; \`crew doctor\` names the problem`,
+    message: `${repo}: its repo contract is refused and the repository is skipped — ${stripCommandHint(detail)}. Resumes automatically once the file is valid on its base`,
+    remedy: { action: 'none', repo, detail: 'fix the file; `crew doctor` names the problem' },
+    blocks: { scope: 'route', repo },
   };
 }
 
@@ -209,6 +336,7 @@ export function repoContractNewerItem(repo: string, note: NewerContractNote, now
   return {
     kind: 'repo_contract_newer', key: repoContractNewerKey(repo), since: nowIso,
     message: `${repo}: ${newerContractSummary(note)}; the repository is still served`,
+    remedy: { action: 'none', repo },
   };
 }
 
@@ -225,6 +353,8 @@ export function repoPlatformUnreleasableItem(repo: string, detail: string, nowIs
   return {
     kind: 'repo_platform_unreleasable', key: repoPlatformUnreleasableKey(repo), since: nowIso,
     message: `${detail}. Resumes automatically once a ship that satisfies the platform serves the route or a verified branch changes it`,
+    remedy: { action: 'none', repo },
+    blocks: { scope: 'release', repo },
   };
 }
 
@@ -246,6 +376,11 @@ export function releaseLockMissingItem(
   return {
     kind: 'release_lock_missing', key: releaseLockMissingKey(`${route}/${repo}`), since: nowIso, route, repo, cause,
     message: `${route}: releases for ${repo} are not running — its release lock row is missing and could not be created, because ${why}. Resumes automatically once the row exists or can be created`,
+    remedy: cause === 'forbidden'
+      ? { action: 'needs_admin', route, repo, detail: "give this ship's key write access to the workspace's Locks table" }
+      // Crew's own create failed; `crew connect` provisions the same row.
+      : { action: 'reconnect', route, repo },
+    blocks: { scope: 'release', route, repo },
   };
 }
 
@@ -270,7 +405,11 @@ export function agentLogRefusedItem(route: string, role: string, status: number,
   const what = request ? request.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, (id) => id.slice(0, 8)) : 'the report';
   return {
     kind: 'agent_log_refused', key: agentLogRefusedKey(route), since: nowIso,
-    message: `${route}: the tracker refused ${what} (${status}) for the ${role} seat — runs and ticket spend are not being recorded; update crew if a newer version exists, otherwise report this`,
+    message: `${route}: the tracker refused ${what} (${status}) for the ${role} seat — runs and ticket spend are not being recorded`,
+    // 401: the key is no longer accepted. 403: it is, but may not write. Anything else is the report itself.
+    remedy: status === 401 ? { action: 'sign_in', route, role }
+      : status === 403 ? { action: 'needs_admin', route, role, detail: "give this ship's key write access to the workspace's Agent Log" }
+      : { action: 'none', route, role, detail: 'update crew if a newer version exists, otherwise report this' },
   };
 }
 
@@ -280,7 +419,8 @@ export const listTruncatedKey = (route: string, what: string): string => `list_t
 export function listTruncatedItem(route: string, what: string, limit: number, nowIso = new Date().toISOString()): ShipAttentionItem {
   return {
     kind: 'list_truncated', key: listTruncatedKey(route, what), since: nowIso,
-    message: `${route}: the ${what} list came back full at ${limit} rows and may be missing more — decisions made from it can skip tickets; report this`,
+    message: `${route}: the ${what} list came back full at ${limit} rows and may be missing more — decisions made from it can skip tickets`,
+    remedy: { action: 'none', route, detail: 'report this' },
   };
 }
 
@@ -293,6 +433,8 @@ export function workspaceAllowanceItem(route: string, role: string, nowIso = new
   return {
     kind: 'workspace_allowance', key: workspaceAllowanceKey(role), since: nowIso,
     message: `${route}: the ${role} seat is paused — the workspace is past its AI allowance; it resumes on its own once the limit is raised`,
+    remedy: { action: 'needs_admin', route, role, detail: "raise the workspace's AI allowance" },
+    blocks: seatBlocks(route, role),
   };
 }
 
@@ -318,6 +460,8 @@ export function diskAttention(
     raise: {
       kind: 'disk_low', key: diskLowKey(repo), since: nowIso,
       message: `${repo}: only ${gib(freeBytes)} GiB free beside the checkout (need ${gib(thresholdBytes)}) — no worktree can be set up until space is freed. Resumes automatically once there is room`,
+      remedy: { action: 'none', repo, detail: 'free disk space beside the checkout' },
+      blocks: { scope: 'route', repo },
     },
   };
 }
@@ -379,7 +523,7 @@ export function repoStopFor(items: ShipAttentionItem[], route: Route): (t: { rep
       const h = parseHookMissing(i.key, route.route);
       if (h?.hook === 'setup') repo = h.repo;
     }
-    if (repo && !stops.has(repo)) stops.set(repo, i.message);
+    if (repo && !stops.has(repo)) stops.set(repo, withHint(i.message, i.remedy));
   }
   if (stops.size === 0) return () => null;
   return (t) => {
@@ -393,7 +537,12 @@ export const DOCKER_DAEMON_KEY = 'docker_missing:daemon';
 export const DOCKER_REMEDY = 'start the Docker daemon (on macOS open Docker Desktop and add it to login items)';
 
 export function dockerDaemonItem(nowIso = new Date().toISOString()): ShipAttentionItem {
-  return { kind: 'docker_missing', key: DOCKER_DAEMON_KEY, since: nowIso, message: `the Docker daemon does not answer; ${DOCKER_REMEDY}. Sandbox image builds and Host Passengers containers wait; relay tunnels stay up for control` };
+  return {
+    kind: 'docker_missing', key: DOCKER_DAEMON_KEY, since: nowIso,
+    message: 'the Docker daemon does not answer. Sandbox image builds and Host Passengers containers wait; relay tunnels stay up for control',
+    remedy: { action: 'none', tool: 'docker', detail: DOCKER_REMEDY },
+    blocks: { scope: 'ship' },
+  };
 }
 
 /**
@@ -519,7 +668,8 @@ export function noteHeldWorktree(
   const n = h.ticket.replace(/^\D+/, '');
   const item: ShipAttentionItem = {
     kind: 'worktree_held', key, since: held.firstSeenAt, held,
-    message: `${h.repo}: worktree ${h.path} for ${h.ticket} (${h.status}) is not swept: ${h.reason}. Fix by hand: \`crew drop ${n}\`, or commit/push or discard what is in it`,
+    message: `${h.repo}: worktree ${h.path} for ${h.ticket} (${h.status}) is not swept: ${h.reason}`,
+    remedy: { action: 'none', repo: h.repo, detail: `fix by hand: \`crew drop ${n}\`, or commit/push or discard what is in it` },
   };
   if (!existing || existing.reason !== h.reason || warn) store.persist(upsert(previous, item));
   return warn;
@@ -566,13 +716,13 @@ export function reconcileHeldWorktrees(
  */
 export function openShipAttention(state: State, nowMs = Date.now()): ShipAttentionItem[] {
   const stale = state.releaseInProgress() ? null : staleRelease(state.releaseHeartbeat().at(), nowMs);
-  const stored = state.shipAttention().previous();
+  const stored = state.shipAttention().previous().map(normalizeItem);
   return stale ? [...stored, stale] : stored;
 }
 
 /** The sweep event a client announces: `attention: ['ship:<kind>']`, no ticket, no url. */
 export function announce(emit: Emitter, item: ShipAttentionItem): void {
-  emit.warn(item.message, {
+  emit.warn(withHint(item.message, item.remedy), {
     step: 'sweep',
     data: { attention: [`ship:${item.kind}`], title: item.message },
   });
@@ -597,7 +747,7 @@ export async function raiseShipAttention(o: RaiseOptions, item: ShipAttentionIte
   if (transitions(previous, next).length === 0 && !changed) return false;
   announce(o.emit, item);
   if (o.route && o.ship) {
-    await notify(o.route, o.ship, { level: 'warn', headline: item.message }, o.emit);
+    await notify(o.route, o.ship, { level: 'warn', headline: withHint(item.message, item.remedy) }, o.emit);
   }
   return true;
 }

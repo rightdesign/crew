@@ -36,6 +36,8 @@
  * actually comes up.
  */
 
+import type { Remedy } from './remedy.ts';
+import type { ShipAttentionItem } from './ship-attention.ts';
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync, readdirSync } from 'node:fs';
 import { randomInt } from 'node:crypto';
@@ -409,7 +411,18 @@ export const CONTROL_RETRY_MS = 60 * 60 * 1000;
 export const RELAY_CONTROL_UNSUPPORTED_KEY = 'relay_control_unsupported';
 
 export function relayControlUnsupportedMessage(workspaceId: string): string {
-  return `the relay refused the control-path forward for workspace ${workspaceId}, so the passengers tunnel runs without the control API (remote ship transport and periscopes will not reach this ship); the relay is too old for \`-path-control\` (crew-relay 0.2.0+) — deploy it with scripts/deploy-relay.sh`;
+  return `the relay refused the control-path forward for workspace ${workspaceId}, so the passengers tunnel runs without the control API (remote ship transport and periscopes will not reach this ship); the relay is too old for \`-path-control\``;
+}
+
+export const RELAY_CONTROL_REMEDY: Remedy = {
+  action: 'needs_admin', detail: 'deploy crew-relay 0.2.0 or later (scripts/deploy-relay.sh in the crew-relay repository)',
+};
+
+export function relayControlUnsupportedItem(workspaceId: string, nowIso = new Date().toISOString()): ShipAttentionItem {
+  return {
+    kind: RELAY_CONTROL_UNSUPPORTED_KEY, key: `${RELAY_CONTROL_UNSUPPORTED_KEY}:${workspaceId}`, since: nowIso,
+    message: relayControlUnsupportedMessage(workspaceId), remedy: RELAY_CONTROL_REMEDY,
+  };
 }
 
 /** Workspaces whose tunnel currently runs without the control forward because the relay refused it. */
@@ -536,7 +549,19 @@ function readAllPersistedWorkspaceIds(stateDir: string): string[] {
 export const TUNNEL_REJECTED_KEY = 'tunnel_rejected';
 
 export function tunnelRejectedMessage(workspaceId: string, quickExits: number): string {
-  return `the relay tunnel for workspace ${workspaceId} exited before settling on ${quickExits} consecutive cycles, which is how a refused claim looks (the relay logs "slug already owned by another workspace/ssh key") — rotate the slug with \`crew rotate-passenger-url\` or check the relay journal. If the relay logged no rejection, a Linux passengers unit without KillMode=process kills the tunnel when the sync exits: run \`crew install\`, and see \`crew doctor\``;
+  return `the relay tunnel for workspace ${workspaceId} exited before settling on ${quickExits} consecutive cycles, which is how a refused claim looks (the relay logs "slug already owned by another workspace/ssh key")`;
+}
+
+export const TUNNEL_REJECTED_REMEDY: Remedy = {
+  action: 'none',
+  detail: 'rotate the slug with `crew rotate-passenger-url` or check the relay journal. If the relay logged no rejection, a Linux passengers unit without KillMode=process kills the tunnel when the sync exits: run `crew install`, and see `crew doctor`',
+};
+
+export function tunnelRejectedItem(workspaceId: string, quickExits: number, nowIso = new Date().toISOString()): ShipAttentionItem {
+  return {
+    kind: TUNNEL_REJECTED_KEY, key: `${TUNNEL_REJECTED_KEY}:${workspaceId}`, since: nowIso,
+    message: tunnelRejectedMessage(workspaceId, quickExits), remedy: TUNNEL_REJECTED_REMEDY,
+  };
 }
 
 /**

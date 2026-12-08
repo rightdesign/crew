@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { withHint, remedyHint } from '../src/remedy.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -43,7 +44,7 @@ test('a startup failure raises the attention item and one error event, then clea
   assert.equal(open.length, 1);
   assert.equal(open[0]!.key, DAEMON_START_FAILED_KEY);
   assert.match(open[0]!.message, /two enabled routes, none named/);
-  assert.match(open[0]!.message, /Name a route/);
+  assert.match(withHint(open[0]!.message, open[0]!.remedy), /Name a route/);
   assert.match(open[0]!.message, /crew\.scheduler\.log/);
   assert.deepEqual(slept, [START_FAILURE_BACKOFF_MS, START_FAILURE_BACKOFF_MS]);
 

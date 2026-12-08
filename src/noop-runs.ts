@@ -16,6 +16,7 @@
  * so a daemon restart does not forget a ticket it was backing off from.
  */
 
+import { stripCommandHint } from './remedy.ts';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { calloutHeader } from './callout.ts';
@@ -113,6 +114,10 @@ export function noopAttentionMessage(tag: string, role: string, count: number, n
     (lastComment ? `. Its last comment: ${lastComment.slice(0, 300)}` : '');
 }
 
+export function noopRunsItem(key: string, message: string, nowIso = new Date().toISOString()): ShipAttentionItem {
+  return { kind: 'noop_runs', key, since: nowIso, message: stripCommandHint(message), remedy: { action: 'none' } };
+}
+
 export function noopParkStoppedNote(count: number): string {
   return `${NOOP_BOUNCED_MARKER}\n\n${count} consecutive runs started on the latest reply to this parked ticket changed nothing, so the crew stopped starting more. ` +
     'The ticket stays where it is. To have it picked up again, reply again in a comment.';
@@ -188,10 +193,7 @@ export async function settleParkRun(o: ParkRunOptions, reply: string): Promise<N
   const verdict = recordNoopRun(o.stateDir, o.ticketId, o.repeats, o.now, reply);
   if (!verdict.bounce) {
     const tag = o.before.issue_tag ?? o.before.issue_id;
-    await o.raise({
-      kind: 'noop_runs', key, since: new Date().toISOString(),
-      message: noopAttentionMessage(tag, o.role, verdict.count, verdict.nextAt, null),
-    });
+    await o.raise(noopRunsItem(key, noopAttentionMessage(tag, o.role, verdict.count, verdict.nextAt, null)));
     return 'backoff';
   }
   if (o.memberId) await o.tracker.postEvent(o.ticketId, noopParkStoppedNote(verdict.count), o.memberId, 'noop_bounced').catch(() => undefined);
@@ -236,10 +238,7 @@ export async function settleNoopRun(o: SettleNoopOptions): Promise<NoopSettlemen
     last = mine.at(-1)?.body ?? null;
   } catch { /* the item and comment go without the agent's words */ }
   if (!verdict.bounce) {
-    await o.raise({
-      kind: 'noop_runs', key: noopRunsKey(o.before.issue_id), since: new Date().toISOString(),
-      message: noopAttentionMessage(tag, o.role, verdict.count, verdict.nextAt, last, Boolean(after.needs_planning)),
-    });
+    await o.raise(noopRunsItem(noopRunsKey(o.before.issue_id), noopAttentionMessage(tag, o.role, verdict.count, verdict.nextAt, last, Boolean(after.needs_planning))));
     return 'backoff';
   }
   const affinity = await o.tracker.claimAffinity();

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { withHint, remedyHint } from '../src/remedy.ts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, realpathSync, existsSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs';
@@ -261,7 +262,7 @@ test('a refused worktree warns once, stays an open item, and clears when it disa
   assert.equal(open.length, 1);
   assert.equal(open[0]!.held!.ticket, 'ISSUE-90021');
   assert.equal(open[0]!.held!.reason, 'uncommitted changes');
-  assert.match(open[0]!.message, /crew drop 90021/);
+  assert.match(withHint(open[0]!.message, open[0]!.remedy), /crew drop 90021/);
 
   // Still refused: reconcile keeps it.
   reconcileHeldWorktrees(state, 'proj', log, new Set([wtPath]));

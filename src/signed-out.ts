@@ -38,15 +38,23 @@ export const SIGNED_OUT_REMEDY: Record<AuthMode, string> = {
   login: 'run `claude` in a terminal on this Mac and `/login`',
 };
 
-/** The sentence a ship-attention item, `crew doctor` and `crew selftest` all share. */
+const signedOutCondition = (toolchain: string): string => `toolchain ${toolchain} is signed out — its runs end at the harness's sign-out error`;
+
+/** The condition with its fix, for a run's error and `crew selftest`; an attention item carries the two apart. */
 export function signedOutMessage(toolchain: string, mode: AuthMode): string {
-  return `toolchain ${toolchain} is signed out — its runs end at the harness's sign-out error. To fix: ${SIGNED_OUT_REMEDY[mode]}`;
+  return `${signedOutCondition(toolchain)}. To fix: ${SIGNED_OUT_REMEDY[mode]}`;
 }
 
 export const signedOutKey = (toolchain: string): string => `signed_out:${toolchain}`;
 
-export function signedOutItem(toolchain: string, mode: AuthMode, nowIso = new Date().toISOString()): ShipAttentionItem {
-  return { kind: 'signed_out', key: signedOutKey(toolchain), since: nowIso, message: signedOutMessage(toolchain, mode) };
+export function signedOutItem(
+  toolchain: string, mode: AuthMode, nowIso = new Date().toISOString(), where: { route?: string; role?: string } = {},
+): ShipAttentionItem {
+  return {
+    kind: 'signed_out', key: signedOutKey(toolchain), since: nowIso, message: signedOutCondition(toolchain),
+    remedy: { action: 'vendor_login', toolchain, ...where, detail: SIGNED_OUT_REMEDY[mode] },
+    blocks: { scope: 'seat', ...where },
+  };
 }
 
 const textOf = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v ?? ''));

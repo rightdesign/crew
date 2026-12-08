@@ -1,5 +1,6 @@
 import type { ShipAttentionItem } from './ship-attention.ts';
-import { hookCommand, DOCKER_DAEMON_KEY, DOCKER_REMEDY } from './ship-attention.ts';
+import { stripCommandHint, remedyHint, type Blocks, type Remedy } from './remedy.ts';
+import { hookCommand, hookBlocks, normalizeItem, splitUnsafeBase, DOCKER_DAEMON_KEY, DOCKER_REMEDY } from './ship-attention.ts';
 import { formatRowDifference, formatRowProblem, type RepoRowDifference, type RepoRowProblem } from './repo-row-settings.ts';
 import type { StyleGuideFailure } from './style-guide.ts';
 
@@ -19,9 +20,14 @@ export interface DoctorProblem {
   kind: string;
   route?: string;
   repo?: string;
-  /** crew's full text for the finding, unwrapped and untruncated. */
+  /** The condition, unwrapped and untruncated; what to do about it is `remedy` (CREW-4035). */
   message: string;
-  remedy?: string;
+  /** What would resolve it; the per-kind assignment is in `docs/remedies.md`. */
+  remedy: Remedy;
+  /** The terminal hint as one string, for a client that predates the structured `remedy`. Remove after one release. */
+  remedyText?: string;
+  /** What is stopped while the problem stands; absent when nothing is. */
+  blocks?: Blocks;
   /** `hook_missing` only: which hook, and the binary it runs. */
   hook?: 'setup' | 'test' | 'build' | 'deploy' | 'intel' | 'map';
   command?: string;
@@ -38,6 +44,12 @@ export interface DoctorFindings {
 }
 
 const HOOK_NAMES = ['setup', 'test', 'build', 'deploy'] as const;
+
+/** A problem as `crew doctor --json` emits it: no command instruction in the message, and `remedyText` filled in. */
+export function finishProblem(p: DoctorProblem): DoctorProblem {
+  const hint = remedyHint(p.remedy);
+  return { ...p, message: stripCommandHint(p.message), ...(hint ? { remedyText: hint } : {}) };
+}
 
 /** Findings for one repository: its checkout, release-readiness notes, base branch and hook commands. */
 export function repoFindings(o: {
@@ -66,32 +78,36 @@ export function repoFindings(o: {
   const problems: DoctorProblem[] = [];
   let passed = 0;
   const at = { route: o.route, repo: o.repo };
-  for (const n of o.notes) problems.push({ severity: 'note', kind: 'release_note', ...at, message: n });
+  const none = (detail?: string): Remedy => ({ action: 'none', ...at, ...(detail ? { detail } : {}) });
+  const repoStopped: Blocks = { scope: 'route', ...at };
+  for (const n of o.notes) problems.push({ severity: 'note', kind: 'release_note', ...at, message: n, remedy: none() });
   if (o.notes.length === 0) passed++;
-  for (const p of o.rowProblems ?? []) problems.push({ severity: 'note', kind: 'repo_row_setting', ...at, message: formatRowProblem(o.repo, p) });
+  for (const p of o.rowProblems ?? []) problems.push({ severity: 'note', kind: 'repo_row_setting', ...at, message: formatRowProblem(o.repo, p), remedy: none() });
   for (const d of o.rowDifferences ?? []) {
-    problems.push({ severity: 'note', kind: 'repo_row_overridden', ...at, message: formatRowDifference(o.repo, d), setting: d.setting, appValue: d.appValue, fileValue: d.fileValue });
+    problems.push({ severity: 'note', kind: 'repo_row_overridden', ...at, message: formatRowDifference(o.repo, d), setting: d.setting, appValue: d.appValue, fileValue: d.fileValue, remedy: none() });
   }
   if (o.base.skipRest) {
     problems.push({
       severity: 'blocker', kind: 'repo_missing_checkout', ...at, message: `${o.repo}: ${o.base.message}`,
-      remedy: `clone ${o.repo} to ${o.dir}, or correct its path in crew.yaml`,
+      remedy: none(`clone ${o.repo} to ${o.dir}, or correct its path in crew.yaml`), blocks: repoStopped,
     });
     return { problems, passed };
   }
   passed++;
   if (o.base.failed) {
-    problems.push({ severity: 'blocker', kind: 'base_unsafe', ...at, message: `${o.repo}: ${o.base.message}` });
+    const unsafe = splitUnsafeBase(o.base.message);
+    problems.push({ severity: 'blocker', kind: 'base_unsafe', ...at, message: `${o.repo}: ${unsafe.message}`, remedy: none(unsafe.hint), blocks: repoStopped });
   } else if (o.base.message) passed++;
   for (const g of o.sandboxGaps ?? []) {
-    problems.push({ severity: 'attention', kind: 'hook_missing', ...at, hook: g.hook as (typeof HOOK_NAMES)[number], command: g.command, message: g.message, remedy: g.remedy });
+    problems.push({ severity: 'attention', kind: 'hook_missing', ...at, hook: g.hook as (typeof HOOK_NAMES)[number], command: g.command, message: g.message, remedy: none(g.remedy), blocks: hookBlocks(g.hook, o.route, o.repo) });
   }
   if (o.sandboxStoreProblem !== undefined) {
     if (o.sandboxStoreProblem === null) passed++;
     else problems.push({
       severity: 'attention', kind: 'sandbox_store_unwritable', ...at,
       message: `${o.route}/${o.repo}: the pnpm store in its sandbox image cannot be written, so every offline \`pnpm install\` in a run fails (${o.sandboxStoreProblem})`,
-      remedy: `rebuild the image with \`crew sandbox build ${o.repo}\`; the store at /opt/crew/pnpm-store must be owned by the sandbox user`,
+      remedy: none(`rebuild the image with \`crew sandbox build ${o.repo}\`; the store at /opt/crew/pnpm-store must be owned by the sandbox user`),
+      blocks: repoStopped,
     });
   }
   for (const hook of o.sandboxGaps ? [] : HOOK_NAMES) {
@@ -101,8 +117,8 @@ export function repoFindings(o: {
     if (o.onPath(command)) { passed++; continue; }
     problems.push({
       severity: 'attention', kind: 'hook_missing', ...at, hook, command,
-      message: `${o.route}/${o.repo}: the ${hook} hook runs \`${command}\`, which is not on the scheduler PATH — add its directory to ship.extraPath in crew.yaml`,
-      remedy: 'add the directory holding it to ship.extraPath in crew.yaml',
+      message: `${o.route}/${o.repo}: the ${hook} hook runs \`${command}\`, which is not on the scheduler PATH`,
+      remedy: { action: 'locate_tool', ...at, tool: command }, blocks: hookBlocks(hook, o.route, o.repo),
     });
   }
   if (o.mapFile) {
@@ -110,7 +126,7 @@ export function repoFindings(o: {
       problems.push({
         severity: 'attention', kind: 'map_file_missing', ...at, hook: 'map',
         message: `${o.route}/${o.repo}: hooks.map names ${o.mapFile.path}, which is not in the checkout, so briefs carry no repository map`,
-        remedy: `commit ${o.mapFile.path}, or correct hooks.map in the repository's .crew.yaml`,
+        remedy: none(`commit ${o.mapFile.path}, or correct hooks.map in the repository's .crew.yaml`),
       });
     } else passed++;
   }
@@ -119,7 +135,7 @@ export function repoFindings(o: {
       problems.push({
         severity: 'attention', kind: 'intel_hook_syntax', ...at, hook: 'intel',
         message: `${o.route}/${o.repo}: the intel hook fails its syntax check, so no symbol service will start: ${(o.intelSyntax.message ?? '').split('\n')[0]}`,
-        remedy: 'fix hooks.intel in the repository\'s .crew.yaml (`crew repos check` prints the full error)',
+        remedy: none('fix hooks.intel in the repository\'s .crew.yaml (`crew repos check` prints the full error)'),
       });
     } else passed++;
   }
@@ -128,7 +144,10 @@ export function repoFindings(o: {
       problems.push({
         severity: 'attention', kind: 'intel_prerequisite_missing', ...at, hook: 'intel',
         message: `${o.route}/${o.repo}: hooks.intel is \`${o.intelFlavor.name}\`, but ${o.intelFlavor.missing.join(' and ')} is not on the scheduler PATH, so no symbol service will start`,
-        remedy: `install it (${o.intelFlavor.missing.join('; ')}) or add its directory to ship.extraPath in crew.yaml`,
+        remedy: {
+          action: 'locate_tool', ...at, tool: o.intelFlavor.missing[0]!.split(' ')[0]!,
+          detail: `install it (${o.intelFlavor.missing.join('; ')}) or add its directory to ship.extraPath in crew.yaml`,
+        },
       });
     } else passed++;
   }
@@ -140,7 +159,7 @@ export function styleGuideProblems(route: string, failures: StyleGuideFailure[])
   return failures.map((f) => ({
     severity: 'attention', kind: 'style_guide_build_failed', route,
     message: `${route}: the style guide "${f.name}" could not be assembled (${f.at}): ${f.message}. Seats keep reading the previous document, if there is one`,
-    remedy: 'check that crew can read the style guide tables; the next run on a repository that follows the guide tries again',
+    remedy: { action: 'none', route, detail: 'check that crew can read the style guide tables; the next run on a repository that follows the guide tries again' },
   }));
 }
 
@@ -153,7 +172,8 @@ export function dockerDaemonFinding(o: { needed: boolean; up: boolean }): Doctor
   return {
     severity: 'blocker', kind: 'docker_daemon_down',
     message: 'the Docker daemon does not answer `docker info`; Host Passengers containers, sandbox image builds and anything the relay reaches through them cannot work',
-    remedy: DOCKER_REMEDY,
+    remedy: { action: 'none', tool: 'docker', detail: DOCKER_REMEDY },
+    blocks: { scope: 'ship' },
   };
 }
 
@@ -162,7 +182,10 @@ export function deadTunnelFindings(dead: Array<{ workspaceId: string; pid: numbe
   return dead.map((t) => ({
     severity: 'attention' as const, kind: 'tunnel_dead',
     message: `the relay tunnel for workspace ${t.workspaceId} is recorded as connected but its process ${t.pid} is gone`,
-    remedy: dockerDown ? `run \`crew passengers\` to reopen it (control returns even while Docker is down); also: ${DOCKER_REMEDY}` : 'run `crew passengers` to reopen it',
+    remedy: {
+      action: 'none' as const,
+      detail: dockerDown ? `run \`crew passengers\` to reopen it (control returns even while Docker is down); also: ${DOCKER_REMEDY}` : 'run `crew passengers` to reopen it',
+    },
   }));
 }
 
@@ -177,7 +200,8 @@ export function attentionProblems(items: ShipAttentionItem[], already: DoctorPro
   if (already.some((p) => p.kind === 'docker_daemon_down')) seen.add(DOCKER_DAEMON_KEY);
   return items
     .filter((i) => !seen.has(i.key) && i.kind !== 'seat_missing') // seat_missing is its own blocker finding (CREW-3449)
-    .map((i) => ({ severity: 'attention' as const, kind: i.kind, message: i.message }));
+    .map(normalizeItem)
+    .map((i) => ({ severity: 'attention' as const, kind: i.kind, message: i.message, remedy: i.remedy, ...(i.blocks ? { blocks: i.blocks } : {}) }));
 }
 
 /**
@@ -190,7 +214,8 @@ export function noProjectsFinding(route: string, projectCount: number): DoctorPr
   return {
     severity: 'attention', kind: 'no_projects', route,
     message: `route ${route}: the tracker has no Projects row, so no ticket can be worked and a new Repos row has no project to belong to`,
-    remedy: NO_PROJECTS_REMEDY,
+    remedy: { action: 'none', route, detail: NO_PROJECTS_REMEDY },
+    blocks: { scope: 'route', route },
   };
 }
 
@@ -217,6 +242,6 @@ export function unworkedProjectFindings(o: {
     .map((p) => ({
       severity: 'note' as const, kind: 'project_unworked', route: o.route,
       message: `route ${o.route}: project ${p.name ?? p.id} has open tickets but no seat is assigned to it (every seat is restricted to other projects)`,
-      remedy: `add ${p.name ?? p.id} to a seat's Projects, or clear a seat's Projects to let it work every project`,
+      remedy: { action: 'none' as const, route: o.route, detail: `add ${p.name ?? p.id} to a seat's Projects, or clear a seat's Projects to let it work every project` },
     }));
 }

@@ -18,6 +18,7 @@ export const CREW_OUTDATED_KEY = 'crew_outdated';
 
 export { parseVersion, compareVersions } from './version-compare.ts';
 import { compareVersions } from './version-compare.ts';
+import { withHint } from './remedy.ts';
 
 /** True only when both parse and `have` is below `floor`; an unreadable floor never stops a ship. */
 export function belowFloor(have: string, floor: string | null | undefined): boolean {
@@ -29,8 +30,9 @@ export function belowFloor(have: string, floor: string | null | undefined): bool
 export function outdatedItem(have: string, floor: string, nowIso = new Date().toISOString()): ShipAttentionItem {
   return {
     kind: 'crew_outdated', key: CREW_OUTDATED_KEY, since: nowIso,
-    message: `crew ${have} is below this workspace's minimum ${floor} — no ticket will be picked until it is updated ` +
-      '(the Crew app updates it, or `npm install -g @tablation/crew`). Resumes automatically once the version satisfies the floor',
+    message: `crew ${have} is below this workspace's minimum ${floor} — no ticket will be picked until it is updated. Resumes automatically once the version satisfies the floor`,
+    remedy: { action: 'none', detail: 'update crew: the Crew app updates it, or `npm install -g @tablation/crew`' },
+    blocks: { scope: 'ship' },
   };
 }
 
@@ -75,14 +77,15 @@ export async function checkCrewFloor(
   if (belowFloor(have, floor)) {
     const item = outdatedItem(have, floor!);
     await raiseShipAttention(o, item);
-    return item.message;
+    return withHint(item.message, item.remedy);
   }
   clearShipAttention(o.state, CREW_OUTDATED_KEY);
   return null;
 }
 
 function openOutdated(state: RaiseOptions['state']): string | null {
-  return state.shipAttention().previous().find((i) => i.key === CREW_OUTDATED_KEY)?.message ?? null;
+  const item = state.shipAttention().previous().find((i) => i.key === CREW_OUTDATED_KEY);
+  return item ? withHint(item.message, item.remedy) : null;
 }
 
 /** A 426 from a write: the floor was raised while this process ran. */

@@ -15,6 +15,7 @@
 import { TablationApiError } from '@tablation/client';
 import { ROLE_NAMES, routeSlug, type RoleName, type Route } from './config.ts';
 import type { DoctorProblem } from './doctor-problems.ts';
+import { seatBlocks } from './ship-attention.ts';
 import type { ShipAttentionItem } from './ship-attention.ts';
 
 export type SeatPresence = 'present' | 'missing' | 'unknown';
@@ -58,11 +59,16 @@ export async function probeSeats(route: Route, read: CrewRowReader): Promise<Sea
 export const seatMissingKey = (route: string, role: string): string => `seat_missing:${route}:${role}`;
 
 export function seatMissingMessage(route: string, role: string): string {
-  return `${route}: the ${role} seat's Crew row no longer exists, so that role is skipped — ${SEAT_MISSING_REMEDY}. Clears automatically once the seat resolves`;
+  return `${route}: the ${role} seat's Crew row no longer exists, so that role is skipped. Clears automatically once the seat resolves`;
 }
 
-export function seatMissingItem(route: string, role: string, nowIso = new Date().toISOString()): ShipAttentionItem {
-  return { kind: 'seat_missing', key: seatMissingKey(route, role), since: nowIso, message: seatMissingMessage(route, role) };
+/** `route` is the key's slug; `routeName` is the route as `crew connect` takes it. */
+export function seatMissingItem(route: string, role: string, nowIso = new Date().toISOString(), routeName = route): ShipAttentionItem {
+  return {
+    kind: 'seat_missing', key: seatMissingKey(route, role), since: nowIso, message: seatMissingMessage(route, role),
+    remedy: { action: 'pick_seat', route: routeName, role },
+    blocks: seatBlocks(routeName, role),
+  };
 }
 
 /**
@@ -75,7 +81,7 @@ export async function reconcileSeatAttention(
 ): Promise<void> {
   const slug = routeSlug(route.route);
   for (const p of probes) {
-    if (p.state === 'missing') await io.raise(seatMissingItem(slug, p.role));
+    if (p.state === 'missing') await io.raise(seatMissingItem(slug, p.role, new Date().toISOString(), route.route));
     else if (p.state === 'present') io.clear(seatMissingKey(slug, p.role));
   }
 }
@@ -97,7 +103,7 @@ export function mergeSeatAttention(open: ShipAttentionItem[], route: Route, prob
   const have = new Set(kept.map((i) => i.key));
   const added = probes
     .filter((p) => p.state === 'missing' && !have.has(seatMissingKey(slug, p.role)))
-    .map((p) => seatMissingItem(slug, p.role, nowIso));
+    .map((p) => seatMissingItem(slug, p.role, nowIso, route.route));
   return [...kept, ...added];
 }
 
@@ -106,6 +112,7 @@ export function seatMissingProblems(route: Route, probes: SeatProbe[]): DoctorPr
   return probes.filter((p) => p.state === 'missing').map((p) => ({
     severity: 'blocker' as const, kind: 'seat_missing', route: route.route,
     message: `route ${route.route}: the ${p.role} seat's Crew row (${p.seatId}) no longer exists, so that role is skipped`,
-    remedy: SEAT_MISSING_REMEDY,
+    remedy: { action: 'pick_seat' as const, route: route.route, role: p.role },
+    blocks: seatBlocks(route.route, p.role),
   }));
 }

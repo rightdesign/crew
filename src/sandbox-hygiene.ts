@@ -156,20 +156,39 @@ export async function checkDisk(
   const pct = `${Math.round(worst.percent)}%`;
   if (verdict === 'stop') {
     clearShipAttention(o.state, DISK_PRESSURE_KEY);
-    await raise({
-      kind: 'disk_full', key: DISK_FULL_KEY, since: nowIso,
-      message: `${worst.path} is ${pct} full — no agent run or sandbox image build starts until it is below ${DISK_RESUME_PERCENT}%. Resumes automatically once space is freed`,
-    });
+    await raise(diskFullItem(worst.path, pct, nowIso));
   } else if (verdict === 'warn') {
     clearShipAttention(o.state, DISK_FULL_KEY);
-    await raise({
-      kind: 'disk_pressure', key: DISK_PRESSURE_KEY, since: nowIso,
-      message: `${worst.path} is ${pct} full — runs stop at ${DISK_STOP_PERCENT}%. Resumes normal reporting once it is below ${DISK_WARN_PERCENT}%`,
-    });
+    await raise(diskPressureItem(worst.path, pct, nowIso));
   } else {
     clearShipAttention(o.state, DISK_FULL_KEY);
     clearShipAttention(o.state, DISK_PRESSURE_KEY);
   }
+}
+
+export function diskFullItem(path: string, pct: string, nowIso: string): ShipAttentionItem {
+  return {
+    kind: 'disk_full', key: DISK_FULL_KEY, since: nowIso,
+    message: `${path} is ${pct} full — no agent run or sandbox image build starts until it is below ${DISK_RESUME_PERCENT}%. Resumes automatically once space is freed`,
+    remedy: { action: 'none', detail: 'free disk space on this machine' },
+    blocks: { scope: 'ship' },
+  };
+}
+
+export function diskPressureItem(path: string, pct: string, nowIso: string): ShipAttentionItem {
+  return {
+    kind: 'disk_pressure', key: DISK_PRESSURE_KEY, since: nowIso,
+    message: `${path} is ${pct} full — runs stop at ${DISK_STOP_PERCENT}%. Resumes normal reporting once it is below ${DISK_WARN_PERCENT}%`,
+    remedy: { action: 'none', detail: 'free disk space on this machine' },
+  };
+}
+
+export function sandboxLeakItem(total: number, latest: number, nowIso: string): ShipAttentionItem {
+  return {
+    kind: 'sandbox_leak', key: SANDBOX_LEAK_KEY, since: nowIso, count: total, lastReapedAt: nowIso,
+    message: `${total} sandbox container(s) with no live run have been removed from this ship (latest: ${latest} just now) — something created them outside a run; see the sandbox_reaped events`,
+    remedy: { action: 'none' },
+  };
 }
 
 /** Records a reap on the ship (cumulative count, last time) and clears the item once the leak has been quiet for an hour. */
@@ -187,11 +206,7 @@ export async function reportReaped(
     });
   }
   const total = (prior?.count ?? 0) + reaped.length;
-  await raiseShipAttention(o, {
-    kind: 'sandbox_leak', key: SANDBOX_LEAK_KEY, since: new Date(nowMs).toISOString(),
-    count: total, lastReapedAt: new Date(nowMs).toISOString(),
-    message: `${total} sandbox container(s) with no live run have been removed from this ship (latest: ${reaped.length} just now) — something created them outside a run; see the sandbox_reaped events`,
-  });
+  await raiseShipAttention(o, sandboxLeakItem(total, reaped.length, new Date(nowMs).toISOString()));
 }
 
 // ---- the real docker / openshell edges ----

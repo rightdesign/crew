@@ -193,7 +193,9 @@ export function repoUnservableItem(
 ): ShipAttentionItem {
   return {
     kind: 'repo_unservable', key: repoUnservableKey(route, issueId), since: nowIso,
-    message: `${route}: ${tag} is skipped — this ship has no checkout for ${repoLabel}. Resumes automatically once the route lists that repository (\`crew repos add\`) or a Repos row for it exists`,
+    message: `${route}: ${tag} is skipped — this ship has no checkout for ${repoLabel}. Resumes automatically once the route lists that repository or a Repos row for it exists`,
+    remedy: { action: 'none', route, repo: repoLabel, detail: 'list the repository with `crew repos add`, or add a Repos row for it' },
+    blocks: { scope: 'route', route, repo: repoLabel },
   };
 }
 

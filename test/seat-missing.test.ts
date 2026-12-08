@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { remedyHint, withHint } from '../src/remedy.ts';
 import assert from 'node:assert/strict';
 import { TablationApiError } from '@tablation/client';
 import type { Route } from '../src/config.ts';
@@ -35,7 +36,7 @@ test('raises one item for a missing seat, ignores unknown, and clears once it re
   const item = open.get(seatMissingKey(slug, 'dev'))!;
   assert.equal(item.kind, 'seat_missing');
   assert.match(item.message, /dev seat/);
-  assert.match(item.message, /crew connect/);
+  assert.match(withHint(item.message, item.remedy), /crew connect issues\/crew/);
   // a read that cannot decide neither raises nor clears
   await reconcileSeatAttention(route, await probeSeats(route, reader({ 'crew-dev': 'net' })), io);
   assert.equal(open.size, 1);
@@ -59,7 +60,7 @@ test('doctor: a blocker per missing seat with the remedy; the attention item is 
   const probes: SeatProbe[] = await probeSeats(route, reader({ 'crew-dev': 404, 'crew-qa': 404 }));
   const problems = seatMissingProblems(route, probes);
   assert.equal(problems.length, 2);
-  assert.ok(problems.every((p) => p.severity === 'blocker' && p.kind === 'seat_missing' && /crew connect/.test(p.remedy ?? '')));
+  assert.ok(problems.every((p) => p.severity === 'blocker' && p.kind === 'seat_missing' && /crew connect/.test(remedyHint(p.remedy) ?? '')));
   const items = mergeSeatAttention([], route, probes);
   assert.deepEqual(attentionProblems(items, problems), []);
 });

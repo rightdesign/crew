@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { remedyHint } from '../src/remedy.ts';
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -107,7 +108,7 @@ test('the no-projects failure carries the stable code and names crew projects ad
 test('doctor reports a tracker with no Projects row, and not one with a row', () => {
   const f = noProjectsFinding('w/p', 0);
   assert.equal(f?.kind, 'no_projects');
-  assert.match(f!.remedy!, /crew projects add/);
+  assert.match(remedyHint(f!.remedy), /crew projects add/);
   assert.equal(noProjectsFinding('w/p', 1), null);
 });
 

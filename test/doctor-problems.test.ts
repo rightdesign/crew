@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { remedyHint } from '../src/remedy.ts';
 import assert from 'node:assert/strict';
 import { repoFindings, attentionProblems } from '../src/doctor-problems.ts';
 
@@ -35,8 +36,8 @@ test('no findings gives an empty list and a pass count', () => {
 test('open attention items are listed once; a hook_missing already found is not repeated', () => {
   const found = repoFindings({ ...base, hooks: { test: 'yarn test' }, onPath: () => false }).problems;
   const items = [
-    { kind: 'hook_missing' as const, key: 'hook_missing:r/app/test', message: 'm', since: 's' },
-    { kind: 'disk_low' as const, key: 'disk_low:app', message: 'low', since: 's' },
+    { remedy: { action: 'none' as const }, kind: 'hook_missing' as const, key: 'hook_missing:r/app/test', message: 'm', since: 's' },
+    { remedy: { action: 'none' as const }, kind: 'disk_low' as const, key: 'disk_low:app', message: 'low', since: 's' },
   ];
   assert.deepEqual(attentionProblems(items, found).map((p) => p.kind), ['disk_low']);
 });
@@ -65,9 +66,9 @@ test('CREW-3275: one Docker blocker with the remedy, only when needed and down; 
   assert.equal(dockerDaemonFinding({ needed: true, up: true }), null);
   const f = dockerDaemonFinding({ needed: true, up: false })!;
   assert.equal(f.severity, 'blocker');
-  assert.match(f.remedy!, /Docker Desktop/);
-  const item = { kind: 'docker_missing' as const, key: 'docker_missing:daemon', message: 'm', since: 's' };
+  assert.match(remedyHint(f.remedy), /Docker Desktop/);
+  const item = { remedy: { action: 'none' as const }, kind: 'docker_missing' as const, key: 'docker_missing:daemon', message: 'm', since: 's' };
   assert.deepEqual(attentionProblems([item], [f]), []);
   assert.equal(attentionProblems([item], []).length, 1);
-  assert.match(deadTunnelFindings([{ workspaceId: 'w', pid: 7 }], false)[0]!.remedy!, /crew passengers/);
+  assert.match(remedyHint(deadTunnelFindings([{ workspaceId: 'w', pid: 7 }], false)[0]!.remedy), /crew passengers/);
 });
