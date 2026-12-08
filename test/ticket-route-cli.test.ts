@@ -75,9 +75,9 @@ ${routes.join('')}`);
     const [code] = (await once(child, 'close')) as [number | null];
     return { code, out };
   };
-  /** Cuts `<home>/<name>` as a worktree of the first route's checkout. */
-  const worktree = (name: string, branch = name) => {
-    git(join(home, 'repo0'), 'worktree', 'add', '-q', '-b', branch, join(home, name));
+  /** Cuts `<home>/<name>` as a worktree of one route's checkout, the first by default. */
+  const worktree = (name: string, route = 0, branch = name) => {
+    git(join(home, `repo${route}`), 'worktree', 'add', '-q', '-b', branch, join(home, name));
     return join(home, name);
   };
   return { home, trackers, run, worktree, stop: () => Promise.all(trackers.map((t) => t.stop())) };
@@ -136,7 +136,7 @@ const TAGGED = { id: 't0', issue_id: 'ISSUE-900', issue_tag: 'TABL-12', assignee
 const COMMANDS = (arg: string): string[][] => [
   ['footprint', arg, 'src/a.ts', '--dry-run'],
   ['ask', arg, '--question', 'Which way?', '--dry-run'],
-  ['unassign', 'r0/issues', arg, '--dry-run'],
+  ['unassign', arg, '--dry-run'],
   ['worktree', arg, '--dry-run'],
 ];
 
@@ -197,8 +197,7 @@ test('a ticket that is not found is reported as typed, without pointing at docto
   for (const routes of [[[TAGGED]], [[], [TAGGED]]]) {
     const s = await ship(routes);
     try {
-      const cmds = COMMANDS('CREW-12').filter((c) => routes.length === 1 || c[0] !== 'unassign');
-      for (const cmd of cmds) {
+      for (const cmd of COMMANDS('CREW-12')) {
         const r = await s.run(...cmd);
         assert.equal(r.code, 2, `${cmd.join(' ')}: ${r.out}`);
         assert.match(r.out, /CREW-12 \(issue_tag CREW-12\)/, cmd.join(' '));
@@ -362,6 +361,77 @@ test('periscope up --issue takes the ticket the tag names', async () => {
   } finally { await s.stop(); }
 });
 
+// CREW-4381: `unassign` and `drop` run without a route, as their usage hints print them.
+test('unassign with no route finds the ticket on whichever route has it', async () => {
+  const s = await ship([[], [TAGGED]]);
+  try {
+    const r = await s.run('unassign', '12');
+    assert.equal(r.code, 0, r.out);
+    assert.match(r.out, /cleared assignee on TABL-12/);
+    assert.deepEqual([s.trackers[0]!.writes.length, s.trackers[1]!.writes.length], [0, 1]);
+  } finally { await s.stop(); }
+});
+
+test('drop with no route finds a closed ticket on whichever route has it', async () => {
+  const s = await ship([[], [{ ...TAGGED, status: 'closed_deployed' }]]);
+  try {
+    const wt = s.worktree('repo1-tabl-12', 1);
+    const r = await s.run('drop', 'TABL-12');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(existsSync(wt), false, r.out);
+  } finally { await s.stop(); }
+});
+
+test('drop with no route works on a one-route ship', async () => {
+  const s = await ship([[TAGGED]]);
+  try {
+    const wt = s.worktree('repo0-tabl-12');
+    const r = await s.run('drop', '12');
+    assert.equal(r.code, 0, r.out);
+    assert.equal(existsSync(wt), false, r.out);
+  } finally { await s.stop(); }
+});
+
+test('unassign and drop refuse a number two routes carry, changing nothing', async () => {
+  const s = await ship([[TAGGED], [TAGGED]]);
+  try {
+    const trees = [s.worktree('repo0-tabl-12'), s.worktree('repo1-tabl-12', 1)];
+    for (const command of ['unassign', 'drop']) {
+      const r = await s.run(command, '12');
+      assert.equal(r.code, 2, r.out);
+      assert.match(r.out, /12 is (open )?on more than one route \(r0\/issues, r1\/issues\)/);
+      assert.match(r.out, new RegExp(`crew ${command} ROUTE 12`));
+    }
+    assert.deepEqual(trees.map((t) => existsSync(t)), [true, true]);
+    assert.deepEqual(s.trackers.flatMap((t) => t.writes), []);
+  } finally { await s.stop(); }
+});
+
+test('drop with no route asks for one when no board has the ticket, removing nothing', async () => {
+  const s = await ship([[], []]);
+  try {
+    const wt = s.worktree('repo0-issue-12');
+    const r = await s.run('drop', '12');
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /no ticket matching .* on any enabled route/);
+    assert.match(r.out, /crew drop ROUTE 12/);
+    assert.equal(existsSync(wt), true);
+  } finally { await s.stop(); }
+});
+
+test('drop with no route asks for one when a board cannot be read, removing nothing', async () => {
+  const s = await ship([[TAGGED], []]);
+  try {
+    const wt = s.worktree('repo0-tabl-12');
+    await s.trackers[1]!.stop();
+    const r = await s.run('drop', '12');
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, /could not ask the board of r1\/issues/);
+    assert.match(r.out, /crew drop ROUTE 12/);
+    assert.equal(existsSync(wt), true);
+  } finally { await s.stop().catch(() => {}); }
+});
+
 // CREW-4399: `worktree` asks the board before it takes a directory by its number alone.
 test("worktree leaves the directory of another ticket that shares the number", async () => {
   const s = await ship([[AGREEING, BORROWED]]);
@@ -402,7 +472,7 @@ test("drop leaves another ticket's branch when {slug} comes before the number", 
   try {
     writeFileSync(join(s.home, 'repo0', '.crew.yaml'),
       'version: 1\nhooks:\n  test: t\n  build: b\n  deploy: d\nbranch:\n  name: "feature/{slug}-{number}"\n');
-    const other = s.worktree('repo0-feature-add-widget-11', 'feature/add-widget-11');
+    const other = s.worktree('repo0-feature-add-widget-11', 0, 'feature/add-widget-11');
     const r = await s.run('drop', 'r0/issues', 'ISSUE-12');
     assert.equal(r.code, 2, r.out);
     assert.match(r.out, /no worktree for ISSUE-12/);

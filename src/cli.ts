@@ -1014,8 +1014,8 @@ const releaseFleetWide = ['merge', 'deploy', 'release'].includes(command) && fla
 const DAEMON_SUBCOMMANDS = new Set(['start', 'stop', 'status', 'restart']);
 // `crew worktree NNN` (CREW-1551) names no route: the ticket's own repo picks it.
 const worktreeArgs = command === 'worktree' ? splitWorktreeArgs(positional, cfg.routes.map((r) => r.route)) : undefined;
-// CREW-4270: `crew footprint NNN` and `crew ask NNN` run as the briefs print them.
-const ticketCommand = command === 'footprint' || command === 'ask';
+// CREW-4270, CREW-4381: these run with the ticket number alone, as the briefs and usage hints print them.
+const ticketCommand = command === 'footprint' || command === 'ask' || command === 'unassign' || command === 'drop';
 const named = worktreeArgs
   ? worktreeArgs.route
   : ticketCommand
@@ -1034,7 +1034,7 @@ const fleetWide = command === 'inbox' || command === 'connect' || command === 'd
   command === 'pause' || command === 'resume' || command === 'reload' ||
   (FLEET_CAPABLE.has(command) && !named && cfg.routes.length > 1) ||
   (worktreeArgs !== undefined && !named && cfg.routes.length > 1) ||
-  // CREW-4270: the case looks the ticket up (footprint, ask), or `sync` takes every route.
+  // CREW-4270: a ticket command's case looks the ticket up, and `sync` takes every route.
   ((ticketCommand || command === 'sync') && !named && cfg.routes.length > 1);
 let route: ReturnType<typeof findRoute>;
 try {
@@ -2085,23 +2085,44 @@ async function periscopeTicket(tr: Tracker, arg: string): Promise<Ticket | undef
   return found.ticket;
 }
 
-/** CREW-4270: the route of a ticket command that named none: the one enabled route whose board has the ticket. */
-async function routeForTicket(command: string, arg: string): Promise<typeof route> {
+/**
+ * CREW-4270: the route of a ticket command that named none: the one enabled
+ * route whose board has the ticket. `anyStatus` looks at closed and draft
+ * tickets too (`drop`), and then every board must answer: the one that cannot
+ * might carry the same number, and what follows removes a worktree.
+ */
+async function routeForTicket(command: string, arg: string, anyStatus = false): Promise<typeof route> {
+  const nameRoute = `\`${command} ROUTE ${arg}\``;
   const enabled = cfg.routes.filter((r) => r.enabled);
   const looked: Parameters<typeof pickTicketRoute>[1][number][] = [];
   let tried = arg;
   for (const cand of enabled) {
     const tr = new Tracker(cand, cfg.ship);
     tried = triedSpellings(arg, tr.contract.columns);
-    const hit = namedTicket(command, arg, await tr.openTickets(), tr.contract);
+    let hit: Ticket | undefined;
+    if (anyStatus) {
+      let found: Awaited<ReturnType<typeof boardTicket>>;
+      try {
+        found = await boardTicket(tr, arg);
+      } catch (e) {
+        die(command, `could not ask the board of ${cand.route} (${(e as Error).message})`, nameRoute);
+      }
+      if (found.ambiguous) die(command, found.ambiguous, FULL_TAG_HINT);
+      hit = found.ticket;
+    } else {
+      hit = namedTicket(command, arg, await tr.openTickets(), tr.contract);
+    }
     looked.push({
       route: cand.route,
       hit: hit ? { repoId: (hit.repo_id as string | null | undefined) ?? null } : undefined,
       servedRepoIds: hit ? (await resolvedRepos(cand)).flatMap((r) => (r.id ? [r.id] : [])) : [],
     });
   }
-  const picked = pickTicketRoute(arg, looked, tried);
-  if ('error' in picked) { die(command, picked.error, looked.some((l) => l.hit) ? `\`${command} ROUTE ${arg}\`` : FULL_TAG_HINT); }
+  const picked = pickTicketRoute(arg, looked, tried, anyStatus ? '' : 'open ');
+  // With `anyStatus` and no hit, the worktree may be one no ticket names: only a named route reaches it.
+  if ('error' in picked) {
+    die(command, picked.error, looked.some((l) => l.hit) ? nameRoute : anyStatus ? `${FULL_TAG_HINT}, or ${nameRoute}` : FULL_TAG_HINT);
+  }
   return enabled.find((r) => r.route === (picked as { route: string }).route) as typeof route;
 }
 
@@ -6082,6 +6103,7 @@ switch (command) {
     const raw = positional[2] ?? positional[1];
     const n = raw ? parseTicketNumber(raw) : null;
     if (!n) { die('crew drop', 'need a ticket number (326, ISSUE-326, or TABL-326)', '`crew drop 326`'); }
+    if (!named && cfg.routes.length > 1) route = await routeForTicket('crew drop', raw!, true);
     // CREW-4380: the argument may be a display tag whose number is not the
     // `issue_id` number, so ask the board which ticket it names. `drop` stays
     // usable with the board unreachable, going by the directory name alone.
@@ -6742,6 +6764,7 @@ switch (command) {
     const rawUnassign = positional[2] ?? positional[1];
     const n = rawUnassign ? parseTicketNumber(rawUnassign) : null;
     if (!n) { die('crew unassign', 'need a ticket number (326, ISSUE-326, or TABL-326)', '`crew unassign 326`'); }
+    if (!named && cfg.routes.length > 1) route = await routeForTicket('crew unassign', rawUnassign!);
     const tracker3 = new Tracker(route, cfg.ship);
     const c = tracker3.contract;
     const ticket = namedTicket('crew unassign', rawUnassign!, await tracker3.openTickets(), c);

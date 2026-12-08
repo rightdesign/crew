@@ -77,10 +77,10 @@ export function pickWorktreeRoute(
 }
 
 /**
- * The route typed on `crew footprint [route] NNN` or `crew ask [route] NNN`
- * (CREW-4270): the first positional, unless it is a ticket number. The brief
- * and the lane skills print these commands for seats to run as written, so a
- * ticket number there must never be looked up as a route name.
+ * The route typed on `crew footprint|ask|unassign|drop [route] NNN` (CREW-4270,
+ * CREW-4381): the first positional, unless it is a ticket number. The briefs,
+ * the lane skills and the commands' own usage hints print these without a
+ * route, so a ticket number there must never be looked up as a route name.
  */
 export function ticketCommandRoute(positional: readonly string[], routeNames: readonly string[]): string | undefined {
   const a = positional[1];
@@ -88,15 +88,17 @@ export function ticketCommandRoute(positional: readonly string[], routeNames: re
 }
 
 /**
- * Which route `crew footprint NNN` or `crew ask NNN` writes to when none was
+ * Which route `crew footprint|ask|unassign|drop NNN` acts on when none was
  * named on a multi-route ship (CREW-4270). Unlike `pickWorktreeRoute` it needs
  * no checkout, and it never takes the first of two matches: ticket numbers are
- * per board, and these commands write to the one they pick.
+ * per board, and these commands write to (or remove from) the one they pick.
+ * `scope` is empty when the hits include closed tickets (`drop`).
  */
 export function pickTicketRoute(
   arg: string,
   candidates: readonly { route: string; hit?: { repoId: string | null }; servedRepoIds: readonly string[] }[],
   tried: string = arg,
+  scope: 'open ' | '' = 'open ',
 ): { route: string } | { error: string } {
   const hits = candidates.filter((c) => c.hit);
   const served = hits.filter((c) => c.servedRepoIds.includes(c.hit?.repoId ?? ''));
@@ -104,8 +106,8 @@ export function pickTicketRoute(
   const names = (list: typeof candidates) => list.map((c) => c.route).join(', ');
   const [only] = best;
   if (only && best.length === 1) return { route: only.route };
-  if (!only) return { error: `no open ticket matching ${tried} on any enabled route — looked on ${names(candidates)}` };
-  return { error: `${arg} is open on more than one route (${names(best)}) — name one before the ticket number` };
+  if (!only) return { error: `no ${scope}ticket matching ${tried} on any enabled route — looked on ${names(candidates)}` };
+  return { error: `${arg} is ${scope}on more than one route (${names(best)}) — name one before the ticket number` };
 }
 
 /**
