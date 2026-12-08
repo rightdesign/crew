@@ -32,7 +32,10 @@ cd "$wd" && exec "$@"
 function mirrorWithHistory(root: string): string {
   const src = join(root, 'src');
   mkdirSync(src);
-  sh(src, 'git init -q -b main && git config user.email a@b && git config user.name n');
+  // No background maintenance: every commit otherwise starts a detached
+  // `git maintenance run --auto`, and when that repacks during this loop the
+  // next commit fails with "could not parse HEAD" (CREW-4442).
+  sh(src, 'git init -q -b main && git config user.email a@b && git config user.name n && git config maintenance.auto false');
   for (let i = 1; i <= 120; i++) {
     sh(src, `echo ${i} > f && git add f && git commit -q -m c${i}`);
     if (i === 100) sh(src, 'git tag -a v1.0.0 -m rel');
