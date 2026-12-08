@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { proxyPortFor, ticketForPort, worktreeExists, worktreeExistsIn, DEFAULT_PORTS, listeners } from '../src/ports.ts';
+import { proxyPortFor, ticketForPort, worktreeExists, worktreeExistsIn, DEFAULT_PORTS, listeners, pidsInWorktree } from '../src/ports.ts';
+import { spawn, type ChildProcess } from 'node:child_process';
 
 test('a port maps back to its ticket and role', () => {
   assert.deepEqual(ticketForPort(30042), { n: 42, role: 'backend' });
@@ -83,3 +84,39 @@ test('a default-named <checkout>-<branch> worktree is found by ticket number (CR
   mkdirSync(join(parent, 'synthesis-crew-9'));        // a leftover directory with no .git does not count
   assert.ok(!worktreeExists(parent, 'tabl-', 9));
 });
+
+// CREW-4424. A derived port can fall in the OS's ephemeral range, so holding it
+// does not make a process part of the worktree.
+async function listenerFrom(cwd: string, extra: string[] = []): Promise<{ child: ChildProcess; port: number }> {
+  const code = 'const s=require("node:net").createServer();s.listen(0,"127.0.0.1",()=>console.log(s.address().port))';
+  const child = spawn(process.execPath, ['-e', code, '--', ...extra], { cwd, stdio: ['ignore', 'pipe', 'inherit'] });
+  const port = await new Promise<number>((resolve, reject) => {
+    child.once('error', reject);
+    child.stdout!.once('data', (d) => resolve(Number(String(d).trim())));
+  });
+  return { child, port };
+}
+
+const TIES: { name: string; mine: boolean; cwd: (wt: string, out: string) => string; args: (wt: string) => string[] }[] = [
+  { name: 'unrelated to the worktree', mine: false, cwd: (_wt, out) => out, args: () => [] },
+  { name: 'running inside the worktree', mine: true, cwd: (wt) => join(wt, 'apps'), args: () => [] },
+  { name: 'running at the worktree root', mine: true, cwd: (wt) => wt, args: () => [] },
+  { name: 'told about the worktree on its command line', mine: true, cwd: (_wt, out) => out, args: (wt) => ['--project', wt] },
+  { name: 'belonging to a sibling whose path only starts the same', mine: false, cwd: (wt) => `${wt}0`, args: (wt) => ['--project', `${wt}0`] },
+];
+
+for (const tie of TIES) {
+  test(`a listener on a ticket's port ${tie.mine ? 'is' : 'is not'} its worktree's when ${tie.name}`, async () => {
+    const parent = mkdtempSync(join(tmpdir(), 'crew-wt-'));
+    const wt = join(parent, 'proj-issue-4424');
+    const outside = join(parent, 'elsewhere');
+    for (const dir of [join(wt, 'apps'), `${wt}0`, outside]) mkdirSync(dir, { recursive: true });
+    const { child, port } = await listenerFrom(tie.cwd(wt, outside), tie.args(wt));
+    try {
+      const scheme = { backendBase: port - 4424, frontendBase: 0, span: 1000 };
+      assert.equal(pidsInWorktree(wt, 4424, scheme).includes(child.pid!), tie.mine);
+    } finally {
+      child.kill('SIGKILL');
+    }
+  });
+}

@@ -115,8 +115,12 @@ after `setup` and `ports`, with the `ports` output exported plus
 Two rules follow from there being no stop hook:
 
 - The server must outlive the hook, so start it detached (`nohup … &`).
-- Crew stops it by killing whatever listens on the worktree's ports, so the
-  server must listen on ports the `ports` hook reserved.
+- Crew has to be able to tell that the server is this worktree's. It stops a
+  listener on one of the worktree's ports only if that process runs from a
+  directory inside the worktree or names the worktree's path on its command
+  line. So the server must listen on ports the `ports` hook reserved and do at
+  least one of those two. One that does neither, such as a published container
+  port or a daemon that changes directory to `/`, is left running.
 
 Bind to `CREW_PREVIEW_HOST` rather than `localhost`, or a viewer on another
 machine cannot reach it. A dev server whose hot-reload socket runs on a

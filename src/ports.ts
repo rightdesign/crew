@@ -12,7 +12,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readlinkSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 
 export interface Listener { pid: number; port: number }
@@ -149,10 +149,39 @@ export async function killGently(pids: number[], graceMs = 2000): Promise<void> 
   for (const pid of pids) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
 }
 
-/** Processes with a foot in a worktree: its ports, plus anything running inside it. */
+/** A process's working directory, or '' when it cannot be read. */
+function cwdOf(pid: number): string {
+  try { return readlinkSync(`/proc/${pid}/cwd`); } catch { /* no /proc, as on macOS */ }
+  return /^n(.*)$/m.exec(run('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn']))?.[1] ?? '';
+}
+
+/**
+ * Can this process be tied to the worktree: running in it, or naming it on its
+ * command line? The path must end there or continue with `/`, so `proj-44`
+ * does not claim `proj-440`'s processes. Unreadable answers "no", which spares
+ * the process.
+ */
+function tiedToWorktree(pid: number, path: string): boolean {
+  let real = path;
+  try { real = realpathSync(path); } catch { /* already removed */ }
+  const cwd = cwdOf(pid);
+  if (cwd === real || cwd.startsWith(`${real}/`)) return true;
+  const command = run('ps', ['-ww', '-p', String(pid), '-o', 'command=']);
+  return [path, real].some((p) => new RegExp(`${p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=[/\\s]|$)`).test(command));
+}
+
+/**
+ * Processes with a foot in a worktree: anything naming a path inside it, plus
+ * whatever holds one of its ports AND is tied to it. The port alone proves
+ * nothing (CREW-4424): `base + n` can fall in the OS's ephemeral range, where
+ * unrelated programs are handed ports, and callers kill what this returns.
+ */
 export function pidsInWorktree(path: string, n: number, s: PortScheme = DEFAULT_PORTS): number[] {
   const pids = new Set<number>();
-  for (const port of [s.backendBase + n, s.frontendBase + n, ...(s.proxyBase !== undefined ? [s.proxyBase + n] : []), ...(s.intelBase !== undefined ? [s.intelBase + n] : [])]) for (const p of pidsOnPort(port)) pids.add(p);
+  const ports = new Set([s.backendBase, s.frontendBase, s.proxyBase, s.intelBase].flatMap((base) => (base === undefined ? [] : [base + n])));
+  for (const l of listeners()) {
+    if (ports.has(l.port) && l.pid !== process.pid && tiedToWorktree(l.pid, path)) pids.add(l.pid);
+  }
   const matched = run('pgrep', ['-f', `${path}/`]);
   for (const line of matched.split('\n')) {
     const pid = Number(line.trim());
