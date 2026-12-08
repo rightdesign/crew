@@ -11,7 +11,7 @@
  */
 
 import {
-  branchForIssue, countCommits, gitOk, currentBranch, findKeyInRange, findSquashByBranchTip, findSquashOfBranch, firstReleaseTagContaining, isAncestor, latestReleaseTag, ownCommitBodies,
+  branchForIssue, countCommits, gitOk, currentBranch, findCarryingCommit, findSquashByBranchTip, findSquashOfBranch, firstReleaseTagContaining, isAncestor, latestReleaseTag, ownCommitBodies,
   resolve, status, tagCommit,
 } from './git.ts';
 import { displayKey, referenceKeys, type Ticket } from './tracker.ts';
@@ -282,9 +282,10 @@ export function planMerge(
       // (ISSUE-969) — a plain `.includes(ticket.issue_id)` would call a
       // ticket "never built" the moment work landed under its tag instead
       // (`CREW-969` rather than `ISSUE-969`), which is now the branch/commit
-      // convention for a ticket that has one.
+      // convention for a ticket that has one. A commit that only mentions the
+      // ticket in its body does not count (CREW-4497).
       const keys = referenceKeys(ticket);
-      const unreleased = lastReleased ? findKeyInRange(cwd, keys, `${lastReleased}..${ref}`) : null;
+      const unreleased = lastReleased ? findCarryingCommit(cwd, keys, `${lastReleased}..${ref}`) : null;
       if (unreleased) {
         return {
           ticket, branch: null, entries: [], usedFallback: false,
@@ -296,11 +297,11 @@ export function planMerge(
       // bounced off `verified` and back across a release cut), or on a repo
       // with no release tag yet, is invisible to the bounded search above and
       // used to read as `never-built` — and be parked as stranded with a
-      // note claiming nothing on the base names it (CREW-1368). Search the
+      // note claiming nothing on the base carries it (CREW-1368). Search the
       // whole local base before concluding anything. With a `lastReleased`,
       // a hit here is necessarily at or before it: already released. With
       // none, nothing has shipped, so it is merged and waiting on a release.
-      const anywhere = findKeyInRange(cwd, keys, ref);
+      const anywhere = findCarryingCommit(cwd, keys, ref);
       if (anywhere) {
         return {
           ticket, branch: null, entries: [], usedFallback: false,

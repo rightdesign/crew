@@ -1,12 +1,12 @@
 /**
  * A verified ticket the release cannot place at all: no branch on this
- * ship, and its key names no commit on the base either (`planMerge`'s
+ * ship, and no commit on the base carries its work either (`planMerge`'s
  * `never-built` skip reason — see release.ts).
  *
  * Before this, that state was reported once per cycle, forever:
  *
  *   merge: ISSUE-345 verified but has no branch and nothing on the base
- *          names it — nothing to merge
+ *          carries it — nothing to merge
  *
  * and nothing escalated it, routed it to a person, or changed its status.
  * `already-merged` (the sibling skip reason) resolves itself once a
@@ -149,7 +149,7 @@ export function flagComment(s: StrandedVerified): string {
 
 **Verified, but nothing to merge — flagging before this repeats forever.**
 
-${key} is \`verified\` with no branch on this ship, and its key names no commit anywhere in this ship's \`${s.base}\` history (searched all of it, local commits included, for a bounded ${searchedNames(s.candidate.ticket)} in a commit subject or body). One of three things is true: it landed under a commit that never named the key, the branch was deleted before it merged, or it was verified in error — the crew cannot tell these apart and will not guess.
+${key} is \`verified\` with no branch on this ship, and no commit anywhere in this ship's \`${s.base}\` history carries it (searched all of it, local commits included, for a bounded ${searchedNames(s.candidate.ticket)} in a commit subject, a \`Changelog:\` or \`Closes\` line, or a merge commit's title; a passing mention does not count). One of three things is true: it landed under a commit that never named the key that way, the branch was deleted before it merged, or it was verified in error — the crew cannot tell these apart and will not guess.
 
 If it is still unplaceable next cycle, this ticket is escalated to a person. If the work already landed, closing this ticket by hand now avoids that.${nearMissText(s)}`;
 }
@@ -160,7 +160,7 @@ export function escalateComment(s: StrandedVerified): string {
 
 **Still nothing to merge — stopping rather than repeating.**
 
-${key} was flagged as stranded at \`verified\` on an earlier cycle and still has no branch on this ship or on \`${s.remote}\` and no commit in this ship's \`${s.base}\` history naming its key (searched all of it, local commits included). This needs a person: either the work landed under a commit that doesn't name the key and this ticket can simply close, or the branch is gone and the work needs redoing.
+${key} was flagged as stranded at \`verified\` on an earlier cycle and still has no branch on this ship or on \`${s.remote}\` and no commit in this ship's \`${s.base}\` history carrying it (searched all of it, local commits included). This needs a person: either the work landed under a commit that doesn't name the key in its subject, a \`Changelog:\` or \`Closes\` line and this ticket can simply close, or the branch is gone and the work needs redoing.
 
 The crew will not close this on its own.${nearMissText(s)}`;
 }

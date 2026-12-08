@@ -602,3 +602,25 @@ test('the guard still applies unless the caller opts out (CREW-2603)', () => {
   g('checkout', '-q', '-b', 'feature');
   assert.equal(decideRelease(dir, [], DEFAULT_CONTRACT).block!.kind, 'branch');
 });
+
+// CREW-4497. A passing mention must not read as this ticket having merged.
+for (const tagged of [true, false]) {
+  test(`no branch, key only mentioned in another commit's body: never-built (${tagged ? 'with' : 'without'} a release)`, () => {
+    const { dir, g } = repo();
+    const last = tagged ? g('rev-parse', 'HEAD').toString().trim() : null;
+    writeFileSync(join(dir, 'a.txt'), '1');
+    g('add', '.');
+    g('commit', '-qm', 'work (ISSUE-1)\n\nfollow-up in ISSUE-12');
+    const [c] = planMerge(dir, [T('ISSUE-12')], DEFAULT_CONTRACT, last);
+    assert.equal(c!.skipReason, 'never-built');
+  });
+}
+
+test('no branch, key only mentioned inside an earlier release: never-built, not already-released', () => {
+  const { dir, g } = repo();
+  writeFileSync(join(dir, 'a.txt'), '1');
+  g('add', '.');
+  g('commit', '-qm', 'work (ISSUE-1)\n\nfollow-up in ISSUE-12');
+  const [c] = planMerge(dir, [T('ISSUE-12')], DEFAULT_CONTRACT, g('rev-parse', 'HEAD').toString().trim());
+  assert.equal(c!.skipReason, 'never-built');
+});

@@ -18,7 +18,7 @@
 import { referenceKeys, type Tracker, type Ticket } from './tracker.ts';
 import type { Contract } from './contract.ts';
 import type { Emitter } from './events.ts';
-import { commitBodies, commitDate, findKeyInRange, type ClosureCheck } from './git.ts';
+import { commitDate, findCarryingCommit, type ClosureCheck } from './git.ts';
 
 export interface StampPlan {
   ticket: Ticket;
@@ -58,27 +58,20 @@ export function planStamp(
   merged: ReadonlyMap<string, string | undefined> = new Map(),
 ): StampPlan[] {
   const range = fromSha ? `${fromSha.slice(0, 8)}..${toSha.slice(0, 8)}` : null;
-  const bodies = fromSha ? commitBodies(cwd, `${fromSha}..${toSha}`) : '';
   return tickets
     .filter((t) => t.status === contract.statuses.verified)
     .map((t): StampPlan | null => {
       if (merged.has(t.issue_id)) {
         return { ticket: t, reason: 'merged by this release', sha: merged.get(t.issue_id) };
       }
-      // Matches either the ticket's issue_id or its issue_tag (ISSUE-969) —
-      // a commit naming only `CREW-969` must still be found, or a ticket
-      // whose work shipped under its tag sits at `verified` forever.
-      const keys = referenceKeys(t);
-      const pattern = keys.map((k) => k.replace(/[.[\]{}()*+?^$|\\]/g, '\\$&')).join('|');
-      if (range && new RegExp(`(^|[^0-9A-Za-z_-])(${pattern})([^0-9]|$)`).test(bodies)) {
-        // Not merged by this run — a prior cycle's deploy failed and this one
-        // carries it, or a forge/person merged it outside the crew. Its sha
-        // is resolved from the same range, same reasoning as `findKeyOnBase`
-        // (git.ts) uses for the external-closure path.
-        const sha = findKeyInRange(cwd, keys, range) ?? undefined;
-        return { ticket: t, reason: `named in ${range}`, sha };
-      }
-      return null;
+      // Either the ticket's issue_id or its issue_tag (ISSUE-969) — a commit
+      // naming only `CREW-969` must still be found, or a ticket whose work
+      // shipped under its tag sits at `verified` forever. Only a commit that
+      // carries the work counts, not one that mentions the ticket (CREW-4497).
+      // Not merged by this run: a prior cycle's deploy failed and this one
+      // carries it, or a forge/person merged it outside the crew.
+      const sha = range ? findCarryingCommit(cwd, referenceKeys(t), `${fromSha}..${toSha}`) : null;
+      return sha ? { ticket: t, reason: `named in ${range}`, sha } : null;
     })
     .filter((p): p is StampPlan => p !== null);
 }

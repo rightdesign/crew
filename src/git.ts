@@ -343,9 +343,6 @@ export function worktreeForNumber(cwd: string, num: string): WorktreeInfo | null
   return worktrees(cwd).find((w) => re.test(basename(w.path))) ?? null;
 }
 
-export const commitBodies = (cwd: string, range: string): string =>
-  gitOk(cwd, ['log', range, '--format=%B']) ?? '';
-
 export const resolve = (cwd: string, ref: string): string | null =>
   gitOk(cwd, ['rev-parse', '-q', '--verify', `${ref}^{commit}`]);
 
@@ -482,13 +479,16 @@ export function remoteBranchExists(cwd: string, remote: string, branch: string):
   return gitOk(cwd, ['rev-parse', '-q', '--verify', `refs/remotes/${remote}/${branch}`]) !== null;
 }
 
+/** Any of `key`, bounded as `keyCommitsInRange` describes. Valid both for git's `--extended-regexp` and `RegExp`. */
+function keyPattern(key: string | string[]): string {
+  const keys = Array.isArray(key) ? key : [key];
+  const escaped = keys.map((k) => k.replace(/[.[\]{}()*+?^$|\\]/g, '\\$&'));
+  return `(^|[^0-9A-Za-z_-])(${escaped.join('|')})([^0-9]|$)`;
+}
+
 /**
- * `since` bounds the search — usually the last commit the crew already knew
- * about on the base, so a long-lived repo is not re-scanned every cycle.
- */
-/**
- * The sha of the first commit in `range` whose subject names `key` — or, when
- * given more than one, any of them.
+ * Every commit in `range` whose message names `key` — or, when given more than
+ * one, any of them — newest first.
  *
  * A ticket has two names once it carries a project tag (ISSUE-969):
  * `issue_id` (`ISSUE-969`, globally unique, what the crew looks the ticket up
@@ -501,19 +501,10 @@ export function remoteBranchExists(cwd: string, remote: string, branch: string):
  * match ISSUE-320, ISSUE-321 and ISSUE-326, and report a ticket merged
  * because a different one was. The trailing guard excludes a digit only, so
  * "(ISSUE-32)" and "ISSUE-32:" still match.
+ *
+ * A name in a body is only a mention. Anything asking whether the ticket's
+ * work is there wants `findCarryingCommit`.
  */
-export function findKeyInRange(cwd: string, key: string | string[], range: string): string | null {
-  return keyCommitsInRange(cwd, key, range)[0] ?? null;
-}
-
-/** Any of `key`, bounded as `findKeyInRange` describes. Valid both for git's `--extended-regexp` and `RegExp`. */
-function keyPattern(key: string | string[]): string {
-  const keys = Array.isArray(key) ? key : [key];
-  const escaped = keys.map((k) => k.replace(/[.[\]{}()*+?^$|\\]/g, '\\$&'));
-  return `(^|[^0-9A-Za-z_-])(${escaped.join('|')})([^0-9]|$)`;
-}
-
-/** Every commit in `range` naming `key`, newest first. Same matching as `findKeyInRange`. */
 export function keyCommitsInRange(cwd: string, key: string | string[], range: string): string[] {
   const pattern = keyPattern(key);
   const out = gitOk(cwd, ['log', range, '--format=%H %s', '--extended-regexp', `--grep=${pattern}`]);
@@ -523,18 +514,22 @@ export function keyCommitsInRange(cwd: string, key: string | string[], range: st
 
 /**
  * The newest commit in `range` that carries `key`'s work, as opposed to one
- * that merely mentions it (CREW-4472): the key is in its subject, in a
- * `Changelog:` line, or on a `Closes <key>.` line of its own, which is what the
- * release squash writes. "Follow-up in TABL-12" in another ticket's body is
- * none of these. Use this where being wrong destroys something.
+ * that merely mentions it (CREW-4472, CREW-4497): the key is in its subject, in
+ * a `Changelog:` line, or on a `Closes <key>.` line of its own, which is what
+ * the release squash writes. A merge commit also counts by the first line of
+ * its body, where a forge puts the pull request's title under its own
+ * "Merge pull request" subject. "Follow-up in TABL-12" in another ticket's body
+ * is none of these.
  */
 export function findCarryingCommit(cwd: string, key: string | string[], range: string): string | null {
   const named = new RegExp(keyPattern(key));
   const closes = new RegExp(`^Closes (${(Array.isArray(key) ? key : [key]).join('|')})\\.?$`);
   for (const sha of keyCommitsInRange(cwd, key, range)) {
-    const [subject = '', ...body] = (gitOk(cwd, ['show', '-s', '--format=%s%n%b', sha]) ?? '').split('\n');
+    const [parents = '', subject = '', ...rest] = (gitOk(cwd, ['show', '-s', '--format=%P%n%s%n%b', sha]) ?? '').split('\n');
     if (named.test(subject)) return sha;
-    if (body.map((l) => l.trim()).some((l) => closes.test(l) || (l.startsWith('Changelog:') && named.test(l)))) return sha;
+    const body = rest.map((l) => l.trim());
+    if (parents.includes(' ') && named.test(body.find((l) => l) ?? '')) return sha;
+    if (body.some((l) => closes.test(l) || (l.startsWith('Changelog:') && named.test(l)))) return sha;
   }
   return null;
 }
@@ -665,11 +660,16 @@ export function fileAtRef(cwd: string, ref: string, path: string): string | null
   return gitOk(cwd, ['show', `${ref}:${path}`]);
 }
 
+/**
+ * The commit on the remote base that carries `key`'s work. `since` bounds the
+ * search — usually the last commit the crew already knew about on the base, so
+ * a long-lived repo is not re-scanned every cycle.
+ */
 export function findKeyOnBase(
   cwd: string, key: string | string[], remote: string, base: string, since?: string | null,
 ): string | null {
   const range = since ? `${since}..${remote}/${base}` : `${remote}/${base}`;
-  return findKeyInRange(cwd, key, range);
+  return findCarryingCommit(cwd, key, range);
 }
 
 /**
@@ -677,6 +677,7 @@ export function findKeyOnBase(
  *
  * Every branch of this is a HEURISTIC and says so. The key search depends on
  * whoever merged leaving the PR title alone, which nothing enforces.
+ * `findCarryingCommit` says which commits count.
  *
  * `aliases` (ISSUE-969) are other names the same commit might carry — a
  * ticket's `issue_tag` alongside its canonical `issue_id` — searched
@@ -701,7 +702,7 @@ export function detectClosureHeuristically(
       detail: `${remote}/${pushedBranch} still exists and ${key} is not on ${base}`,
     };
   }
-  // The branch is gone and nothing on the base names the ticket. A forge that
+  // The branch is gone and nothing on the base carries the ticket. A forge that
   // deletes on merge would usually have left the key behind — but a rewritten
   // squash subject looks exactly like this, and so does an unrelated branch
   // deletion. Reported for a human, never acted on.

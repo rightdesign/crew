@@ -396,3 +396,17 @@ test('a ticket not held by the release seat keeps its assignee through the stamp
   await applyStamp(tracker, planOf('a'), '1.0.0', DEFAULT_CONTRACT, emitter([]), false, undefined, SEAT);
   assert.ok(!(DEFAULT_CONTRACT.columns.assignee in updates[0]!.patch));
 });
+
+// CREW-4497. "Follow-up in ISSUE-12" in another ticket's body is not ISSUE-12 shipping.
+test('a passing mention in a commit body does not stamp the mentioned ticket', () => {
+  const { dir, from, to } = repoWith(['work (ISSUE-1)\n\nfollow-up in ISSUE-12']);
+  const plan = planStamp(dir, [T('ISSUE-1'), T('ISSUE-12')], DEFAULT_CONTRACT, from, to);
+  assert.deepEqual(plan.map((p) => p.ticket.issue_id), ['ISSUE-1']);
+});
+
+test('a Changelog: line or a Closes line stamps, with that commit\'s sha', () => {
+  const { dir, from, to } = repoWith(['one\n\nChangelog: fixed it (ISSUE-2)', 'two\n\nCloses ISSUE-3.']);
+  const plan = planStamp(dir, [T('ISSUE-2'), T('ISSUE-3')], DEFAULT_CONTRACT, from, to);
+  assert.deepEqual(plan.map((p) => p.sha), [`${to}~1`, to].map((r) =>
+    execFileSync('git', ['rev-parse', r], { cwd: dir, encoding: 'utf8' }).trim()));
+});

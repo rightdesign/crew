@@ -2051,7 +2051,7 @@ async function mergeAndReleaseBody(
           { ticket: c.ticket.issue_id },
         );
       } else {
-        o.emit.emit('verified but has no branch and nothing on the base names it — nothing to merge', { ticket: c.ticket.issue_id });
+        o.emit.emit('verified but has no branch and nothing on the base carries it — nothing to merge', { ticket: c.ticket.issue_id });
         // Not flagged on a stale view: with the fetch failed, the branch may
         // exist on the remote and this ship simply cannot see it.
         if (fresh.ok && fresh.stale) {

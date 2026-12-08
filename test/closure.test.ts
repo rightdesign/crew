@@ -229,3 +229,23 @@ test('fileAtRef reads a version file at a commit without checking it out', () =>
   assert.equal(JSON.parse(fileAtRef(work, 'HEAD', 'package.json')!).version, '2.0.0');
   assert.equal(fileAtRef(work, 'HEAD', 'nope.json'), null);
 });
+
+// CREW-4497
+test('a passing mention in a commit body is not a merge', () => {
+  const { work, g } = pair();
+  writeFileSync(join(work, 'f.txt'), '1'); g('add', '.');
+  g('commit', '-qm', 'work (ISSUE-1)\n\nfollow-up in ISSUE-600'); g('push', '-q', 'origin', 'main');
+  fetchRemote(work);
+  assert.notEqual(detectClosureHeuristically(work, 'ISSUE-600', 'issue-600').state, 'merged');
+});
+
+test('a forge merge commit that titles itself in the first body line counts', () => {
+  const { work, g } = pair();
+  g('checkout', '-qb', 'issue-601');
+  writeFileSync(join(work, 'f.txt'), '1'); g('add', '.'); g('commit', '-qm', 'fix stuff');
+  g('checkout', '-q', 'main');
+  g('merge', '--no-ff', '-m', 'Merge pull request #4 from x/fix\n\nISSUE-601 Fix stuff', 'issue-601');
+  g('push', '-q', 'origin', 'main');
+  fetchRemote(work);
+  assert.equal(detectClosureHeuristically(work, 'ISSUE-601', 'issue-601').state, 'merged');
+});
