@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.188.2] — 2026-12-08
+
+- `crew drop` keeps a ticket's pushed branch when another commit on the base only mentions the ticket (CREW-4472).
+
 ## [0.188.1] — 2026-12-08
 
 - Each ticket now has a single symbol service folder, and it is removed whenever crew removes the ticket's worktree (CREW-4448).
