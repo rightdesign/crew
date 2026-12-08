@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.184.0] — 2026-12-08
+
+- CREW-4037 A one-shot `crew run` reports a route or seat it cannot start, and a missing release tool is reported once
+
 ## [0.183.0] — 2026-12-08
 
 - CREW-4040 A signed-out AI toolchain now shows as one `toolchain_signed_out` item listing the seats it stops; they are skipped until it is signed in, `crew toolchains login --json <name>` says how, and `crew selftest --toolchain <name>` confirms it.
