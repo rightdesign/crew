@@ -38,7 +38,7 @@ import { homedir, userInfo } from 'node:os';
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync, unlinkSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import type { Ship } from './config.ts';
+import { findConfigFile, type Ship } from './config.ts';
 import type { ShipPlatform } from './platform.ts';
 import { isCompiledBinary } from './runtime-info.ts';
 
@@ -315,14 +315,111 @@ export function systemUnitPathFor(label: string, suffix: 'service' | 'timer' = '
   return join(SYSTEM_UNIT_DIR, `${label}.${suffix}`);
 }
 
-/** The variables a unit carries: `PATH` first, then `ship.env` in file order. */
-export function unitEnvironment(ship: Ship): Array<[string, string]> {
-  return [['PATH', pathFor(ship)], ...Object.entries(ship.env ?? {})];
+const realOrSame = (p: string): string => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+};
+
+/**
+ * The config a unit with no `CREW_CONFIG` ends up reading: a scheduler starts it
+ * without the installing shell's `CREW_CONFIG` or `XDG_CONFIG_HOME`.
+ */
+function schedulerDefaultConfig(crewHome: string, home: string = homedir()): string {
+  const usual = join(home, '.config', 'crew', 'crew.yaml');
+  return existsSync(usual) ? usual : join(crewHome, 'crew.yaml');
+}
+
+/**
+ * The `CREW_CONFIG` a unit must carry so it runs the config it was installed
+ * with (CREW-4438), or null when that is the one it would read anyway, which
+ * keeps an ordinary install's unit unchanged.
+ */
+export function configForUnit(crewHome: string): string | null {
+  const current = findConfigFile(crewHome);
+  return realOrSame(current) === realOrSame(schedulerDefaultConfig(crewHome)) ? null : current;
+}
+
+/** The variables a unit carries: `PATH` first, the config when it needs naming, then `ship.env` in file order. */
+export function unitEnvironment(ship: Ship, config: string | null = null): Array<[string, string]> {
+  const env = ship.env ?? {};
+  const named: Array<[string, string]> = config && !env.CREW_CONFIG ? [['CREW_CONFIG', config]] : [];
+  return [['PATH', pathFor(ship)], ...named, ...Object.entries(env)];
+}
+
+/** The `CREW_CONFIG` written into a plist, a `.service` file or a crontab line, as each planner below writes it. */
+export function configInUnit(text: string): string | null {
+  const plist = /<key>CREW_CONFIG<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(text);
+  if (plist) return xmlUnescape(plist[1]!);
+  const systemd = /^Environment="CREW_CONFIG=(.*)"$/m.exec(text);
+  if (systemd) return systemd[1]!.replace(/%%/g, '%').replace(/\\(["\\])/g, '$1');
+  const cron = / CREW_CONFIG=('(?:[^']|'\\'')*'|\S+)/.exec(text);
+  if (!cron) return null;
+  const v = cron[1]!;
+  return v.startsWith("'") ? v.slice(1, -1).replace(/'\\''/g, "'") : v;
+}
+
+/**
+ * Whether any installed unit of this checkout runs a different config than the
+ * one this command is using. The label hashes only the checkout path, so
+ * without this a run under another `CREW_CONFIG` overwrites or removes the
+ * ship's own jobs (CREW-4438).
+ */
+export function unitConfigMismatch(
+  installed: string[], o: { crewHome: string; current: string; home?: string },
+): { installed: string; current: string } | null {
+  for (const text of installed) {
+    const runs = configInUnit(text) ?? schedulerDefaultConfig(o.crewHome, o.home);
+    if (realOrSame(runs) !== realOrSame(o.current)) return { installed: runs, current: o.current };
+  }
+  return null;
+}
+
+/**
+ * Why this process must not load, unload or remove scheduler jobs: its HOME is
+ * not the account's. launchd, `systemctl --user` and crontab are per account,
+ * so from a throwaway HOME the real jobs look like ones whose files are gone,
+ * and a job loaded from there runs with the real HOME and config (CREW-4438).
+ * Root is exempt: its jobs are its own, and `sudo` may keep the caller's HOME.
+ */
+export function foreignHomeRefusal(
+  o: { home: string; accountHome: string | null; root: boolean } = {
+    home: homedir(), accountHome: accountHome(), root: process.getuid?.() === 0,
+  },
+): string | null {
+  if (o.root || !o.accountHome || realOrSame(o.home) === realOrSame(o.accountHome)) return null;
+  return (
+    `HOME is ${o.home}, not this account's home (${o.accountHome}). Scheduler jobs belong to the account, not to HOME, ` +
+    `so this could unload the jobs already installed and start one that reads ${o.accountHome}'s config. ` +
+    `Nothing in the scheduler was changed; run it with HOME=${o.accountHome} to manage them.`
+  );
+}
+
+/** The home in the account database, which ignores `HOME`. Null where the account has no entry (some containers). */
+function accountHome(): string | null {
+  try {
+    return userInfo().homedir || null;
+  } catch {
+    return null;
+  }
+}
+
+/** What is installed now for this checkout's three jobs: unit files, or its crontab lines. */
+export function installedUnitTexts(plans: Array<Pick<InstallPlan, 'unitPaths' | 'cronMarker'>>): string[] {
+  const crontab = plans.some((p) => p.cronMarker) ? readCrontab().split('\n') : [];
+  return plans.flatMap((p) => {
+    // Only the `.service` carries an environment; a `.timer` would read as "no CREW_CONFIG".
+    const files = p.unitPaths.filter((f) => !f.endsWith('.timer') && existsSync(f)).map((f) => readFileSync(f, 'utf8'));
+    const at = p.cronMarker ? crontab.indexOf(p.cronMarker) : -1;
+    return at >= 0 && crontab[at + 1] ? [...files, crontab[at + 1]!] : files;
+  });
 }
 
 /** `Environment=` lines for a systemd unit. `PATH` keeps the bare form; others are quoted so spaces survive. */
-function systemdEnvLines(ship: Ship): string {
-  return unitEnvironment(ship).map(([k, v]) => {
+function systemdEnvLines(ship: Ship, config: string | null): string {
+  return unitEnvironment(ship, config).map(([k, v]) => {
     if (k === 'PATH') return `Environment=PATH=${v}`;
     const escaped = `${k}=${v}`.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/%/g, '%%');
     return `Environment="${escaped}"`;
@@ -338,7 +435,7 @@ function xmlEscape(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function planLaunchd(ship: Ship, crewHome: string, job: InstallJob): InstallPlan {
+function planLaunchd(ship: Ship, crewHome: string, job: InstallJob, config: string | null): InstallPlan {
   const label = labelFor(crewHome, job);
   const unitPath = join(homedir(), 'Library', 'LaunchAgents', `${label}.plist`);
   const crewLog = ship.logFile;
@@ -380,7 +477,7 @@ function planLaunchd(ship: Ship, crewHome: string, job: InstallJob): InstallPlan
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-${unitEnvironment(ship).map(([k, v]) => `    <key>${xmlEscape(k)}</key>\n    <string>${xmlEscape(v)}</string>`).join('\n')}
+${unitEnvironment(ship, config).map(([k, v]) => `    <key>${xmlEscape(k)}</key>\n    <string>${xmlEscape(v)}</string>`).join('\n')}
   </dict>
   <key>WorkingDirectory</key>
   <string>${xmlEscape(crewHome)}</string>
@@ -405,7 +502,7 @@ ${scheduleKeys}
   };
 }
 
-function planSystemd(ship: Ship, crewHome: string, job: InstallJob, ctx: InstallContext): InstallPlan {
+function planSystemd(ship: Ship, crewHome: string, job: InstallJob, ctx: InstallContext, config: string | null): InstallPlan {
   const label = labelFor(crewHome, job);
   // Root installs SYSTEM units (CREW-2792); anyone else a user unit plus lingering.
   const unitDir = ctx.root ? SYSTEM_UNIT_DIR : join(homedir(), '.config', 'systemd', 'user');
@@ -443,7 +540,7 @@ Description=${description}
 Type=simple
 ${userLine}ExecStart=${[...crewInvocation(crewHome), ...subcommandFor(job, 'systemd')].join(' ')}
 WorkingDirectory=${crewHome}
-${systemdEnvLines(ship)}
+${systemdEnvLines(ship, config)}
 StandardOutput=append:${schedulerLog}
 StandardError=append:${schedulerLog}
 Restart=always
@@ -481,7 +578,7 @@ Description=${description}
 Type=oneshot
 ${userLine}ExecStart=${[...crewInvocation(crewHome), ...subcommandFor(job, 'systemd')].join(' ')}
 WorkingDirectory=${crewHome}
-${systemdEnvLines(ship)}
+${systemdEnvLines(ship, config)}
 StandardOutput=append:${schedulerLog}
 StandardError=append:${schedulerLog}${job === 'passengers' ? `
 # The sync spawns the relay tunnel (a detached ssh) and exits. The
@@ -523,14 +620,14 @@ WantedBy=timers.target
   };
 }
 
-function planCron(ship: Ship, crewHome: string, job: InstallJob): InstallPlan {
+function planCron(ship: Ship, crewHome: string, job: InstallJob, config: string | null): InstallPlan {
   const label = labelFor(crewHome, job);
   const crewLog = ship.logFile;
   const schedulerLog = schedulerLogFor(crewLog, job);
   const minutes = Math.max(1, Math.round(INTERVAL_SECONDS / 60));
   const line =
     `*/${minutes} * * * * ` +
-    `cd ${crewHome} && ${unitEnvironment(ship).map(([k, v]) => `${k}=${shQuote(v)}`).join(' ')} ${[...crewInvocation(crewHome), ...subcommandFor(job, 'cron')].join(' ')} >> ${schedulerLog} 2>&1`;
+    `cd ${crewHome} && ${unitEnvironment(ship, config).map(([k, v]) => `${k}=${shQuote(v)}`).join(' ')} ${[...crewInvocation(crewHome), ...subcommandFor(job, 'cron')].join(' ')} >> ${schedulerLog} 2>&1`;
   return {
     mechanism: 'cron',
     unitPaths: [],
@@ -569,11 +666,11 @@ export function unitAbandonsAgents(plan: InstallPlan, read: (path: string) => st
 
 export function planInstall(
   ship: Ship, crewHome: string, hostShip: ShipPlatform, hasSystemd: boolean, job: InstallJob = 'run',
-  ctx: InstallContext = USER_INSTALL,
+  ctx: InstallContext = USER_INSTALL, config: string | null = configForUnit(crewHome),
 ): InstallPlan {
-  if (hostShip === 'macos') return planLaunchd(ship, crewHome, job);
-  if (hostShip === 'linux' && hasSystemd) return planSystemd(ship, crewHome, job, ctx);
-  if (hostShip === 'linux') return planCron(ship, crewHome, job);
+  if (hostShip === 'macos') return planLaunchd(ship, crewHome, job, config);
+  if (hostShip === 'linux' && hasSystemd) return planSystemd(ship, crewHome, job, ctx, config);
+  if (hostShip === 'linux') return planCron(ship, crewHome, job, config);
   throw new Error(`crew install: no scheduler support yet for ${hostShip} (Windows is planned, not built)`);
 }
 

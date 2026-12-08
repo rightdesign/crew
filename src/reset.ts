@@ -54,6 +54,8 @@ export function recordClonedCheckout(stateDir: string, dir: string): void {
 }
 
 export interface ResetEffects {
+  /** Why the scheduler units are not this run's to remove (another HOME or config), or null. */
+  schedulerKept?(): string | null;
   /** Unload and remove every scheduler unit for this checkout; returns the lines it printed. */
   uninstallUnits(dryRun: boolean): Promise<string[]> | string[];
   /** Remove the MCP entry and Pair block for one server URL, for every harness; returns the lines it printed. */
@@ -101,7 +103,9 @@ const mark = (dryRun: boolean): ResetAction => (dryRun ? 'would-remove' : 'remov
 export async function runReset(o: ResetOptions, fx: ResetEffects): Promise<ResetStep[]> {
   const steps: ResetStep[] = [];
 
-  for (const line of await fx.uninstallUnits(o.dryRun)) steps.push({ step: 'scheduler', target: line, action: mark(o.dryRun) });
+  const kept = fx.schedulerKept?.();
+  if (kept) steps.push({ step: 'scheduler', target: 'scheduler units', action: 'kept', detail: kept });
+  else for (const line of await fx.uninstallUnits(o.dryRun)) steps.push({ step: 'scheduler', target: line, action: mark(o.dryRun) });
 
   if (o.afterScheduler) steps.push(...await o.afterScheduler());
 

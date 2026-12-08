@@ -90,7 +90,7 @@ import {
 import { runProvision, provisionOptionsFrom, realProvisionDeps, isManagedShipKind } from './provision.ts';
 import { collectDiagnostics } from './diagnostics.ts';
 import { schedulerLogFor } from './install.ts';
-import { crewInvocation, unitAbandonsAgents, installContext, planInstall, planUninstall, applyInstall, applyUninstall, detectSystemd, planDaemonControl, labelFor, systemUnitPathFor, pathFor, findOnPath, dockerPathProblem, withHomebrewBin, COMMON_DOCKER_DIRS, clearForeignLaunchdUnits, removeAllLaunchdUnits, loadedCrewLabels, describeForeignLaunchdUnits, withUserBusEnv } from './install.ts';
+import { crewInvocation, unitAbandonsAgents, installContext, planInstall, planUninstall, applyInstall, applyUninstall, detectSystemd, planDaemonControl, labelFor, systemUnitPathFor, pathFor, findOnPath, dockerPathProblem, withHomebrewBin, COMMON_DOCKER_DIRS, clearForeignLaunchdUnits, removeAllLaunchdUnits, loadedCrewLabels, describeForeignLaunchdUnits, withUserBusEnv, foreignHomeRefusal, unitConfigMismatch, installedUnitTexts } from './install.ts';
 import { DEFAULT_RIGHT_OF_WAY_MINUTES, DEFAULT_ISOLATE_MAX_CANDIDATES, setRunningCrewVersion, REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, validateEffective, renderBranchName, effectiveBranchTemplate, usesLegacyPrefixDir, defaultWorktreeDirName, type ShipRepoSettings, type RepoConfig } from './repo-config.ts';
 import { runRelease, runFleetPasses, batchCapActive, batchCapEvent, BATCH_CAPPED_EVENT, BATCH_CAP_CLEARED_EVENT, selfRepairLine, summarizeOutcome, emitReleaseSummary, type RepoReleaseSummary, type RoutedReleaseSummary } from './release-run.ts';
 import { decideRelease, describeHeld, heldByBlockers, planReleasedBranches, releaseIdle, reportUnplaceable, unplaceableTickets } from './release.ts';
@@ -1772,6 +1772,23 @@ async function areaWorktreePrefix(c: typeof route, repoId: string | undefined): 
   return trimmed ? `${trimmed.toLowerCase()}-` : undefined;
 }
 
+/** The config this checkout's installed units run, when it is not the one this command loaded (CREW-4438). */
+function schedulerConfigMismatch(host: 'macos' | 'linux'): { installed: string; current: string } | null {
+  const systemd = detectSystemd();
+  const plans = (['run', 'release', 'passengers'] as const)
+    .map((job) => planInstall(cfg.ship, CREW_HOME, host, systemd, job, installContext()));
+  return unitConfigMismatch(installedUnitTexts(plans), { crewHome: CREW_HOME, current: cfg.configFile });
+}
+
+/** Why `uninstall` and `disconnect --reset` must leave the scheduler alone, or null when the jobs are this run's own. */
+function schedulerRemovalRefusal(host: 'macos' | 'linux'): string | null {
+  const foreignHome = foreignHomeRefusal();
+  if (foreignHome) return foreignHome;
+  const other = schedulerConfigMismatch(host);
+  return other && `the installed scheduler units run ${other.installed}, but this command is using ${other.current}. ` +
+    `Nothing in the scheduler was changed; run it with CREW_CONFIG=${other.installed} to remove them.`;
+}
+
 /**
  * Write and load the scheduler units. Shared by `crew install` and
  * `crew doctor --fix` (CREW-1288), which offers it once a route is enabled.
@@ -1787,10 +1804,26 @@ async function installScheduler(opts: { replace?: boolean } = {}): Promise<boole
     emit: (m: string) => emit.note(m),
     warn: (m: string) => emit.warn(withFix(`crew install: ${m}`, '`crew doctor`')),
   };
+  // CREW-4438: before anything reads or removes a job. --replace does not
+  // override a foreign HOME; it does say "point these units at this config".
+  const foreignHome = foreignHomeRefusal();
+  if (foreignHome) {
+    if (!dryRun) { installLog.warn(foreignHome); return false; }
+    emit.emit(`a real install would refuse: ${foreignHome}`);
+  }
+  const otherConfig = opts.replace || foreignHome ? null : schedulerConfigMismatch(host);
+  if (otherConfig) {
+    emit.warn(withFix(
+      `crew install: the installed scheduler units run ${otherConfig.installed}, but this command is using ${otherConfig.current}. ` +
+      `Nothing was changed; run it with CREW_CONFIG=${otherConfig.installed} to reinstall them as they are, or --replace to point them at this config.`,
+      '`crew install --replace`',
+    ));
+    if (!dryRun) return false;
+  }
   // launchd units from a different checkout hash (CREW-1376): a stale one
   // whose program is gone is removed, a live other install is refused before
   // anything of this checkout is written, unless --replace.
-  if (host === 'macos') {
+  if (host === 'macos' && !foreignHome) {
     const ok = clearForeignLaunchdUnits(CREW_HOME, !!opts.replace, dryRun, {
       // A removed foreign unit is a real change, so it is shown by default.
       emit: (m) => emit.emit(m),
@@ -7230,6 +7263,7 @@ switch (command) {
     let resetStore: SessionStore | undefined;
     try { resetStore = getSessionStore(); } catch { resetStore = undefined; }
     const effects: ResetEffects = {
+      schedulerKept: () => (host === 'windows' ? null : schedulerRemovalRefusal(host)),
       async uninstallUnits(dry) {
         const lines: string[] = [];
         if (host === 'windows') return lines;
@@ -7354,6 +7388,14 @@ switch (command) {
     const host = hostPlatform();
     if (host === 'windows') {
       emit.emit('nothing installed on Windows');
+      break;
+    }
+    // CREW-4438: never remove jobs that belong to another HOME or config. --all
+    // asks for every crew job of this account, so only the HOME check applies to it.
+    const refusal = flag('all') ? foreignHomeRefusal() : schedulerRemovalRefusal(host);
+    if (refusal) {
+      if (!dryRun) die('crew uninstall', refusal, '`crew doctor`');
+      emit.emit(`a real uninstall would refuse: ${refusal}`);
       break;
     }
     // CREW-3284: same shape as `crew install` — per-step progress under --verbose, one line per job removed.
