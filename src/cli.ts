@@ -120,7 +120,7 @@ const TRACKER_BLOCKS = [
 import { anyRunAcceptsInput, COMMENT_DELIVERY_BACKOFF_MS, runCommentDeliveryPass } from './comment-delivery.ts';
 import { startLaunchdDaemon } from './launchd-start.ts';
 import { probeDaemonUnit, readDaemonStamp, daemonLineText, daemonKnownDead, reloadRequestText, daemonProblem, type DaemonLiveness } from './daemon-liveness.ts';
-import { Tracker, type Ticket, displayKey } from './tracker.ts';
+import { Tracker, type Ticket, displayKey, referenceKeys } from './tracker.ts';
 import { discoverForRoute, linkDoctorLines } from './pr-links.ts';
 import { copyRepoConfig, copyRepoId, fileCopyTicketsForRoute, writeStyleGuideCopy } from './style-guide-copy.ts';
 import { recordOverriddenSettings } from './repo-settings-overridden.ts';
@@ -6172,10 +6172,14 @@ switch (command) {
       // CREW-1364: the pushed copy goes too, but only once the work is known
       // to have landed — `drop` is also how an abandoned branch is removed,
       // and the remote may then hold the only copy. "Landed" is the same test
-      // closure detection uses: the ticket key names a commit on the base.
+      // closure detection uses: the ticket key or its tag names a commit on the
+      // base (CREW-4401: release subjects may carry only the tag). Offline, a
+      // typed tag is searched as itself, never as `ISSUE-` plus its number,
+      // which may be another ticket's.
       const { remote, base } = target.config.branch;
       if (remoteConfigured(target.dir, remote) && remoteBranchExists(target.dir, remote, branch)) {
-        if (findKeyInRange(target.dir, key, `${remote}/${base}`)) {
+        const names = ticket ? referenceKeys(ticket) : [wholeTag?.toUpperCase() ?? key];
+        if (findKeyInRange(target.dir, names, `${remote}/${base}`)) {
           emit.emit(deleteRemoteBranch(target.dir, remote, branch)
             ? `deleted ${remote}/${branch}`
             : `could not delete ${remote}/${branch}`);
