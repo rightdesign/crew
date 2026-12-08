@@ -8,7 +8,7 @@ It may be omitted when the ship has one route (or the command works fleet-wide).
 
 | Command | What it does |
 | --- | --- |
-| `crew connect [workspace[/project]]` | Resolve a workspace's ids into `crew.yaml`; on a first run, a setup wizard. A secondary workspace is `<primary>:<slug>`; see [Getting started](/getting-started#a-secondary-workspace). Scriptable with [wizard flags and `--json`](#non-interactive-crew-connect). With a workspace named, the key is chosen in this order: `--key` or `CREW_CONNECT_KEY`; a credential this machine already holds for that host and workspace; the key of a configured route in the same workspace on the same host (another project there), which the rendered route block then names the way that route does (keychain, key file, environment or inline); otherwise a device approval. A configured route's key is never used for another workspace or another host. With no workspace named, a key from a configured route is still the fallback. |
+| `crew connect [workspace[/project]]` | Resolve a workspace's ids into `crew.yaml`; on a first run, a setup wizard. A secondary workspace is `<primary>:<slug>`; see [Getting started](/getting-started#a-secondary-workspace). Scriptable with [wizard flags and `--json`](#non-interactive-crew-connect). With a workspace named, the key is chosen in this order: `--key` or `CREW_CONNECT_KEY`; a credential this machine already holds for that host and workspace; the key of a configured route in the same workspace on the same host (another project there), which the rendered route block then names the way that route does (keychain, key file, environment or inline); otherwise a device approval. A configured route's key is never used for another workspace or another host. With no workspace named, a key from a configured route is still the fallback. `--sign-in` skips every one of these and [approves the device again](#signing-in-again). |
 | `crew repos add ROUTE PATH` | Attach a local checkout to a route in `crew.yaml` Creates the Repos row when the tracker has none (`--name`, `--project`, `--no-create`; `--dry-run` previews). When the Repos row has to be created and the tracker has no Projects row, a terminal asks for a project name and prefix, creates the project (as `crew projects add` does) and links the row to it; without a terminal, or with `--json`, it exits 2 and `--json` prints `{ ok: false, reason: "no_projects", message }` (the message names `crew projects add`). `--dry-run` reports that a project would be needed. With several projects and none chosen it still asks for `--project`. |
 | `crew repos clone [ROUTE] NAME` | Clone a Repos row's remote (`https://github.com/<owner>/<repo>`, or SSH with `ship.cloneScheme: ssh`) into `<reposBasePath>/<workspace>/NAME` (or `--dir PATH`) and attach it as `crew repos add` would. Refuses a row with no remote or a repo already attached; a failed clone leaves `crew.yaml` untouched. `--dry-run` previews, `--json` emits progress events. |
 | `crew repos list ROUTE` | The checkouts a route has, with the Repos row each matches. `--json` prints `{ route, repos: [{ name, remote, repoRowId, attached, dir, exists, origin, matchedRow, hooksSource }] }`: every Repos row the route knows (attached or not), then each configured checkout that matches no row (`repoRowId: null`). `origin` is the checkout's origin URL when it differs from the row's `remote`; `hooksSource` is `repo` (a `.crew.yaml` with hooks), `route` or `none`. The text output is unchanged. |
@@ -166,7 +166,7 @@ A first-run connect needs no terminal when every answer is a flag, and `--json` 
 
 On a terminal the wizard still runs unless `--no-wizard` is given. Off a terminal, any one of the answer flags selects the flag path. An `--agent-bin` that is not executable is a `problem` event and exit 2, never a prompt. A `claude` that cannot be found fails only a real run (after sign-in, naming every directory searched); a `--dry-run` succeeds and its `done` event reports `agentBin: null` with an `agentBinNote`. With a `--key`, the key is written to a 0600 key file (there is no sign-in to put it in the keychain) so `crew.yaml` can name it.
 
-**Seats are matched by their Agent reference, never by name.** On this ship, a seat is the Crew row whose `Agent` field is the role's Agents row (`Developer`, `Design`, `QA`, `Triage`, `Pair`), so a row can be renamed to anything and is still found. A row is never taken as a seat because its name contains a role word, and connect never creates a row it could not match again. Two rows linked to the same Agents row are reported as an ambiguity unless the seat id this route already stored is one of them. When the Agents table cannot be read, or a seat row is not linked yet, connect keeps the stored seat id (while its row still exists on this ship), prints a note, and `crew agents sync` links it. The per-ship Release row has no Agents row: it is kept by its stored id and created only when none is stored. `--dry-run` reports the same decisions without writing.
+**Seats are matched by their Agent reference, never by name.** On this ship, a seat is the Crew row whose `Agent` field is the role's Agents row (`Developer`, `Design`, `QA`, `Triage`, `Pair`), so a row can be renamed to anything and is still found. A row is never taken as a seat because its name contains a role word, and connect never creates a row it could not match again. Two rows linked to the same Agents row are an ambiguity unless the seat id this route already stored is one of them: under `--json` it is the [`seat.<role>` choice](#choices), otherwise it is reported as a problem (`--choose seat.<role>=<row id>` answers it there too). When the Agents table cannot be read, or a seat row is not linked yet, connect keeps the stored seat id (while its row still exists on this ship), prints a note, and `crew agents sync` links it. The per-ship Release row has no Agents row: it is kept by its stored id and created only when none is stored. `--dry-run` reports the same decisions without writing.
 
 **`--json`** writes one JSON object per line on stdout, each `{event, message, ...data}`; all human text stays on stderr (including the route block). Device authorization needs no terminal under `--json`: the code arrives as a `device_code` event and crew keeps polling.
 
@@ -192,7 +192,9 @@ On a terminal the wizard still runs unless `--no-wizard` is given. Off a termina
 
 **What connect could not do stays visible.** Connect carries on past a step that fails and prints a warning; each one is also an item in `crew status` until a later connect completes the step, or a cycle sees it in place. A write connect cannot continue without (the Ships row, a seat's Crew row) still ends the run, and leaves its item. A release lock row that could not be created is the same `release_lock_missing` item the release phase raises.
 
-**Choices.** Where the wizard would ask, crew emits a `choice` event and exits **3** without writing anything past what is already idempotent. The caller asks, then runs the same command again adding `--choose KEY=VALUE` (repeatable). Re-running is safe: provisioning finds the rows it made.
+### Choices
+
+Where the wizard would ask, crew emits a `choice` event and exits **3** without writing anything past what is already idempotent. The caller asks, then runs the same command again adding `--choose KEY=VALUE` (repeatable). Re-running is safe: provisioning finds the rows it made.
 
 | Key | Asked when | Values |
 | --- | --- | --- |
@@ -201,8 +203,26 @@ On a terminal the wizard still runs unless `--no-wizard` is given. Off a termina
 | `install-template` | no project qualifies and the key can install the Issues template | `yes` or `no` |
 | `operator` | no Crew row matches the key's identity | a Crew row id, or `new` to create one |
 | `status.<value>` | the Issues table has a status the default contract does not know; one event per value | `yes` (resolved/terminal) or `no` |
+| `seat.<role>` (`dev`, `design`, `qa`, `triage`, `pair`) | more than one Crew row is linked to the role's agent and the route has not stored one of them; one event per role, each option's `label` the row's name and `detail` its id | one of the offered Crew row ids; anything else is a `problem` (stage `seat`) and exit 2 |
+
+The chosen row is stored as that route's seat (a row not yet belonging to a ship is claimed for this one, except the pair row), so later connects do not ask again, and a `seat_missing` item for the role clears as soon as the connect finishes.
 
 Exit codes: 0 connected, 2 stopped on a problem, 3 stopped on a `choice`.
+
+### Signing in again
+
+`crew connect <workspace>[/<project>] --sign-in` is for a key the tracker no longer accepts. It ignores every key already held for that workspace (stored, configured, a sibling route's, `CREW_CONNECT_KEY`) and starts a device approval (`device_code` under `--json`), then connects as usual with the new key. It needs a workspace and takes no `--key`.
+
+Nothing is changed until the approval succeeds, so abandoning, denying or letting the code expire leaves every stored key as it was. An approval for a different workspace than the one named is a `problem` (stage `sign_in`) and also changes nothing. Keys of other workspaces, on the same host or another, are never touched.
+
+Once approved, every configured route of that workspace uses the new key:
+
+- A route with no key in `crew.yaml` reads it from the key store, which is updated.
+- A route with `apiKey` (its own or inherited from `ship.apiKey`) gets the new key as its own `apiKey`.
+- A route with `apiKeyFile` has that variable's line rewritten in the file. When a route of another workspace reads the same line, the file is left alone and the route is pointed at a key file of its own.
+- A route that resolved `CREW_API_KEY` from the environment, or a new key the key store would not take, also gets a key file of its own.
+
+The new key is in place even when the connect then stops on a `choice`; answer it by running the command again without `--sign-in`. With `--dry-run` the approved key is stored, as for any dry-run sign-in, and neither `crew.yaml` nor a key file is changed.
 
 ## Ship control API
 

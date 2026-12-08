@@ -44,7 +44,8 @@ export function remedyHint(r: Remedy | undefined): string {
   if (r.detail) return r.detail;
   const connect = `run \`crew connect${r.route ? ` ${r.route}` : ''}\``;
   switch (r.action) {
-    case 'sign_in': return `${connect} and sign in`;
+    // CREW-4482: a plain connect reuses the stored key, so only `--sign-in` replaces a refused one.
+    case 'sign_in': return r.route ? `${connect.slice(0, -1)} --sign-in\`` : `${connect} and sign in`;
     case 'reconnect': return connect;
     case 'pick_seat': return `${connect} to pick a seat`;
     case 'locate_tool': return `add the directory holding ${r.tool ? `\`${r.tool}\`` : 'it'} to ship.extraPath in crew.yaml`;

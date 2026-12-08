@@ -106,6 +106,8 @@ export interface DiscoverOptions extends AuthOptions {
   storedSeats?: (route: string) => { seats?: Partial<Record<RoleName, string>>; releaseSeat?: string } | undefined;
   /** Where each thing this pass could not provision is recorded (CREW-4039). */
   steps?: ConnectSteps;
+  /** CREW-4482: `--choose seat.<role>=<row id>`; settles that role only when the row is one of its ambiguous candidates. */
+  seatChoices?: Partial<Record<RoleName, string>>;
 }
 
 /** One workspace this key's identity can see, whichever workspace minted it. */
@@ -273,6 +275,8 @@ export interface Discovered {
   shipNameAdopted?: string;
   /** Per-seat outcome of the Crew-row provisioning, for the `seat` events. */
   seatRows?: Array<{ role: string; id: string; action: 'matched' | 'claimed' | 'created' | 'would-create'; shipId?: string }>;
+  /** CREW-4482: roles more than one Crew row claims, for the caller to ask about. */
+  ambiguousSeats?: Array<{ role: RoleName; rows: Array<{ id: string; name: string }> }>;
   /** The operator's row could not be linked to this key's account (no write access), so it still has no User (CREW-4240). */
   operatorUnlinked?: boolean;
   /** This run wrote the operator's own account onto their Crew row. */
@@ -1073,13 +1077,21 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
     const stored = o.storedSeats?.(`${out.workspaceSlug}/${out.projectSlug ?? out.projectId}`);
     const listRows = (rs: SeatRow[]) => rs.map((r) => `"${r.name ?? ''}" (${r.id})`).join(', ');
 
+    // CREW-4482: a person's answer to an ambiguity, and the rows still waiting for one.
+    const settle = (role: RoleName, p: SeatPick): SeatPick => {
+      const chosen = o.seatChoices?.[role];
+      return p.ambiguous?.some((r) => r.id === chosen) ? { id: chosen, via: 'agent' } : p;
+    };
+    const askAbout = (role: RoleName, rs: SeatRow[]) =>
+      (out.ambiguousSeats ??= []).push({ role, rows: rs.map((r) => ({ id: r.id, name: r.name ?? '' })) });
+
     for (const role of ['dev', 'design', 'qa', 'triage'] as const) {
       const agentId = agentIdFor(role);
-      let pick = pickSeat(scoped, agentId, stored?.seats?.[role]);
+      let pick = settle(role, pickSeat(scoped, agentId, stored?.seats?.[role]));
       let id = pick.id;
       let seatAction: 'matched' | 'claimed' | 'created' | 'would-create' = 'matched';
       if (!id && !pick.ambiguous && agentId && seatShipId) {
-        const legacy = pickSeat(unclaimed, agentId);
+        const legacy = settle(role, pickSeat(unclaimed, agentId));
         if (legacy.ambiguous) pick = legacy;
         else if (legacy.id) {
           id = legacy.id;
@@ -1093,6 +1105,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
         }
       }
       if (pick.ambiguous) {
+        askAbout(role, pick.ambiguous);
         problem(`${pick.ambiguous.length} Crew rows on this ship are linked to the ${PERSONA_NAME[role]} agent, so the ${role} seat is ambiguous: ${listRows(pick.ambiguous)} — unlink all but one`, { step: `seat:${role}`, action: 'pick_seat', role, blocks: 'seat' });
         continue;
       }
@@ -1138,9 +1151,11 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
     // (unlike the four polled seats): an interactive session's own row is
     // a person's to place, not this command's. Matched by Agent reference only.
     const pairAgent = agentIdFor('pair');
-    let pairPick = pickSeat(scoped, pairAgent, stored?.seats?.pair);
-    if (!pairPick.id && !pairPick.ambiguous && pairAgent && seatShipId) pairPick = pickSeat(unclaimed, pairAgent);
+    let pairPick = settle('pair', pickSeat(scoped, pairAgent, stored?.seats?.pair));
+    // The pair row is never claimed, so a chosen one stays among the unclaimed and the stored id must reach this lookup.
+    if (!pairPick.id && !pairPick.ambiguous && pairAgent && seatShipId) pairPick = settle('pair', pickSeat(unclaimed, pairAgent, stored?.seats?.pair));
     if (pairPick.ambiguous) {
+      askAbout('pair', pairPick.ambiguous);
       problem(`${pairPick.ambiguous.length} Crew rows are linked to the Pair agent, so the pair seat is ambiguous: ${listRows(pairPick.ambiguous)} — unlink all but one`, { step: 'seat:pair', action: 'pick_seat', role: 'pair' });
     } else if (pairPick.id) {
       out.seats.pair = pairPick.id;

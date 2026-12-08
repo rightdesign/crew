@@ -140,7 +140,8 @@ import { buildWhoami, formatWhoami } from './whoami.ts';
 import { projectModeLabels, seatProjectRestrictions, withoutManualVerified } from './work-mode.ts';
 import { operatorTodo } from './attention.ts';
 import { operatorAttribution } from './operator-attribution.ts';
-import { probeSeats, mergeSeatAttention, seatMissingProblems, type SeatProbe } from './seat-missing.ts';
+import { probeSeats, mergeSeatAttention, seatMissingKey, seatMissingProblems, type SeatProbe } from './seat-missing.ts';
+import { applySignInKey } from './connect-sign-in.ts';
 import { probeSeatWrites, seatCannotWriteMessage, SEAT_NO_WRITE_REMEDY, probeSeatReads, describeSeatForbidden, describeSeatTables, isForbiddenError, seatForbiddenItem, seatForbiddenRepoLine, SEAT_FORBIDDEN_KEY, SEAT_NO_READ_REMEDY } from './seat-read-probe.ts';
 import { StaleWriteError } from '@tablation/client';
 import { releaseLockScope, type CreatingLockResult } from './board-lock.ts';
@@ -560,6 +561,7 @@ function usage(problem?: string, requested = false): never {
                                  resume with no argument clears only the whole-crew pause; a role or release pause needs its own resume
   crew log [route]               tail the log
   crew inbox [--member NAME]    your tickets across every workspace (or a colleague's)
+  crew connect <workspace>[/<project>] --sign-in [--json]  approve this device again and replace that workspace's key
   crew connect --sign-out [--host H] [--workspace W] [--json]  clear the keychain session a dry-run connect stored (no crew.yaml needed; nothing to remove still exits 0)
   crew connect                  resolve a workspace's ids into a crew.yaml block, then (admin key) sync personas/skills and mint seat keys (--no-agents-sync skips that; --no-mcp skips registering the Tablation MCP server with Claude Code; --mcp replace overwrites a different one; --dry-run works with no crew.yaml and writes none: no file, no rows, no seat keys — the device approval and workspace credential behave as in a real run; with no workspace named it first reuses the keychain session a previous dry-run stored for the host, falling back to device approval when that is missing or rejected, and the signed_in event's session field says which)
   crew disconnect               remove what connect installed for Pair (Claude MCP; Codex/Gemini instructions block and MCP entry per ship.pair)
@@ -5120,7 +5122,17 @@ switch (command) {
     const [argWorkspace, argProject] = splitConnectArg(arg);
     let workspace = argWorkspace ?? value('workspace-id') ?? value('workspace') ?? connectChoices.workspace;
     const project = argProject ?? value('project') ?? connectChoices.project;
-    const baseUrl = value('base-url') ?? cfg.routes[0]?.baseUrl ?? DEFAULT_BASE_URL;
+    // CREW-4482: `--sign-in` replaces one workspace's key, so no key held or given is used.
+    const signIn = flag('sign-in');
+    if (signIn && (!workspace || value('key') !== undefined)) {
+      const why = workspace ? '--sign-in takes no --key: the key comes from the device approval' : '--sign-in needs a workspace: crew connect <workspace>[/<project>] --sign-in';
+      emit.error(`crew connect: ${why}`, failureScope());
+      stopWithProblem(why, 'sign_in');
+    }
+    const signInRoute = signIn
+      ? cfg.routes.find((r) => r.route === arg) ?? cfg.routes.find((r) => splitRoute(r.route)[0] === workspace)
+      : undefined;
+    const baseUrl = value('base-url') ?? signInRoute?.baseUrl ?? cfg.routes[0]?.baseUrl ?? DEFAULT_BASE_URL;
     // No bare `cfg.ship.apiKey` to read here — it's only a fallback SOURCE the
     // route parser merges in, not a field of its own on `Ship`. Any
     // already-configured route's (already-merged) key is the next best
@@ -5128,7 +5140,7 @@ switch (command) {
     // CREW-3912: with a workspace named, a configured route's key is never borrowed here: it belongs
     // to one workspace on one host. The stored-credential and same-workspace-sibling steps below
     // choose the key instead, and a device approval is the last resort.
-    let apiKey = value('key') ?? process.env.CREW_CONNECT_KEY ?? (workspace ? undefined : cfg.routes.find((c) => c.apiKey)?.apiKey);
+    let apiKey = signIn ? undefined : value('key') ?? process.env.CREW_CONNECT_KEY ?? (workspace ? undefined : cfg.routes.find((c) => c.apiKey)?.apiKey);
     // CREW-2447: where a key given up front came from, for the `signed_in` event.
     const givenKeySource: 'flag' | 'config' = value('key') ?? process.env.CREW_CONNECT_KEY ? 'flag' : 'config';
     // CREW-3912: set when a sibling route in this workspace supplied the key; the route block names it as that route does.
@@ -5162,7 +5174,7 @@ switch (command) {
     // workspace is already known (an explicit `crew connect ws[/proj]` or
     // `--workspace`); a bare `crew connect` doesn't know which workspace to
     // look up until AFTER a login (device or otherwise) says so.
-    if (!apiKey && workspace && store) {
+    if (!signIn && !apiKey && workspace && store) {
       try {
         // CREW-2668: a bare slug of a secondary workspace finds the session
         // stored under its full address, and the other way round.
@@ -5186,7 +5198,7 @@ switch (command) {
     }
     // CREW-3912: a configured route in the same workspace on the same host (another project there)
     // already has a key that works for it; reuse it rather than starting a device approval.
-    if (!apiKey && workspace) {
+    if (!signIn && !apiKey && workspace) {
       const host = hostFromUrl(baseUrl);
       const full = rememberedAddressFor(cfg.ship.stateDir, host, workspace);
       siblingKey = siblingRouteKey(cfg.routes, host, (w) => w === workspace || w === full, hostFromUrl);
@@ -5291,18 +5303,34 @@ switch (command) {
       const deviceWorkspace = 'path' in result.workspace && typeof result.workspace.path === 'string'
         ? result.workspace.path : result.workspace.slug;
       if (!workspace) workspace = deviceWorkspace;
+      // CREW-4482: nothing is written until the approval proves to be for the named workspace,
+      // and the session goes under the address the workspace's routes read it from.
+      let address = deviceWorkspace;
+      if (signIn) {
+        let named: { id: string; slug: string; path?: string } | undefined;
+        try {
+          named = await connectGet({ baseUrl, apiKey, userAgent: cfg.ship.userAgent }, `/workspaces/${encodeURIComponent(workspace).replace(/%3A/gi, ':')}`);
+        } catch { named = undefined; }
+        if (named?.id !== result.workspace.id) {
+          const why = `the approval was for workspace "${deviceWorkspace}", which is not "${workspace}" (or it could not be read); nothing was changed`;
+          emit.error(`crew connect: ${why}`, failureScope());
+          stopWithProblem(why, 'sign_in');
+        }
+        address = named!.path ?? named!.slug;
+      }
+      const newSession = {
+        apiKey: result.apiKey.key,
+        workspaceId: result.workspace.id,
+        identityId: result.identity.id,
+        createdAt: result.apiKey.createdAt,
+      };
       if (store) {
         try {
-          await store.set(hostFromUrl(baseUrl), deviceWorkspace, {
-            apiKey: result.apiKey.key,
-            workspaceId: result.workspace.id,
-            identityId: result.identity.id,
-            createdAt: result.apiKey.createdAt,
-          });
+          await store.set(hostFromUrl(baseUrl), address, newSession);
           keychainBacked = true;
-          sessionAddress = deviceWorkspace;
-          rememberSession(cfg.ship.stateDir, hostFromUrl(baseUrl), deviceWorkspace);
-          emit.note(`API key stored in the OS keychain for ${hostFromUrl(baseUrl)}/${deviceWorkspace}.`);
+          sessionAddress = address;
+          rememberSession(cfg.ship.stateDir, hostFromUrl(baseUrl), address);
+          emit.note(`API key stored in the OS keychain for ${hostFromUrl(baseUrl)}/${address}.`);
         } catch (e) {
           emit.warn(withFix(
             `could not store the key in the OS keychain — ${(e as Error).message} — falling back to a key file`,
@@ -5313,6 +5341,37 @@ switch (command) {
       } else {
         emit.warn('no OS keychain support on this platform — falling back to a key file');
         steps.fail({ step: 'key_store', message: 'this platform has no OS keychain, so the key is kept in a file', action: 'none' });
+      }
+      if (signIn) {
+        const host = hostFromUrl(baseUrl);
+        const spellings = [workspace, address];
+        const targets = cfg.routes.filter((r) => hostFromUrl(r.baseUrl) === host
+          && (r.resolved?.workspaceId === result.workspace.id || spellings.includes(splitRoute(r.route)[0])));
+        if (!dryRun) {
+          // The same workspace may also be stored under another spelling of its address.
+          const routeSpellings = targets.map((r) => splitRoute(r.route)[0]);
+          for (const slug of new Set([...routeSpellings, ...spellings])) {
+            if (!store || !keychainBacked || slug === address) continue;
+            try {
+              if (routeSpellings.includes(slug) || (await store.get(host, slug))?.workspaceId === result.workspace.id) {
+                await store.set(host, slug, newSession);
+              }
+            } catch (e) {
+              emit.warn(`could not replace the key stored for ${host}/${slug} — ${(e as Error).message}`);
+            }
+          }
+          const applied = applySignInKey({
+            targets, routes: cfg.routes, apiKey: result.apiKey.key, keychainStored: keychainBacked,
+            crewHome: CREW_HOME, configFile: cfg.configFile, stateDir: cfg.ship.stateDir,
+          });
+          for (const line of applied.changed) routineLine(line);
+          for (const f of applied.failed) {
+            emit.warn(`${f.route} still names its old key — ${f.reason}`);
+            connectEvents.emit('problem', `${f.route} still names its old key — ${f.reason}`, { stage: 'sign_in' });
+          }
+        }
+        // Everything later in this run reads these routes from memory.
+        for (const r of targets) r.apiKey = result.apiKey.key;
       }
     }
     const authOpts = { baseUrl, apiKey, userAgent: cfg.ship.userAgent };
@@ -5364,8 +5423,13 @@ switch (command) {
       lastSyncedName: (r: string) => readSyncedName(resolvedPathFor(cfg.ship.stateDir, r)),
     };
 
+    // CREW-4482: `--choose seat.<role>=<Crew row id>`.
+    const seatChoices = Object.fromEntries(
+      ROLE_NAMES.flatMap((role) => (connectChoices[`seat.${role}`] === undefined ? [] : [[role, connectChoices[`seat.${role}`]]])),
+    );
+
     const runConnect = async (ws: string, proj: string | undefined): Promise<void> => {
-      let found = await discover({ ...authOpts, workspace: ws, project: proj, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r), steps });
+      let found = await discover({ ...authOpts, workspace: ws, project: proj, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r), seatChoices, steps });
       // CREW-2668: the route and `hydrateApiKeys` use `found.workspaceSlug`, so
       // the keychain entry and remembered pointer must sit under it too.
       if (store && keychainBacked && sessionAddress && sessionAddress !== found.workspaceSlug) {
@@ -5406,7 +5470,7 @@ switch (command) {
           const installedSlug = await offerTemplateInstall(authOpts, found.workspaceId, canAsk ? undefined : true);
           if (installedSlug) {
             connectEvents.emit('template_installed', `installed project ${installedSlug}`, { projectSlug: installedSlug });
-            found = await discover({ ...authOpts, workspace: ws, project: installedSlug, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r), steps });
+            found = await discover({ ...authOpts, workspace: ws, project: installedSlug, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r), seatChoices, steps });
           }
         }
       }
@@ -5423,6 +5487,20 @@ switch (command) {
         connectEvents.emit('ship_row', `Ships row "${found.shipRow.name}" ${found.shipRow.action}`, found.shipRow);
       }
       steps.flush();
+      // CREW-4482: a seat two rows claim is the person's to pick; nothing is written until then.
+      if (connectEvents.json && found.ambiguousSeats?.length) {
+        const asks = found.ambiguousSeats.map((s) => ({
+          key: `seat.${s.role}`,
+          message: `${s.rows.length} Crew rows are linked to the ${s.role} agent — which one is the ${s.role} seat?`,
+          options: s.rows.map((r) => ({ value: r.id, label: r.name || 'unnamed row', detail: r.id })),
+        }));
+        for (const a of asks) {
+          const answer = connectChoices[a.key];
+          if (answer !== undefined) stopWithProblem(`--choose ${a.key}=${answer} is not one of ${a.options.map((o) => o.value).join(', ')}`, 'seat');
+        }
+        for (const a of asks.slice(1)) connectEvents.emit('choice', a.message, choiceData(a.key, a.options));
+        stopForChoice(asks[0]!.key, asks[0]!.message, asks[0]!.options);
+      }
       // The route's own identity, built from the SLUGS `discover()` resolved
       // — never from a display name, which may hold spaces/mixed case a
       // route string and a state-file path segment cannot.
@@ -5714,6 +5792,10 @@ switch (command) {
         emit.note(`Resolved ids written to ${resolvedPath}`);
         // CREW-4038: a successful connect lets every failed repair be tried again.
         clearSelfRepairs(new State(cfg.ship.stateDir), route);
+        // CREW-4482: a seat resolved here is no longer missing; do not wait for the next cycle to say so.
+        for (const role of [...Object.keys(found.seats), ...(found.releaseSeat ? ['release'] : [])]) {
+          clearShipAttention(new State(cfg.ship.stateDir), seatMissingKey(routeSlug(route), role));
+        }
       }
       // CREW-1603: seats already linked to Agents rows get their agent keys now;
       // a first connect has none linked yet, and `crew agents sync` mints them.

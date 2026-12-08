@@ -134,7 +134,7 @@ test('no builder puts a command instruction in its message', () => {
 test('a refused key is signed in again, a missing permission goes to an admin, other refusals offer nothing', () => {
   const refused = (status: number) => sa.agentLogRefusedItem('w/p', 'dev', status, undefined, NOW);
   assert.deepEqual(refused(401).remedy, { action: 'sign_in', route: 'w/p', role: 'dev' });
-  assert.match(withHint(refused(401).message, refused(401).remedy), /`crew connect w\/p` and sign in$/);
+  assert.match(withHint(refused(401).message, refused(401).remedy), /`crew connect w\/p --sign-in`$/);
   assert.equal(refused(403).remedy.action, 'needs_admin');
   assert.ok(refused(403).remedy.detail);
   assert.equal(refused(400).remedy.action, 'none');
@@ -166,7 +166,7 @@ test('the reference table lists every attention kind and doctor problem kind', (
 test('the terminal hint comes from the remedy', () => {
   assert.match(remedyHint({ action: 'pick_seat', route: 'w/p', role: 'dev' }), /`crew connect w\/p`/);
   assert.match(remedyHint({ action: 'reconnect' }), /`crew connect`/);
-  assert.match(remedyHint({ action: 'sign_in', route: 'w/p' }), /`crew connect w\/p`/);
+  assert.match(remedyHint({ action: 'sign_in', route: 'w/p' }), /`crew connect w\/p --sign-in`/);
   assert.match(remedyHint({ action: 'install_scheduler' }), /`crew install`/);
   assert.match(remedyHint({ action: 'locate_tool', tool: 'pnpm' }), /`pnpm`.*ship\.extraPath/);
   assert.equal(remedyHint({ action: 'none' }), '');
