@@ -231,3 +231,33 @@ test("the primary checkout is never taken for the ticket's worktree, even on the
   const plan = planRunWorktree(dir, cfg(dir), numbered('ISSUE-50', 'ZED-50'), 'dev', { numberShared: true });
   assert.notEqual(plan.path, dir);
 });
+
+// CREW-4425: the directory of a slug-after-number branch does not end in the ticket number.
+test('a pushed worktree whose directory ends in the slug is reused, even after a retitle', () => {
+  const { root, dir } = fixture();
+  const slugged = resolveRepoConfig(null, { branch: { name: 'issue-{number}-{slug}' } }, dir);
+  const titled = (title: string): Ticket => ({ ...ticket(), title }) as Ticket;
+  const path = applyRunWorktree(dir, slugged, planRunWorktree(dir, slugged, titled('Fix login'), 'dev'))!;
+  assert.equal(path, join(root, 'repo-issue-90009-fix-login'));
+  writeFileSync(join(path, 'mine.txt'), 'm');
+  sh(path, 'add', '.');
+  sh(path, 'commit', '-qm', 'work');
+  sh(path, 'push', '-q', 'origin', 'HEAD');
+  for (const title of ['Fix login', 'Fix the sign-in page']) {
+    const again = planRunWorktree(dir, slugged, titled(title), 'dev');
+    assert.equal(again.action, 'reuse');
+    assert.equal(applyRunWorktree(dir, slugged, again), path);
+  }
+});
+
+test('a worktree at the old nested path of a slashed branch is found by its branch, unpushed work kept (CREW-4425)', () => {
+  const { root, dir } = fixture();
+  const slashed = resolveRepoConfig(null, { branch: { name: 'feature/{number}-{slug}' } }, dir);
+  const titled = { ...ticket(), title: 'Fix login' } as Ticket;
+  const nested = join(root, 'repo-feature', '90009-fix-login');
+  sh(dir, 'worktree', 'add', '-q', '-b', 'feature/90009-fix-login', nested);
+  sh(nested, 'commit', '-q', '--allow-empty', '-m', 'unpushed');
+  const plan = planRunWorktree(dir, slashed, titled, 'dev');
+  assert.equal(plan.action, 'leave-unpushed');
+  assert.equal(plan.path, nested);
+});
