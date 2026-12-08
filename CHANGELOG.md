@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.181.15] — 2026-12-08
+
+- CREW-4416 Fixed an intermittently failing test of the worktree sweep; no change to how crew behaves.
+
 ## [0.181.14] — 2026-12-08
 
 - CREW-4381 `crew unassign NNN` and `crew drop NNN` no longer read the ticket number as a route name; on a ship with several routes they find the route whose board has the ticket.
