@@ -74,7 +74,7 @@ export function routePeriscopeProblems(o: {
   if (o.tablePresent === false && !o.snapshotStale) {
     out.push({ severity: 'blocker', kind: 'periscopes_table_missing', route: o.route,
       message: `${o.route}: hostPeriscopes is on but this workspace has no Periscopes table (confirmed against the workspace)`,
-      remedy: { action: 'needs_admin', route: o.route, detail: 'update the Issues app to add the Periscopes table, then run `crew connect`' } });
+      remedy: { action: 'needs_admin', route: o.route, detail: 'update the Issues app to add the Periscopes table' } });
   }
   return out;
 }

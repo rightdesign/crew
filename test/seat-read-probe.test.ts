@@ -66,6 +66,10 @@ test('seatForbiddenItem carries the remedy under a stable key', () => {
   assert.ok(withHint(i.message, i.remedy).includes(SEAT_NO_READ_REMEDY));
 });
 
+test('no seat refusal pass-on text names a crew command (CREW-4479)', () => {
+  for (const detail of [seatForbiddenItem().remedy.detail!, SEAT_NO_READ_REMEDY]) assert.doesNotMatch(detail, /`crew |\bcrew (agents|connect)\b/);
+});
+
 const SHIPS_403 = new Error('PATCH /data-models/ships-model/records/r1 -> 403: No WRITE access to this model');
 
 test('forbiddenDetail extracts method, table and verb from the client error', () => {
@@ -79,14 +83,14 @@ test('a WRITE refusal on Ships names Ships, PATCH and the grant, not the re-mint
   assert.ok(i.message.includes('PATCH Ships -> 403 No WRITE access'));
   assert.ok(withHint(i.message, i.remedy).includes('grant WRITE on Ships'));
   assert.ok(!i.message.includes('ships-model'));
-  assert.ok(!withHint(i.message, i.remedy).includes('re-mint'));
+  assert.ok(!withHint(i.message, i.remedy).includes(SEAT_NO_READ_REMEDY));
 });
 
 test('READ refusal on Issues keeps the project-role remedy; other tables get a grant remedy', () => {
   assert.equal(remedyFor({ table: 'Issues', verb: 'READ' }), SEAT_NO_READ_REMEDY);
   assert.equal(remedyFor({ table: 'Comments', verb: 'READ' }), 'grant READ on Comments to the agent role');
   const i = seatForbiddenItem(new Date(), new Error('GET /data-models/issues-model/records -> 403: No READ access to this model'), route());
-  assert.ok(withHint(i.message, i.remedy).includes('re-mint'));
+  assert.ok(withHint(i.message, i.remedy).includes(SEAT_NO_READ_REMEDY));
 });
 
 test('describeSeatTables lists each probed table', () => {

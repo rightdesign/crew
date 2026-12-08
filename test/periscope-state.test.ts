@@ -68,6 +68,12 @@ test('hosting findings: missing preview hook is a note, missing table a blocker,
   assert.equal(routePeriscopeProblems({ route: 'r', hosts: true, repos, tablePresent: undefined }).length, 1);
 });
 
+test('the missing-table pass-on text names no crew command (CREW-4479)', () => {
+  const [p] = routePeriscopeProblems({ route: 'r', hosts: true, repos: [], tablePresent: false });
+  assert.equal(p!.remedy.action, 'needs_admin');
+  assert.doesNotMatch(p!.remedy.detail!, /\bcrew [a-z]/);
+});
+
 test('previewHostFinding: unresolvable is attention, unset stays a blocker', () => {
   assert.equal(previewHostFinding('ship.previewHost "x" does not resolve from this machine').kind, 'preview_host_unresolvable');
   assert.equal(previewHostFinding('ship.previewHost "x" does not resolve from this machine').severity, 'attention');

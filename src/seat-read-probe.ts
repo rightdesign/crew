@@ -17,10 +17,14 @@ import { seatBlocks } from './ship-attention.ts';
 import { SEAT_KEY_ROLES, resolveReleaseKey, resolveSeatKey } from './seat-keys.ts';
 import type { ShipAttentionItem } from './ship-attention.ts';
 
-/** What an operator does about a seat that cannot read Issues. */
+/**
+ * What an operator does about a seat that cannot read Issues. It is a `needs_admin`
+ * detail, so it names no command; no re-mint is needed, as a project that gains a
+ * default agent role gives it to the agent members that have none (TABL-2550).
+ */
 export const SEAT_NO_READ_REMEDY =
-  'the project has no default role for agent keys — update the Issues app\'s template, then re-mint with ' +
-  '`crew agents sync --revoke-seat-keys`, or assign the Crew seat role to the agent members';
+  'the project has no default role for agent keys — update the Issues app\'s template, ' +
+  'or assign the Crew seat role to the agent members';
 
 export type SeatProbeState = 'ok' | 'forbidden' | 'unknown';
 

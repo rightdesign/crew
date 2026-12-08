@@ -21,7 +21,7 @@ remedy: { action: RemedyAction; route?: string; repo?: string; role?: string; to
 
 The list is closed, but a later crew may add to it: **a client that meets an action it does not know ignores it, shows the message and offers nothing.**
 
-`detail` is meant to be shown by a client only on `needs_admin`. On every other action it is the terminal user's hint, which may name a command.
+`detail` is meant to be shown by a client only on `needs_admin`. On every other action it is the terminal user's hint, which may name a command. A `needs_admin` detail names no `crew` command.
 
 ## `blocks`
 
