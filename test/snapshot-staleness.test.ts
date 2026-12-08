@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ResolvedIds } from '../src/config.ts';
-import { compareSnapshot, isStale, liveReleaseSeat, snapshotAge, staleSnapshotMessage } from '../src/snapshot-staleness.ts';
+import { compareSnapshot, isStale, snapshotAge, staleSnapshotMessage } from '../src/snapshot-staleness.ts';
 import { planFix } from '../src/doctor-fix.ts';
 import { routePeriscopeProblems } from '../src/periscopes.ts';
 
@@ -24,23 +24,17 @@ test('a table the workspace lost is reported as removed', () => {
 });
 
 test('an unchanged snapshot is not stale and says nothing', () => {
-  const d = compareSnapshot(base({ shipsModelId: 's', releaseSeat: 'r' }), { models: [{ id: 's', name: 'ships' }], releaseSeat: 'r', shipRowHasMachineId: true });
+  const d = compareSnapshot(base({ shipsModelId: 's', releaseSeat: 'r' }), { models: [{ id: 's', name: 'ships' }], releaseSeats: 1, shipRowHasMachineId: true });
   assert.equal(isStale(d), false);
   assert.equal(staleSnapshotMessage('w/p', d), undefined);
 });
 
 test('a Ships row without machine_id is a finding; a new release seat alone is not (the cycle repairs it)', () => {
-  const d = compareSnapshot(base(), { models: [], releaseSeat: 'r', shipRowHasMachineId: false });
-  assert.ok(d.releaseSeatNew && d.shipRowLacksMachineId);
+  const d = compareSnapshot(base(), { models: [], releaseSeats: 1, shipRowHasMachineId: false });
+  assert.ok(d.releaseSeats === 1 && d.shipRowLacksMachineId);
   assert.match(staleSnapshotMessage('w/p', d)!, /machine_id/);
   assert.doesNotMatch(staleSnapshotMessage('w/p', d)!, /Release seat/);
-  assert.equal(isStale(compareSnapshot(base(), { models: [], releaseSeat: 'r', shipRowHasMachineId: true })), false);
-});
-
-test("liveReleaseSeat finds this ship's Release row only", () => {
-  const rows = [{ id: 'a', name: 'Release agent', ship_id: 'other' }, { id: 'b', name: 'Release agent', ship_id: { id: 'mine' } }];
-  assert.equal(liveReleaseSeat(rows, 'mine'), 'b');
-  assert.equal(liveReleaseSeat(rows, undefined), undefined);
+  assert.equal(isStale(compareSnapshot(base(), { models: [], releaseSeats: 1, shipRowHasMachineId: true })), false);
 });
 
 test('snapshotAge', () => {

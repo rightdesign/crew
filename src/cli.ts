@@ -186,9 +186,9 @@ import { mcpUrlFor } from './claude-mcp.ts';
 import { pairInstallerFor, harnessPromptNote, isPairHarness } from './pair-install.ts';
 import { adapterFor, resolveSeat, resolveToolchain, shipToolchains, toolchainVendor, isOriLauncher, isOmlxLauncher } from './toolchain.ts';
 import { launcherExecutable, readOmlxSettings, interpretOmlxProbe, omlxModelPresent } from './launcher.ts';
-import { clearSelfRepairs, recentRepairs, recordRepair } from './self-repair.ts';
+import { clearSelfRepairs, recentRepairs, recordRepair, repairableReleaseSeats } from './self-repair.ts';
 import { refreshForRoute as refreshSnapshotFor } from './interface-refresh.ts';
-import { compareSnapshot, isStale, liveReleaseSeat, snapshotAge, staleSnapshotMessage, type SnapshotDiff } from './snapshot-staleness.ts';
+import { compareSnapshot, isStale, snapshotAge, staleSnapshotMessage, type SnapshotDiff } from './snapshot-staleness.ts';
 import { gatherHealth, planFix, planEnable, routesInScope, schedulerInstalled } from './doctor-fix.ts';
 import { DoctorReport, renderDoctor, fixPhaseNothingToOffer } from './doctor-report.ts';
 import {
@@ -1921,9 +1921,11 @@ async function snapshotDiffFor(c: Route): Promise<SnapshotDiff | undefined> {
     const [ships, crew] = await Promise.all([tracker.shipRows(), tracker.crewRows()]);
     const matched = matchShipRows(ships, cfg.ship.name, doctorMachineId(cfg.ship.stateDir));
     const row = matched.rows.length === 1 ? matched.rows[0]! : undefined;
+    const releaseSeats = r.releaseSeat ? [] : await repairableReleaseSeats(
+      { route: c, ship: cfg.ship, ships, crewRows: crew }, doctorMachineId(cfg.ship.stateDir));
     return compareSnapshot(r, {
       models,
-      releaseSeat: liveReleaseSeat(crew, row?.id),
+      releaseSeats: releaseSeats.length,
       shipRowHasMachineId: row && matched.hasColumn ? matched.by === 'machine_id' : undefined,
     });
   } catch { return undefined; }
@@ -8774,11 +8776,14 @@ switch (command) {
         R.line(
           route.resolved?.releaseSeat
             ? 'release seat:    this ship has its own Release Crew row\n'
-            : snapDiff?.releaseSeatNew
+            : snapDiff?.releaseSeats === 1
               ? 'release seat:    the workspace has this ship\'s Release row; crew stores it on its next cycle\n'
+            : snapDiff?.releaseSeats
+              ? `release seat:    ${snapDiff.releaseSeats} Crew rows of this ship could be it; a person has to choose one\n`
             : flag('offline')
               ? `release seat:    none in the snapshot${offlineNote}\n`
-            : 'release seat:    none — release comments are credited to the dev seat until the Crew table has this ship\'s row\n',
+            : 'release seat:    none — release comments are credited to the dev seat; crew takes a Crew row of this ship only if it is ' +
+              'linked to the release agent, or is named "Release agent" with no agent or person\n',
         );
 
         // CREW-1797: the key's role decides which hints below make sense. A

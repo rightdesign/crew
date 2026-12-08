@@ -287,9 +287,8 @@ function machineIdOf(ship: Ship): string | undefined {
 }
 
 /** This machine's one Ships row, or undefined when there is none or it is ambiguous. */
-function myRow(o: RowRepairInput): { row: ShipRow; claims?: string } | undefined {
+function myRow(o: Pick<RowRepairInput, 'ships' | 'ship'>, machineId = machineIdOf(o.ship)): { row: ShipRow; claims?: string } | undefined {
   if (o.ships.length === 0) return undefined;
-  const machineId = machineIdOf(o.ship);
   const { rows, by } = matchShipRows(o.ships, o.ship.name, machineId);
   const row = rows.length === 1 ? rows[0]! : undefined;
   if (!row) return undefined;
@@ -302,7 +301,7 @@ function myRow(o: RowRepairInput): { row: ShipRow; claims?: string } | undefined
 type AgentRows = Array<{ id: string; name?: string | null; project_id?: string | null; updated_at?: string }>;
 
 /** The workspace's Agents rows, read at most once and only when a repair needs them; undefined when unreadable. */
-function agentsReader(o: RepairContext): () => Promise<AgentRows | undefined> {
+function agentsReader(o: Pick<RepairContext, 'route' | 'ship'>): () => Promise<AgentRows | undefined> {
   let read: Promise<AgentRows | undefined> | undefined;
   return () => (read ??= (async () => {
     try {
@@ -344,23 +343,46 @@ async function repairSeatLinks(o: RowRepairInput, agents: () => Promise<AgentRow
 }
 
 /**
- * The route stores no release seat although the Crew table has this ship's row:
- * the one linked to the release agent, else the one crew itself would have
- * created (its name, no agent). Two of them are a person's choice.
+ * The Crew rows that could be this ship's release seat: those linked to the
+ * release agent, else those crew itself would have created (its name, no agent,
+ * no person). Undefined when the Agents table is needed and cannot be read.
+ */
+async function releaseSeatCandidates(
+  route: Route, crewRows: CrewRow[], shipId: string, agents: () => Promise<AgentRows | undefined>,
+): Promise<CrewRow[] | undefined> {
+  const seats = new Set(Object.values(route.resolved!.seats));
+  const mine = crewRows.filter((c) => c.ship_id === shipId && !seats.has(c.id));
+  if (mine.length === 0) return [];
+  const agentRows = await agents();
+  if (!agentRows) return undefined;
+  const releaseAgent = personaRow(agentRows, RELEASE_AGENT_NAME, route.resolved!.projectId)?.id;
+  const linked = releaseAgent ? mine.filter((c) => c.agent_id === releaseAgent) : [];
+  return linked.length ? linked : mine.filter((c) => !c.agent_id && !c.user_id && c.name === RELEASE_AGENT_NAME);
+}
+
+/**
+ * What the next cycle would find for a route storing no release seat (CREW-4494),
+ * so doctor promises only what the cycle does. Writes nothing.
+ */
+export async function repairableReleaseSeats(
+  o: Pick<RowRepairInput, 'route' | 'ship' | 'ships' | 'crewRows'>, machineId: string | undefined,
+): Promise<CrewRow[]> {
+  const shipId = myRow(o, machineId)?.row.id;
+  if (!shipId) return [];
+  return (await releaseSeatCandidates(o.route, o.crewRows, shipId, agentsReader(o))) ?? [];
+}
+
+/**
+ * The route stores no release seat although the Crew table has this ship's row
+ * (see {@link releaseSeatCandidates}). Two of them are a person's choice.
  */
 async function repairReleaseSeat(o: RowRepairInput, agents: () => Promise<AgentRows | undefined>, shipId: string | undefined): Promise<void> {
   const resolved = o.route.resolved!;
   const condition = 'release_seat';
   if (resolved.releaseSeat || !shipId) { settleCondition(o.state, o.route.route, condition); return; }
   if (!existsSync(resolvedPathFor(o.ship.stateDir, o.route.route))) return;
-  const seats = new Set(Object.values(resolved.seats));
-  const mine = o.crewRows.filter((c) => c.ship_id === shipId && !seats.has(c.id));
-  if (mine.length === 0) { settleCondition(o.state, o.route.route, condition); return; }
-  const agentRows = await agents();
-  if (!agentRows) return;
-  const releaseAgent = personaRow(agentRows, RELEASE_AGENT_NAME, resolved.projectId)?.id;
-  const linked = releaseAgent ? mine.filter((c) => c.agent_id === releaseAgent) : [];
-  const candidates = linked.length ? linked : mine.filter((c) => !c.agent_id && !c.user_id && c.name === RELEASE_AGENT_NAME);
+  const candidates = await releaseSeatCandidates(o.route, o.crewRows, shipId, agents);
+  if (!candidates) return;
   if (candidates.length === 0) { settleCondition(o.state, o.route.route, condition); return; }
   if (candidates.length > 1) {
     await needsChoice(o, condition, 'release', `${candidates.length} Crew rows of this ship could be its release seat, so a person has to choose one`);

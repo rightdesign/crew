@@ -327,3 +327,36 @@ test('a cycle does not take another key, or a row that merely exists, as the ste
   await r.cycle();
   assert.deepEqual(connectSteps(r.state), ['ships_row_update', 'ssh_key']);
 });
+
+// CREW-4494: doctor's release seat line follows the rule the cycle repairs by.
+async function doctorReleaseLine(r: Awaited<ReturnType<typeof rig>>): Promise<string> {
+  const config = join(r.dir, 'crew.yaml');
+  writeFileSync(config, `ship:\n  name: Test Ship\n  agent: { bin: /bin/echo }\n  stateDir: ${r.dir}\n  logFile: ${r.ship.logFile}\nroutes:\n  - route: ws/proj\n    enabled: true\n    dir: ${r.dir}\n    baseUrl: ${r.fake.baseUrl}\n    apiKey: sk\n`);
+  // The project's model listing: doctor compares the snapshot with the workspace only when it can be read.
+  r.fake.table('', []);
+  const run = promisify(execFile)(process.execPath, [CREW, 'doctor', '--verbose'], { env: { ...process.env, ...CREW_ENV, CREW_CONFIG: config, HOME: r.dir } });
+  // Doctor exits non-zero for this bare rig's other findings; only the one line matters.
+  const { stdout } = await run.catch((e: { stdout: string }) => e);
+  return stdout.split('\n').find((l) => l.startsWith('release seat:')) ?? stdout;
+}
+
+const releaseRow = (o: Partial<Row>): Row => ({ id: 'row-release', name: 'Release agent', ship_id: 'ship-1', agent_id: null, user_id: null, ...o });
+const withRelease = (...rows: Row[]) => [...healthy().filter((c) => c.id !== 'row-release'), ...rows];
+
+for (const [name, rows, shipRow, line] of [
+  ['an unlinked row named Release', [releaseRow({ name: 'Release' })], {}, /none — .*named "Release agent"/],
+  ['a person’s row named Release agent', [releaseRow({ user_id: 'u-2' })], {}, /none — /],
+  ['a row on a Ships row another machine claims', [releaseRow({})], { machine_id: 'someone-else' }, /none — /],
+  ['the row connect creates', [releaseRow({})], {}, /stores it on its next cycle/],
+  ['a row linked to the release agent', [releaseRow({ name: 'Releases', agent_id: 'a-release' })], {}, /stores it on its next cycle/],
+  ['two candidate rows', [releaseRow({}), releaseRow({ id: 'row-release-2' })], {}, /2 Crew rows .*choose/],
+] as Array<[string, Row[], Partial<Row>, RegExp]>) {
+  test(`doctor's release seat line for ${name} matches what the cycle does`, async () => {
+    const r = await rig({ crew: withRelease(...rows), shipRow, resolved: { releaseSeat: undefined, projectId: 'p' } });
+    const printed = await doctorReleaseLine(r);
+    assert.match(printed, line);
+    await r.cycle();
+    assert.equal(!!r.stored().releaseSeat, /next cycle/.test(printed), printed);
+    assert.equal(r.items().some((i) => i.remedy.action === 'pick_seat'), /choose/.test(printed), printed);
+  });
+}

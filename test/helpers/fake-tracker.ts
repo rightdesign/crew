@@ -88,6 +88,8 @@ export class FakeTracker {
       const model = parts[2] ?? '';
       const rows = this.tables.get(model);
       if (!rows) return send(404, { message: `no such model ${model}` });
+      // `GET /api/data-models?projectId=`: a test that needs the listing gives it as `table('', models)`.
+      if (req.method === 'GET' && parts.length === 2) return send(200, rows);
 
       const columns = this.schemas.get(model);
       if (req.method === 'GET' && parts.length === 3 && columns) {

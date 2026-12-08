@@ -32,8 +32,8 @@ export interface SnapshotDiff {
   added: string[];
   /** Tables the snapshot names that the workspace no longer has (or has under another id). */
   removed: string[];
-  /** The workspace has this ship's Release Crew row; the snapshot has no release seat. */
-  releaseSeatNew: boolean;
+  /** Crew rows the cycle could store as the release seat the snapshot lacks: one is stored, more are a person's choice. */
+  releaseSeats: number;
   /** The Ships row was matched by name and carries no `machine_id` (it predates machine ids). */
   shipRowLacksMachineId: boolean;
 }
@@ -41,23 +41,13 @@ export interface SnapshotDiff {
 export interface LiveSnapshot {
   /** The project's data models as `GET /data-models?projectId=` lists them. */
   models: Array<{ id: string; name: string }>;
-  /** This ship's Release Crew row, when the workspace has it. */
-  releaseSeat?: string;
+  /** How many Crew rows could be this ship's release seat (`repairableReleaseSeats`). */
+  releaseSeats?: number;
   /** `false` when a Ships row exists for this ship but has no `machine_id` set. */
   shipRowHasMachineId?: boolean;
 }
 
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-
-/** The release seat a fresh connect would resolve: a Crew row scoped to this ship whose name says "release". */
-export function liveReleaseSeat(
-  crew: Array<{ id: string; name?: string | null; ship_id?: unknown }>,
-  shipRowId: string | undefined,
-): string | undefined {
-  if (!shipRowId) return undefined;
-  const idOf = (v: unknown) => (typeof v === 'string' ? v : v && typeof v === 'object' ? (v as { id?: string }).id : undefined);
-  return crew.find((r) => idOf(r.ship_id) === shipRowId && (r.name ?? '').toLowerCase().includes('release'))?.id;
-}
 
 export function compareSnapshot(resolved: ResolvedIds, live: LiveSnapshot): SnapshotDiff {
   const added: string[] = [];
@@ -71,7 +61,7 @@ export function compareSnapshot(resolved: ResolvedIds, live: LiveSnapshot): Snap
   return {
     added,
     removed,
-    releaseSeatNew: !resolved.releaseSeat && !!live.releaseSeat,
+    releaseSeats: resolved.releaseSeat ? 0 : live.releaseSeats ?? 0,
     shipRowLacksMachineId: live.shipRowHasMachineId === false,
   };
 }
