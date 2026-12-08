@@ -23,7 +23,7 @@
 
 import { parseRowCells, type RepoRowCells } from './repo-row-settings.ts';
 import type { RunnerKind, SandboxConfig } from './runner.ts';
-import { readFileSync, existsSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, dirname, isAbsolute, join, basename } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { parse } from 'yaml';
@@ -1058,17 +1058,41 @@ function readResolvedFile(stateDir: string, route: string): any {
 }
 
 /**
+ * A release row `connect` created but has not yet stored in the resolved file
+ * (CREW-4486). The release row has no Agent to be matched by and is never
+ * matched by name, so a run that stops for a choice (or dies) after creating it
+ * would otherwise create another on every re-run.
+ */
+const pendingReleaseSeatPath = (stateDir: string, route: string): string => `${resolvedPathFor(stateDir, route)}.release-seat`;
+
+export function rememberPendingReleaseSeat(stateDir: string, route: string, id: string): void {
+  const path = pendingReleaseSeatPath(stateDir, route);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${id}\n`);
+}
+
+/** Once the resolved file holds the release seat, the pending id has done its job. */
+export function forgetPendingReleaseSeat(stateDir: string, route: string): void {
+  rmSync(pendingReleaseSeatPath(stateDir, route), { force: true });
+}
+
+/**
  * The seat ids a route's resolved state already holds (CREW-3448), for
  * `connect` to keep a seat it cannot match by Agent reference. Best effort: an
- * unreadable or absent file is "nothing stored".
+ * unreadable or absent file is "nothing stored". A pending release row wins
+ * over the resolved file's: it was only created because that one was gone.
  */
 export function readStoredSeats(stateDir: string, route: string): { seats: Partial<Record<RoleName, string>>; releaseSeat?: string } | undefined {
   let raw: any;
-  try { raw = readResolvedFile(stateDir, route); } catch { return undefined; }
-  if (!raw || typeof raw !== 'object') return undefined;
+  try { raw = readResolvedFile(stateDir, route); } catch { raw = undefined; }
+  if (!raw || typeof raw !== 'object') raw = undefined;
+  let pending: string | undefined;
+  try { pending = readFileSync(pendingReleaseSeatPath(stateDir, route), 'utf8').trim() || undefined; } catch { /* none pending */ }
+  if (!raw && !pending) return undefined;
   const seats: Partial<Record<RoleName, string>> = {};
-  for (const role of ROLE_NAMES) if (typeof raw.seats?.[role] === 'string' && raw.seats[role]) seats[role] = raw.seats[role];
-  return { seats, ...(typeof raw.releaseSeat === 'string' && raw.releaseSeat ? { releaseSeat: raw.releaseSeat } : {}) };
+  for (const role of ROLE_NAMES) if (typeof raw?.seats?.[role] === 'string' && raw.seats[role]) seats[role] = raw.seats[role];
+  const releaseSeat = pending ?? (typeof raw?.releaseSeat === 'string' && raw.releaseSeat ? raw.releaseSeat : undefined);
+  return { seats, ...(releaseSeat ? { releaseSeat } : {}) };
 }
 
 function parseResolved(raw: any, m: Missing, where: string): ResolvedIds | undefined {

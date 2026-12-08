@@ -18,7 +18,7 @@ export interface MockOptions {
   path?: string;
 }
 
-export interface Mock { url: string; auths: string[]; patches: Array<{ path: string; body: any }>; close(): Promise<void> }
+export interface Mock { url: string; auths: string[]; patches: Array<{ path: string; body: any }>; crew: CrewRow[]; close(): Promise<void> }
 
 export async function mockTracker(o: MockOptions): Promise<Mock> {
   const auths: string[] = [];
@@ -74,7 +74,7 @@ export async function mockTracker(o: MockOptions): Promise<Mock> {
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   return {
-    auths, patches, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    auths, patches, crew, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }),
   };
 }

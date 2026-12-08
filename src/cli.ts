@@ -43,7 +43,7 @@ import {
   ticketsByRepo, configuredMembers, crewVersion, routeSlug,
   DEFAULT_BASE_URL, DEFAULT_REPOS_BASE_PATH, resolvedPathFor, apiKeyPathFor, dirForRepo, repoTargetFor, mergeRouteRelease, passengerRepoTargets,
   type Unplaceable, type UnplaceableReason,
-  splitRoute, ConfigError, ROLE_NAMES, ROLE_LABEL, type RoleName, type RepoTarget, type Route, type Ship, releaseSeat, shipPair, readStoredSeats,
+  splitRoute, ConfigError, ROLE_NAMES, ROLE_LABEL, type RoleName, type RepoTarget, type Route, type Ship, releaseSeat, shipPair, readStoredSeats, rememberPendingReleaseSeat, forgetPendingReleaseSeat,
   siblingRouteKey, rowSettingsFor, mirrorBaseOf,
 } from './config.ts';
 import { buildRoster, crewLabel, holdIds, memberByIdentity } from './roster.ts';
@@ -5436,8 +5436,13 @@ switch (command) {
       ROLE_NAMES.flatMap((role) => (connectChoices[`seat.${role}`] === undefined ? [] : [[role, connectChoices[`seat.${role}`]]])),
     );
 
+    const seatMemory = {
+      storedSeats: (r: string) => readStoredSeats(cfg.ship.stateDir, r),
+      releaseSeatCreated: (r: string, id: string) => rememberPendingReleaseSeat(cfg.ship.stateDir, r, id),
+    };
+
     const runConnect = async (ws: string, proj: string | undefined): Promise<void> => {
-      let found = await discover({ ...authOpts, workspace: ws, project: proj, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r), seatChoices, steps });
+      let found = await discover({ ...authOpts, workspace: ws, project: proj, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, ...seatMemory, seatChoices, steps });
       // CREW-2668: the route and `hydrateApiKeys` use `found.workspaceSlug`, so
       // the keychain entry and remembered pointer must sit under it too.
       if (store && keychainBacked && sessionAddress && sessionAddress !== found.workspaceSlug) {
@@ -5478,7 +5483,7 @@ switch (command) {
           const installedSlug = await offerTemplateInstall(authOpts, found.workspaceId, canAsk ? undefined : true);
           if (installedSlug) {
             connectEvents.emit('template_installed', `installed project ${installedSlug}`, { projectSlug: installedSlug });
-            found = await discover({ ...authOpts, workspace: ws, project: installedSlug, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, storedSeats: (r) => readStoredSeats(cfg.ship.stateDir, r), seatChoices, steps });
+            found = await discover({ ...authOpts, workspace: ws, project: installedSlug, area: value('area'), ship, dryRun, interactive: canAsk || connectEvents.json, ...seatMemory, seatChoices, steps });
           }
         }
       }
@@ -5798,6 +5803,7 @@ switch (command) {
         writeFileSync(tmpPath, `${JSON.stringify(resolved, null, 2)}\n`);
         renameSync(tmpPath, resolvedPath);
         emit.note(`Resolved ids written to ${resolvedPath}`);
+        forgetPendingReleaseSeat(cfg.ship.stateDir, route);
         // CREW-4038: a successful connect lets every failed repair be tried again.
         clearSelfRepairs(new State(cfg.ship.stateDir), route);
         // CREW-4482: a seat resolved here is no longer missing; do not wait for the next cycle to say so.

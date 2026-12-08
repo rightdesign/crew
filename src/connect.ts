@@ -104,6 +104,9 @@ export interface DiscoverOptions extends AuthOptions {
    * read) from being duplicated. Absent: nothing stored.
    */
   storedSeats?: (route: string) => { seats?: Partial<Record<RoleName, string>>; releaseSeat?: string } | undefined;
+  /** Told the id of a release row as soon as it is created, so a run that ends
+   * before the resolved file is written can find it again (CREW-4486). */
+  releaseSeatCreated?: (route: string, id: string) => void;
   /** Where each thing this pass could not provision is recorded (CREW-4039). */
   steps?: ConnectSteps;
   /** CREW-4482: `--choose seat.<role>=<row id>`; settles that role only when the row is one of its ambiguous candidates. */
@@ -1074,7 +1077,8 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
     // linked to the role's Agents row, rather than left to be duplicated by a
     // fresh create below. Never claimed by name (CREW-3448).
     const unclaimed = seatShipId ? rows.filter((r) => !r.ship_id) : [];
-    const stored = o.storedSeats?.(`${out.workspaceSlug}/${out.projectSlug ?? out.projectId}`);
+    const seatRoute = `${out.workspaceSlug}/${out.projectSlug ?? out.projectId}`;
+    const stored = o.storedSeats?.(seatRoute);
     const listRows = (rs: SeatRow[]) => rs.map((r) => `"${r.name ?? ''}" (${r.id})`).join(', ');
 
     // CREW-4482: a person's answer to an ambiguity, and the rows still waiting for one.
@@ -1169,6 +1173,8 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
     // (CREW-3448): the id stored for this route is kept while its row still
     // exists on this ship, and a row is created only when there is none. A
     // machine reconnecting with no stored state therefore creates a new one.
+    // The new id is reported at once (`releaseSeatCreated`), because the run
+    // can still stop for a choice before anything else is stored (CREW-4486).
     if (shipRowId) {
       const releaseId = stored?.releaseSeat && scoped.some((r) => r.id === stored.releaseSeat) ? stored.releaseSeat : undefined;
       if (releaseId) { out.releaseSeat = releaseId; out.releaseSeatAction = 'matched'; }
@@ -1180,6 +1186,7 @@ export async function discover(o: DiscoverOptions): Promise<Discovered> {
           }), crewFailure);
         out.releaseSeat = created.id;
         out.releaseSeatAction = 'created';
+        o.releaseSeatCreated?.(seatRoute, created.id);
         provisioning.push('created Crew row for the release seat');
       }
     }
