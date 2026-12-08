@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.187.3] — 2026-12-08
+
+- `crew ask`, `footprint`, `unassign` and `worktree` now exit with one line naming the board when it does not answer or refuses a write, instead of a stack trace (CREW-4437).
+
 ## [0.187.2] — 2026-12-08
 
 - `crew reap` and `crew periscope up` no longer stop an unrelated program that happens to be listening on a ticket's port; `up` now says which process holds it (CREW-4432).
