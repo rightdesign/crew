@@ -131,6 +131,18 @@ test('a repo that sets its own worktrees.prefix shadows the area prefix', () => 
   assert.equal(worktreeForTicket('/w/synthesis', cfg, { issue_id: 'ISSUE-8', issue_tag: 'TABL-8', project_issue_prefix: 'TABL' }), 'foo-8');
 });
 
+// CREW-4417: a `/` in the branch name must not become a directory level.
+test('a branch template with a slash still names one directory beside the checkout', () => {
+  const cfg = resolveRepoConfig(parseRepoConfig(`${MIN}branch:\n  name: "feature/{slug}-{number}"\n`, '.crew.yaml'), {}, '/w/repo0');
+  const t = { issue_id: 'ISSUE-12', title: 'Fix login' };
+  assert.equal(worktreeForTicket('/w/repo0', cfg, t), 'repo0-feature-fix-login-12');
+});
+
+test('a slashed branch under an area-derived prefix names one directory too', () => {
+  const cfg = resolveRepoConfig(parseRepoConfig(`${MIN}branch:\n  name: "team/crew/{number}"\n`, '.crew.yaml'), { worktrees: { prefix: 'crew-', prefixFromArea: true } }, '/w/repo0');
+  assert.equal(worktreeForTicket('/w/repo0', cfg, { issue_id: 'ISSUE-12' }), 'repo0-team-crew-12');
+});
+
 import { branchCandidatesForTicket } from '../src/ticket-branch.ts';
 
 const globs = (name: string) => branchCandidatesForTicket(branchCfg(`  name: "${name}"\n`), RAV).filter((c) => c.endsWith('*'));

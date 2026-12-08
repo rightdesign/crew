@@ -89,7 +89,7 @@ import { runProvision, provisionOptionsFrom, realProvisionDeps, isManagedShipKin
 import { collectDiagnostics } from './diagnostics.ts';
 import { schedulerLogFor } from './install.ts';
 import { crewInvocation, unitAbandonsAgents, installContext, planInstall, planUninstall, applyInstall, applyUninstall, detectSystemd, planDaemonControl, labelFor, systemUnitPathFor, pathFor, findOnPath, dockerPathProblem, withHomebrewBin, COMMON_DOCKER_DIRS, clearForeignLaunchdUnits, removeAllLaunchdUnits, loadedCrewLabels, describeForeignLaunchdUnits, withUserBusEnv } from './install.ts';
-import { DEFAULT_RIGHT_OF_WAY_MINUTES, DEFAULT_ISOLATE_MAX_CANDIDATES, setRunningCrewVersion, REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, validateEffective, renderBranchName, effectiveBranchTemplate, usesLegacyPrefixDir, type ShipRepoSettings, type RepoConfig } from './repo-config.ts';
+import { DEFAULT_RIGHT_OF_WAY_MINUTES, DEFAULT_ISOLATE_MAX_CANDIDATES, setRunningCrewVersion, REPO_CONFIG_FILENAMES, parseRepoConfig, loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, validateEffective, renderBranchName, effectiveBranchTemplate, usesLegacyPrefixDir, defaultWorktreeDirName, type ShipRepoSettings, type RepoConfig } from './repo-config.ts';
 import { runRelease, runFleetPasses, batchCapActive, batchCapEvent, BATCH_CAPPED_EVENT, BATCH_CAP_CLEARED_EVENT, selfRepairLine, summarizeOutcome, emitReleaseSummary, type RepoReleaseSummary, type RoutedReleaseSummary } from './release-run.ts';
 import { decideRelease, describeHeld, heldByBlockers, planReleasedBranches, releaseIdle, reportUnplaceable } from './release.ts';
 import { existingBranchForTicket, locateBranchForTicket, pushedBranchForTicket, worktreeEndingIn, worktreeOfTicket } from './ticket-branch.ts';
@@ -8192,7 +8192,7 @@ switch (command) {
       const worktreePattern = config.worktrees.name
         ?? (usesLegacyPrefixDir(config)
           ? `${config.worktrees.prefix}<number>`
-          : `${basename(r.dir.replace(/[/\\]+$/, ''))}-${effectiveBranchTemplate(config, undefined)}`);
+          : defaultWorktreeDirName(r.dir, effectiveBranchTemplate(config, undefined)));
       R.line(
         `${`repo ${r.name}:`.padEnd(19)}${r.dir}\n` +
           `                   worktrees at ../${worktreePattern} ` +

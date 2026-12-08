@@ -163,6 +163,18 @@ test('a dirty worktree is resumed, not left, when the runner recorded an interru
   assert.ok(existsSync(join(path, 'wip.txt')), 'the uncommitted work is untouched');
 });
 
+test('a slashed branch name is cut beside the checkout, and found again (CREW-4417)', () => {
+  const { root, dir } = fixture();
+  const slashed = resolveRepoConfig(null, { branch: { name: 'feature/{number}' } }, dir);
+  const path = applyRunWorktree(dir, slashed, planRunWorktree(dir, slashed, ticket(), 'dev'))!;
+  assert.equal(path, join(root, 'repo-feature-9'));
+  assert.equal(sh(path, 'rev-parse', '--abbrev-ref', 'HEAD'), 'feature/9');
+  writeFileSync(join(path, 'wip.txt'), 'x');
+  const again = planRunWorktree(dir, slashed, ticket(), 'dev');
+  assert.equal(again.action, 'leave-dirty');
+  assert.equal(again.path, path);
+});
+
 // CREW-4399: on a board whose tag numbers differ from its `issue_id` numbers, a trailing number can name two tickets.
 const numbered = (issue_id: string, tag: string): Ticket =>
   ({ ...ticket(), id: `row-${tag}`, issue_id, issue_tag: tag, project_issue_prefix: tag.split('-')[0]! }) as Ticket;

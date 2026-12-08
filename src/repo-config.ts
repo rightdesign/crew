@@ -1641,6 +1641,15 @@ export function usesLegacyPrefixDir(cfg: EffectiveRepoConfig): boolean {
   return !cfg.worktrees.name && !cfg.worktrees.prefixFromArea && cfg.provenance['worktrees.prefix'] !== 'default';
 }
 
+/**
+ * The default directory name, `<checkout>-<branch>`. A `/` in the branch name
+ * (`feature/{number}`) is written `-`: kept, it would cut the worktree inside a
+ * `<checkout>-feature/` folder instead of beside the checkout (CREW-4417).
+ */
+export function defaultWorktreeDirName(dir: string, branchName: string): string {
+  return `${basename(dir.replace(/[/\\]+$/, ''))}-${branchName.replace(/\//g, '-')}`;
+}
+
 export function effectiveWorktreeDirName(
   cfg: EffectiveRepoConfig, dir: string, branchName: string, number: string,
   renderName?: (template: string) => string,
@@ -1656,9 +1665,9 @@ export function effectiveWorktreeDirName(
   // rename the directory, or `crew worktree` cuts `tabl-123` where the digest
   // says `synthesis-tabl-123`. The branch name already carries the ticket's own
   // project prefix (CREW-4142's aim), so the default form names it per project.
-  if (cfg.worktrees.prefixFromArea) return `${basename(dir.replace(/[/\\]+$/, ''))}-${branchName}`;
+  if (cfg.worktrees.prefixFromArea) return defaultWorktreeDirName(dir, branchName);
   if (cfg.provenance['worktrees.prefix'] !== 'default') return `${cfg.worktrees.prefix}${number}`;
-  return `${basename(dir.replace(/[/\\]+$/, ''))}-${branchName}`;
+  return defaultWorktreeDirName(dir, branchName);
 }
 
 /**
