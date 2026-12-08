@@ -25,7 +25,7 @@
  * never held), and a call for a symbol tool waits for that start. A start that fails is
  * reported by `code_status`, and calling `code_status` again retries it.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -36,7 +36,7 @@ import {
   CallToolRequestSchema, ListToolsRequestSchema,
   type CallToolResult, type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
-import { INTEL_SERVER_NAME } from './intel.ts';
+import { INTEL_SERVER_NAME, intelDir } from './intel.ts';
 
 export const STATUS_TOOL = 'code_status';
 
@@ -46,12 +46,6 @@ export const STATUS_STARTING = 'The symbol service is starting inside this sandb
 export const statusFailed = (reason: string): string =>
   `The symbol service did not start (${reason}). Run the repository's \`setup\` hook first if you have not; this call has started a retry, so call \`code_status\` again in a few seconds; until it starts use text search.`;
 export const STATUS_LOST = 'The symbol service stopped answering, so its tools are unavailable. They return if the service comes back; until then use text search.';
-
-/** `<stateDir>/intel/<route>/<ticket>`, the per-run folder (removed with the worktree). */
-export function intelDir(stateDir: string, route: string, ticket: string): string {
-  const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_');
-  return join(stateDir, 'intel', safe(route), safe(ticket));
-}
 
 export const attachFilePath = (stateDir: string, route: string, ticket: string): string => join(intelDir(stateDir, route, ticket), 'url');
 
@@ -67,10 +61,6 @@ export function readAttachFile(file: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-export function removeIntelDir(stateDir: string, route: string, ticket: string): void {
-  rmSync(intelDir(stateDir, route, ticket), { recursive: true, force: true });
 }
 
 const statusTool: Tool = {

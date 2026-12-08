@@ -234,6 +234,8 @@ export async function applyWorktreeSweep(
   held?: { state: State; repo: string },
   /** CREW-3255: called once a ticket's pushed branch is gone from the remote, so the board stops linking to it. */
   onRemoteBranchDeleted?: (ticket: Ticket) => Promise<void>,
+  /** CREW-4448: called with the `issue_id` number once a worktree is gone, for state kept beside it. */
+  onWorktreeRemoved?: (number: string) => void,
 ): Promise<{ removed: number; keptBranches: number; refused: string[] }> {
   const refused: string[] = [];
   // CREW-2051: a refusal warns once, then lives on as a ship attention item.
@@ -319,6 +321,7 @@ export async function applyWorktreeSweep(
       refuse(a, 'removal failed', `could not remove it: ${(e as Error).message}`);
       continue;
     }
+    onWorktreeRemoved?.(String(n));
     if (!a.keepBranch && a.branch) {
       gitOk(cwd, ['branch', '-D', a.branch]);
       // Deployed means the squash is on the base, so the pushed copy has

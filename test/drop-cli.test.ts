@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CREW, CREW_ENV } from './helpers/crew-bin.ts';
@@ -29,6 +29,9 @@ async function drop(subject: string, arg = 'TABL-12', { offline = false } = {}) 
   git(home, 'clone', '-q', origin, repo);
   git(repo, 'worktree', 'add', '-q', '-b', BRANCH, join(home, `repo-${BRANCH}`));
   git(repo, 'push', '-q', 'origin', BRANCH);
+  // CREW-4448: the symbol service folder of the ticket (keyed by its `issue_id` number) and of ticket 12.
+  const intel = (n: string) => join(home, 'state', 'intel', 'r0', 'issues', n);
+  for (const n of ['900', '12']) mkdirSync(intel(n), { recursive: true });
 
   const tracker = new FakeTracker()
     .table('i', [{ updated_at: '2026-12-01T00:00:00Z', ...TICKET }])
@@ -64,7 +67,7 @@ routes:
     child.stderr.on('data', (d: Buffer) => { out += d.toString(); });
     const [code] = (await once(child, 'close')) as [number | null];
     assert.equal(code, 0, out);
-    return { out, kept: git(origin, 'branch', '--list', BRANCH).trim() !== '' };
+    return { out, kept: git(origin, 'branch', '--list', BRANCH).trim() !== '', intel: ['900', '12'].filter((n) => existsSync(intel(n))) };
   } finally {
     if (!offline) await tracker.stop();
   }
@@ -89,4 +92,10 @@ test('drop by tag with the board unreachable goes by the tag, not ISSUE- plus it
   assert.equal(other.kept, true, other.out);
   const own = await drop('TABL-12 Fix the thing', 'tabl-12', { offline: true });
   assert.equal(own.kept, false, own.out);
+});
+
+// CREW-4448: offline, a tag's number may be another ticket's `issue_id`, so nothing is removed by it.
+test('drop removes the ticket\'s symbol service folder, and no other ticket\'s', async () => {
+  assert.deepEqual((await drop('TABL-12 Fix the thing')).intel, ['12']);
+  assert.deepEqual((await drop('TABL-12 Fix the thing', 'tabl-12', { offline: true })).intel, ['900', '12']);
 });

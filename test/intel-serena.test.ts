@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { intelFlavor } from '../src/intel.ts';
 import { intelPortFor, ticketForPort, DEFAULT_PORTS } from '../src/ports.ts';
-import { dropSerenaFolder, ensureMainIndex, missingPrerequisites, realSerenaDeps, serenaPaths, serenaProjectYaml, serenaServeArgs, startSerena, type SerenaDeps } from '../src/intel-serena.ts';
+import { ensureMainIndex, missingPrerequisites, realSerenaDeps, serenaPaths, serenaProjectYaml, serenaServeArgs, startSerena, type SerenaDeps } from '../src/intel-serena.ts';
+import { removeIntelDir } from '../src/intel.ts';
+import { attachFilePath, writeAttachFile } from '../src/intel-bridge.ts';
 import { repoFindings } from '../src/doctor-problems.ts';
 
 const fakeDeps = (over: Partial<SerenaDeps> = {}) => {
@@ -135,6 +137,26 @@ test('a padded issue number removes the folder the start created', () => {
   const deps: SerenaDeps = { ...realSerenaDeps(() => true), spawnDetached: () => 111 };
   assert.equal(startSerena(deps, { ...start, stateDir, ticket: Number('012'), noMainIndex: true }).code, 0);
   assert.ok(existsSync(join(stateDir, 'intel', 'r', '12')));
-  dropSerenaFolder(stateDir, 'r', '012');
+  removeIntelDir(stateDir, 'r', '012');
   assert.deepEqual(readdirSync(join(stateDir, 'intel', 'r')), []);
+});
+
+// CREW-4448: the attach file and the service state are one folder, however the number and route are spelled.
+test('the attach file and the service state share one folder, and removal leaves nothing', () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'serena-one-'));
+  const deps: SerenaDeps = { ...realSerenaDeps(() => true), spawnDetached: () => 111 };
+  assert.equal(startSerena(deps, { ...start, stateDir, route: 'ws/proj', ticket: 12, noMainIndex: true }).code, 0);
+  const file = attachFilePath(stateDir, 'ws/proj', '012');
+  writeAttachFile(file, 'http://127.0.0.1:9/mcp');
+  assert.equal(dirname(file), serenaPaths(stateDir, 'ws/proj', '12').project);
+  removeIntelDir(stateDir, 'ws/proj', '012');
+  assert.deepEqual(readdirSync(join(stateDir, 'intel', 'ws', 'proj')), []);
+  assert.deepEqual(readdirSync(join(stateDir, 'intel')), ['ws']);
+});
+
+test('removing never touches the main-checkout index', () => {
+  const stateDir = mkdtempSync(join(tmpdir(), 'serena-main-'));
+  mkdirSync(serenaPaths(stateDir, 'r', '1').mainProject, { recursive: true });
+  removeIntelDir(stateDir, 'r', 'main');
+  assert.ok(existsSync(serenaPaths(stateDir, 'r', '1').mainProject));
 });

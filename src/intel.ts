@@ -8,7 +8,7 @@
  *    startup budget runs out. It never throws: a failure is a one-line reason.
  *  - `codeToolsParagraph` is the brief's "Code tools" text for each outcome.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { HookResult } from './periscope-cmd.ts';
 
@@ -17,6 +17,24 @@ import type { HookResult } from './periscope-cmd.ts';
  * `docs/REPO_SPEC.md` read from: a bare flavor name in place of a command.
  * `prerequisites` are binaries `crew doctor` expects on PATH, with the install line.
  */
+/**
+ * `<stateDir>/intel/<route>/<ticket>`: everything crew keeps for one worktree's symbol service
+ * (attach file, Serena project folder, per-run settings), removed with the worktree. `ticket` is
+ * the `issue_id` number, or `main` for the main checkout's index. `012` and `12` are one ticket:
+ * a start passes the number, other callers the zero-padded `issue_id` digits (CREW-4388, CREW-4448).
+ * A route's `/` stays a directory level.
+ */
+export function intelDir(stateDir: string, route: string, ticket: string): string {
+  const safe = (s: string) => s.replace(/[^A-Za-z0-9._-]+/g, '_');
+  return join(stateDir, 'intel', ...route.split('/').map(safe), safe(ticket.replace(/^0+(?=\d)/, '')));
+}
+
+/** Removes a worktree's intel folder; the main-checkout index is untouched. Never throws: the folder is state, not the worktree. */
+export function removeIntelDir(stateDir: string, route: string, ticket: string): void {
+  if (ticket === 'main') return;
+  try { rmSync(intelDir(stateDir, route, ticket), { recursive: true, force: true }); } catch { /* best effort */ }
+}
+
 export const INTEL_FLAVORS = {
   serena: {
     summary: 'crew runs a Serena symbol service per worktree, seeded from the main checkout\'s index',

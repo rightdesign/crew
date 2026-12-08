@@ -14,8 +14,8 @@ import { ciProviderFor, ciRemoteOf, isQueryableCiProvider, describeCiFailure } f
 import { periscopeSummary, previewHostProblem, previewHostFinding, routePeriscopeProblems, duplicateLivePeriscopes, type PeriscopeProblem } from './periscopes.ts';
 import { prepareDropFile, readPointedAt } from './periscope-pointed.ts';
 import { registerCodeServer } from './intel-register.ts';
-import { dropSerenaFolder, missingPrerequisites, realSerenaDeps, startSerena } from './intel-serena.ts';
-import { intelFlavor, wantsCodeBridge, lspFlavor, lspBinaryFound, ensureLspPlugin, LSP_SERVERS } from './intel.ts';
+import { missingPrerequisites, realSerenaDeps, startSerena } from './intel-serena.ts';
+import { intelFlavor, wantsCodeBridge, lspFlavor, lspBinaryFound, ensureLspPlugin, LSP_SERVERS, removeIntelDir } from './intel.ts';
 import { periscopesForStatus, portListening, urlPort, writePeriscopeSidecar, removePeriscopeSidecar, readPeriscopeSidecars as readSidecars, updatePeriscopeSidecar } from './periscope-state.ts';
 import { openPreviewTunnel, stopRecordedTunnel, type PreviewRelay } from './periscope-relay.ts';
 import { SHELLS, shellFor, shellInitScript } from './shell-init.ts';
@@ -2481,7 +2481,8 @@ async function sweepClosedTickets(
     warnOrphanedWorktreeDirs(orphanDirs, remit, dryRun ? undefined : { state, repo: target.name });
     if (actions.length) {
       remit.enter('worktree');
-      const r = await applyWorktreeSweep(target.dir, actions, dryRun, remit, branch.remote, branch.base, { state, repo: target.name }, clearBranchLink(tracker));
+      const r = await applyWorktreeSweep(target.dir, actions, dryRun, remit, branch.remote, branch.base, { state, repo: target.name }, clearBranchLink(tracker),
+        (n) => removeIntelDir(cfg.ship.stateDir, c.route, n));
       remit.emit(`swept ${r.removed} worktree(s), kept ${r.keptBranches} branch(es)`, { step: 'worktree' });
       if (!dryRun) reconcileHeldWorktrees(state, target.name, remit, new Set([...r.refused, ...orphanDirs]));
     } else if (!dryRun) reconcileHeldWorktrees(state, target.name, remit, new Set(orphanDirs));
@@ -6373,7 +6374,8 @@ switch (command) {
         continue;
       }
       anything = true;
-      const res = await applyWorktreeSweep(r.dir, actions, dryRun, emit, r.config.branch.remote, r.config.branch.base, { state, repo: r.name }, clearBranchLink(tracker));
+      const res = await applyWorktreeSweep(r.dir, actions, dryRun, emit, r.config.branch.remote, r.config.branch.base, { state, repo: r.name }, clearBranchLink(tracker),
+        (n) => removeIntelDir(cfg.ship.stateDir, route.route, n));
       if (!dryRun) reconcileHeldWorktrees(state, r.name, emit, new Set([...res.refused, ...orphanDirs]));
       emit.emit(
         `swept ${res.removed} worktree(s) for ${r.name}, kept ${res.keptBranches} branch(es)`,
@@ -6470,6 +6472,8 @@ switch (command) {
       break;
     }
     gitOk(target.dir, ['worktree', 'remove', '--force', wt]);
+    // CREW-4448: not by a whole tag's number, which may be another ticket's `issue_id`.
+    if (!wholeTag && !existsSync(wt)) removeIntelDir(cfg.ship.stateDir, route.route, String(num));
     if (branch) {
       gitOk(target.dir, ['branch', '-D', branch]);
       // CREW-1364: the pushed copy goes too, but only once the work is known
@@ -6800,7 +6804,7 @@ switch (command) {
             gitOk(repoD.dir, ['worktree', 'remove', '--force', wt]);
             if (deleteBranch) gitOk(repoD.dir, ['branch', '-D', branch]);
           },
-          dropIntel: (n) => { try { dropSerenaFolder(cfg.ship.stateDir, routeD.route, n); } catch { /* best effort; the folder is state, not the worktree */ } },
+          dropIntel: (n) => removeIntelDir(cfg.ship.stateDir, routeD.route, n),
           setRowState: (id, state) => trD.updatePeriscope(id, { state }),
           forgetLocal: (id) => { removePeriscopeSecret(cfg.ship.stateDir, id); removePeriscopeSidecar(cfg.ship.stateDir, id); removePeriscopePrior(cfg.ship.stateDir, id); },
           say,
@@ -6975,7 +6979,7 @@ switch (command) {
           await killGently(pidsInWorktree(path, Number(number)));
           gitOk(repoP.dir, ['worktree', 'remove', '--force', path]);
           gitOk(repoP.dir, ['branch', '-D', branch]);
-          try { dropSerenaFolder(cfg.ship.stateDir, routeP.route, number); } catch { /* best effort, as for `periscope down` */ }
+          removeIntelDir(cfg.ship.stateDir, routeP.route, number);
         },
         closeDraft: async (ticketId, note) => {
           const closed = cP.statuses.resolved.includes('closed_obsolete') ? 'closed_obsolete' : cP.statuses.wontFix;

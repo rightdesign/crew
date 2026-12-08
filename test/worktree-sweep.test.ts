@@ -527,3 +527,19 @@ test('the ticket is handed to the callback once its pushed branch is deleted fro
   await applyWorktreeSweep(dir, planWorktreeSweep(kept, [k], DEFAULT_CONTRACT), false, silentLog, 'origin', 'main', undefined, async (x) => { cleared.push(x.issue_id); });
   assert.deepEqual(cleared, ['ISSUE-90021']);
 });
+
+// CREW-4448: the symbol service folder goes with the worktree, and only when the worktree does.
+test('the sweep reports the ticket number of each worktree it removes, and of none it keeps', async () => {
+  const { dir, g } = repo();
+  const { target } = withWorktree(dir, g, 90009);
+  const dirty = withWorktree(dir, g, 90010);
+  writeFileSync(join(dirty.wt, 'wip.txt'), 'x');
+  const tickets = [ticket({ issue_id: 'ISSUE-90009' }), ticket({ issue_id: 'ISSUE-90010' })];
+  const removed: string[] = [];
+  const sweep = (dryRun: boolean) => applyWorktreeSweep(dir, planWorktreeSweep(target, tickets, DEFAULT_CONTRACT), dryRun, silentLog,
+    'origin', undefined, undefined, undefined, (n) => removed.push(n));
+  await sweep(true);
+  assert.deepEqual(removed, []);
+  await sweep(false);
+  assert.deepEqual(removed, ['90009']);
+});

@@ -24,7 +24,7 @@ import type { Route, RoleName, Ship } from './config.ts';
 import { routeSlug, SELF_CONTAINED_ROLES, reposOf, repoIdForName } from './config.ts';
 import { envForRepository, readRepositoryEnv } from './repo-env.ts';
 import { loadRepoConfig, type RepoConfig } from './repo-config.ts';
-import { SANDBOX_INTEL_DIR, ensureLspPlugin, lspFlavor, sandboxLspPlugin } from './intel.ts';
+import { SANDBOX_INTEL_DIR, ensureLspPlugin, lspFlavor, sandboxLspPlugin, intelDir } from './intel.ts';
 import type { SandboxPolicyInput } from './sandbox-policy.ts';
 import { API_KEY_VAR } from './environment.ts';
 import type { Emitter } from './events.ts';
@@ -33,7 +33,6 @@ import { adapterFor, resolveSeat, toolchainProvider, type CodeBridge, type Perso
 import { INTEL_SERVER_NAME, intelFlavor, wantsCodeBridge } from './intel.ts';
 import { originUrlOf, cloneUrlFor } from './git.ts';
 import { intelRelDir, parseRemote } from './sandbox-cache.ts';
-import { intelDir } from './intel-bridge.ts';
 import { resolveContract } from './contract.ts';
 import { BeforeFirstEditTracker } from './tool-classify.ts';
 import { registerRunInput, unregisterRunInput } from './run-input.ts';

@@ -47,6 +47,7 @@ import { ticketHolderShipId } from './ship-affinity.ts';
 import { loadRepoConfig, resolveRepoConfig } from './repo-config.ts';
 import { displayKey, type Comment, type RunnerEvent, type Ticket, type Tracker } from './tracker.ts';
 import { finishRunWorktree, dropEmptyRunBranch } from './run-worktree.ts';
+import { removeIntelDir } from './intel.ts';
 import { calloutHeader } from './callout.ts';
 import { restoreVerifiedIfUnchanged } from './build-failure.ts';
 import { sandboxOriginFor } from './agent.ts';
@@ -796,6 +797,9 @@ export async function guardRunHandoff(
     if (!resolved) return null;
     const { target, cfg } = resolved;
     checkoutDir = target.dir;
+    // CREW-4448: the symbol service folder goes with the run's worktree.
+    const number = /(\d+)$/.exec(t.issue_id)?.[1];
+    const dropIntel = (): void => { if (number) removeIntelDir(ship.stateDir, route.route, number); };
     // CREW-3037: a run whose ticket closed, or was re-claimed by another ship, while it ran has
     // nothing to hand on: say why once and touch neither the board nor the branch.
     const lost = lostTicketReason(t, tracker.contract, (await tracker.claimAffinity())?.shipId);
@@ -808,7 +812,7 @@ export async function guardRunHandoff(
     // with `crew worktree NNN` once the run ends. Same rules as a hand-off:
     // a `handoff` hook's worktree stays, a dirty or unpushed one is never removed.
     if (role === 'qa') {
-      await retireRunWorktree(tracker, target.dir, cfg, t, role, seatId, ship.name, log);
+      await retireRunWorktree(tracker, target.dir, cfg, t, role, seatId, ship.name, log, dropIntel);
       return null;
     }
     const affinity = await tracker.claimAffinity();
@@ -830,11 +834,12 @@ export async function guardRunHandoff(
     });
     if (origin) {
       // The run's worktree and branch were in the deleted sandbox: nothing here to retire or drop.
-    } else if (outcome.kind === 'pushed') await retireRunWorktree(tracker, target.dir, cfg, t, role, seatId, ship.name, log);
+    } else if (outcome.kind === 'pushed') await retireRunWorktree(tracker, target.dir, cfg, t, role, seatId, ship.name, log, dropIntel);
     else {
       // CREW-2528: a run that cut a branch from the base and committed nothing leaves no branch behind.
       const branch = existingBranchForTicket(target.dir, cfg, t, role);
       if (branch && dropEmptyRunBranch(target.dir, cfg, branch)) {
+        dropIntel();
         log.emit(`${displayKey(t)}: dropped ${branch} — the run made no commits beyond ${cfg.branch.base}`, { ticket: t.issue_id, step: 'handoff' });
       }
     }
@@ -865,15 +870,17 @@ async function branchLinkFor(
  */
 async function retireRunWorktree(
   tracker: Tracker, dir: string, cfg: EffectiveRepoConfig, t: Ticket, role: string,
-  seatId: string, shipName: string, log: HandoffLog,
+  seatId: string, shipName: string, log: HandoffLog, onRemoved: () => void,
 ): Promise<void> {
   try {
     const branch = existingBranchForTicket(dir, cfg, t, role);
     if (!branch) return;
     const o = await finishRunWorktree(dir, cfg, branch);
     const at = { ticket: t.issue_id, step: 'handoff' };
-    if (o.kind === 'removed') log.emit(`${displayKey(t)}: removed the run's worktree ${o.path} — the branch is on ${cfg.branch.remote}`, at);
-    else if (o.kind === 'kept-handoff') {
+    if (o.kind === 'removed') {
+      onRemoved();
+      log.emit(`${displayKey(t)}: removed the run's worktree ${o.path} — the branch is on ${cfg.branch.remote}`, at);
+    } else if (o.kind === 'kept-handoff') {
       log.emit(`${displayKey(t)}: kept worktree ${o.path} — this repo's handoff hook serves from it`, at);
       await tracker.postEvent(t.id, `worktree kept on ship ${shipName} at \`${o.path}\`: the repo's \`handoff\` hook serves from it. QA on another ship cuts its own from \`${cfg.branch.remote}/${branch}\` instead.`, seatId, 'worktree_kept');
     } else if (o.kind === 'kept-dirty') log.warn(`${displayKey(t)}: left worktree ${o.path} — it has uncommitted changes`, at);

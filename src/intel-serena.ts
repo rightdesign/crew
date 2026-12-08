@@ -19,10 +19,10 @@
  * Every side effect goes through `SerenaDeps` so the sequencing is testable.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { intelPortFor } from './ports.ts';
-import { INTEL_FLAVORS } from './intel.ts';
+import { INTEL_FLAVORS, intelDir } from './intel.ts';
 import type { HookResult } from './periscope-cmd.ts';
 
 export interface SerenaPaths {
@@ -34,18 +34,15 @@ export interface SerenaPaths {
 }
 
 export const serenaPaths = (stateDir: string, route: string, ticket: string): SerenaPaths => {
-  // `012` and `12` are one ticket: a start passes the number, a removal the zero-padded `issue_id` digits.
-  const project = join(stateDir, 'intel', route, ticket.replace(/^0+(?=\d)/, ''));
+  const project = intelDir(stateDir, route, ticket);
+  const mainProject = intelDir(stateDir, route, 'main');
   return {
     home: join(project, 'home'),
-    mainHome: join(stateDir, 'intel', route, 'main', 'home'),
-    mainProject: join(stateDir, 'intel', route, 'main'),
+    mainHome: join(mainProject, 'home'),
+    mainProject,
     project,
   };
 };
-
-/** The folder a worktree's intel state lives in; removed with the worktree. */
-export const serenaFolderFor = (stateDir: string, route: string, ticket: string): string => serenaPaths(stateDir, route, ticket).project;
 
 /** `serena_config.yml` for the per-ship home. `projectFolder` is the folder this service keeps its project state in. */
 export function serenaConfigYaml(projectFolder: string): string {
@@ -201,10 +198,4 @@ export function realSerenaDeps(onPath: (bin: string) => boolean, extraEnv: NodeJ
     link: (target, path) => symlinkSync(target, path),
     alive: (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
   };
-}
-
-/** Removes a worktree's intel folder (service state, cache, config); the main-checkout index is untouched. */
-export function dropSerenaFolder(stateDir: string, route: string, ticket: string): void {
-  if (ticket === 'main') return;
-  rmSync(serenaFolderFor(stateDir, route, ticket), { recursive: true, force: true });
 }
