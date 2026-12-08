@@ -183,13 +183,21 @@ export class FakeTracker {
         send(405, { message: 'not allowed' });
       });
     });
+    // Never close an idle connection (CREW-4436). The crew runs git synchronously
+    // between requests, and under load that outlasts Node's 5s default: its next
+    // request then goes out on a socket this server already closed (`fetch failed`).
+    this.server.keepAliveTimeout = 0;
     await new Promise<void>((resolve) => this.server!.listen(0, '127.0.0.1', resolve));
     this.port = (this.server!.address() as { port: number }).port;
     return this;
   }
 
   async stop(): Promise<void> {
-    await new Promise<void>((resolve) => this.server?.close(() => resolve()));
+    await new Promise<void>((resolve) => {
+      this.server?.close(() => resolve());
+      // With no idle timeout, a connection still busy at `close` would never end.
+      this.server?.closeAllConnections();
+    });
   }
 }
 
