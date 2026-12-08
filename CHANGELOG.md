@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.182.0] — 2026-12-08
+
+- CREW-4035 `crew status --json` and `crew doctor --json` now say, for every item, what would resolve it (`remedy`) and what it stops (`blocks`); messages no longer tell you to run a command, and the terminal output prints that hint after them.
+
 ## [0.181.23] — 2026-12-08
 
 - CREW-4436 No user-visible change: two tests that failed on a heavily loaded machine no longer do.
