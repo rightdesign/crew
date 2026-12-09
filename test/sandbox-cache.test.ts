@@ -275,6 +275,7 @@ function fakeSerena(root: string): { calls: string; restore: () => void } {
   writeFileSync(join(bin, 'serena'), `#!/bin/sh
 echo "$@" >> ${calls}
 folder=$(sed -n 's/^project_serena_folder_location: "\\(.*\\)"$/\\1/p' "$SERENA_HOME/serena_config.yml")
+if [ -f "$folder/project.yml" ]; then cp "$folder/project.yml" ${root}/seen-project.yml; fi
 mkdir -p "$folder/cache" && git -C "$3" ls-files > "$folder/cache/files.txt"
 `, { mode: 0o755 });
   const prev = process.env.PATH;
@@ -307,6 +308,25 @@ test('a repository with an intel image gets its default-branch index on the volu
     assert.equal(row!.intel?.commit, sh(r.mirror, 'rev-parse', 'HEAD'));
     await r.cache.prune([]);
     assert.ok(!existsSync(dir), 'pruning the mirror removes its index');
+  } finally { fake.restore(); }
+});
+
+// CREW-4520: a project.yml with no language list crashes Serena; with none committed, Serena must be left to write its own.
+test('the index gets a project.yml only when the repository commits one, read-only', async () => {
+  const r = rig();
+  const fake = fakeSerena(r.root);
+  try {
+    const repo = { ...REPO, intelImage: 'img' };
+    const seen = join(r.root, 'seen-project.yml');
+    assert.equal((await r.cache.refresh([repo]))[0]!.ok, true);
+    assert.ok(!existsSync(seen), 'no stub when nothing is committed');
+    const work = join(r.root, 'work');
+    mkdirSync(join(work, '.serena'));
+    writeFileSync(join(work, '.serena', 'project.yml'), 'language_servers:\n- swift\n');
+    sh(work, 'add', '.serena/project.yml');
+    r.commit('serena');
+    assert.equal((await r.cache.refresh([repo]))[0]!.ok, true);
+    assert.equal(readFileSync(seen, 'utf8'), 'language_servers:\n- swift\nread_only: true\n');
   } finally { fake.restore(); }
 });
 

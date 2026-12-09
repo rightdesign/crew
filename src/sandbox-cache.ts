@@ -185,6 +185,8 @@ rm -rf "$droot/$h"; mv "$droot/$h.tmp" "$droot/$h"
  * (CREW-2915). Skips when `indexed-commit` already names the tip. The index is built in a
  * temporary project folder and swapped in, so a run copying the previous `cache/` never sees
  * a half-written one; a failed index leaves the previous one in place.
+ * Serena requires a project's language list (CREW-4520), so with no committed
+ * `.serena/project.yml` the folder gets none and Serena writes its own.
  * `$3` is the `serena_config.yml` text with `@PROJECT@` for the project folder; the image's own
  * `CREW_SERENA_LANGUAGE_SERVERS` names the warmed language servers.
  */
@@ -200,10 +202,12 @@ git clone --quiet --shared "$m" "$w/src"
 git -C "$w/src" checkout --quiet "$tip"
 mkdir -p "$w/home" "$w/project"
 printf '%s' "$config" | sed "s#@PROJECT@#$w/project#" > "$w/home/serena_config.yml"
-git -C "$w/src" show "$tip:.serena/project.yml" > "$w/project/project.yml" 2>/dev/null || : > "$w/project/project.yml"
-if grep -q '^read_only' "$w/project/project.yml"; then sed -i 's/^read_only.*/read_only: true/' "$w/project/project.yml"; else echo 'read_only: true' >> "$w/project/project.yml"; fi
+if git -C "$w/src" show "$tip:.serena/project.yml" > "$w/project/project.yml" 2>/dev/null; then
+  if grep -q '^read_only' "$w/project/project.yml"; then sed -i 's/^read_only.*/read_only: true/' "$w/project/project.yml"; else echo 'read_only: true' >> "$w/project/project.yml"; fi
+else rm -f "$w/project/project.yml"; fi
 [ -n "$ls" ] && [ -d "$ls" ] && ln -s "$ls" "$w/home/language_servers"
-SERENA_HOME="$w/home" serena project index "$w/src"
+# With no project.yml, indexing creates one and asks about each further language: empty answers say no.
+seq 200 | sed 's/.*//' | SERENA_HOME="$w/home" serena project index "$w/src"
 cd "$w/project"; mkdir -p cache
 mkdir -p "$(dirname "$iroot")"; rm -rf "$iroot.tmp"; mkdir -p "$iroot.tmp"
 cp -R -P cache "$iroot.tmp/"

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { intelFlavor } from '../src/intel.ts';
@@ -24,11 +24,25 @@ const fakeDeps = (over: Partial<SerenaDeps> = {}) => {
     headOf: () => 'abc123',
     spawnDetached: (bin, args) => { log.push(`spawn ${bin} ${args.join(' ')}`); return 111; },
     spawnIndex: (args) => { log.push(`index ${args.join(' ')}`); return 222; },
+    remove: (p) => { files.delete(p); },
+    // Serena writes project.yml into the folder its config names, with the languages it found.
+    createProject: (checkout, env) => {
+      log.push(`create ${checkout}`);
+      const folder = JSON.parse(files.get(`${env.SERENA_HOME}/serena_config.yml`)!.match(/^project_serena_folder_location: (.*)$/m)![1]!) as string;
+      assert.ok(!files.has(`${folder}/project.yml`), 'serena refuses to create over an existing project.yml');
+      files.set(`${folder}/project.yml`, 'language_servers:\n- typescript\nread_only: false\n');
+    },
     alive: () => false,
     ...over,
   };
   return { deps, files, dirs, log };
 };
+/** The real filesystem side effects, without running a real serena. */
+const realFsDeps = (): SerenaDeps => ({
+  ...realSerenaDeps(() => true),
+  createProject: (_checkout, env) => writeFileSync(join(dirname(env.SERENA_HOME!), 'project.yml'), 'language_servers: []\n'),
+  spawnDetached: () => 111,
+});
 const start = { stateDir: '/s', route: 'r', ticket: 2914, worktree: '/w/crew-2914', mainCheckout: '/w/crew' };
 
 test('a flavor name is recognized, anything else is a command', () => {
@@ -54,6 +68,8 @@ test('start prints the URL, writes nothing in the worktree, and seeds the cache 
   assert.ok(log.includes(`copy ${p.mainProject}/cache -> ${p.project}/cache`));
   assert.ok(log.some((l) => l.startsWith('spawn serena start-mcp-server') && l.includes('--context ide') && l.includes('--project /w/crew-2914')));
   assert.match(files.get(`${p.home}/serena_config.yml`)!, /web_dashboard: False/);
+  // CREW-4520: Serena refuses a config with no `projects` key.
+  assert.match(files.get(`${p.home}/serena_config.yml`)!, /^projects: \[\]$/m);
   assert.match(files.get(`${p.project}/project.yml`)!, /read_only: true/);
   for (const path of [...files.keys(), ...dirs]) assert.ok(!path.startsWith('/w/crew-2914'), path);
 });
@@ -131,10 +147,36 @@ test('a seed cache that is absent leaves the cold start as it was', () => {
   assert.deepEqual(log.filter((l) => l.startsWith('copy')), []);
 });
 
+// CREW-4520: Serena requires a language list, so with no committed file it detects one itself.
+test('without a committed project.yml serena generates one, forced read-only, over any earlier stub', () => {
+  const { deps, files, log } = fakeDeps();
+  const p = serenaPaths('/s', 'r', '2914');
+  files.set(`${p.project}/project.yml`, 'read_only: true\n');
+  assert.equal(startSerena(deps, { ...start, noMainIndex: true }).code, 0);
+  assert.equal(files.get(`${p.project}/project.yml`), 'language_servers:\n- typescript\nread_only: true\n');
+  assert.deepEqual(log.map((l) => l.split(' ')[0]), ['create', 'spawn']);
+});
+
+test('a committed project.yml is used as it is, with no detection', () => {
+  const { deps, files, log } = fakeDeps();
+  files.set('/w/crew-2914/.serena/project.yml', 'language_servers:\n- swift\n');
+  startSerena(deps, { ...start, noMainIndex: true });
+  assert.equal(files.get(`${serenaPaths('/s', 'r', '2914').project}/project.yml`), 'language_servers:\n- swift\nread_only: true\n');
+  assert.ok(!log.some((l) => l.startsWith('create')));
+});
+
+test('a failed detection is a failed start that says why, and no service is spawned', () => {
+  const { deps, log } = fakeDeps({ createProject: () => { throw new Error('serena project create failed: boom'); } });
+  const r = startSerena(deps, { ...start, noMainIndex: true });
+  assert.equal(r.code, 1);
+  assert.match(r.output, /serena project create failed: boom/);
+  assert.ok(!log.some((l) => l.startsWith('spawn')));
+});
+
 // CREW-4388: `issue_id` numbers below 100 are zero-padded (`ISSUE-012`); `up` starts with the number, `down` drops by the string.
 test('a padded issue number removes the folder the start created', () => {
   const stateDir = mkdtempSync(join(tmpdir(), 'serena-pad-'));
-  const deps: SerenaDeps = { ...realSerenaDeps(() => true), spawnDetached: () => 111 };
+  const deps = realFsDeps();
   assert.equal(startSerena(deps, { ...start, stateDir, ticket: Number('012'), noMainIndex: true }).code, 0);
   assert.ok(existsSync(join(stateDir, 'intel', 'r', '12')));
   removeIntelDir(stateDir, 'r', '012');
@@ -144,7 +186,7 @@ test('a padded issue number removes the folder the start created', () => {
 // CREW-4448: the attach file and the service state are one folder, however the number and route are spelled.
 test('the attach file and the service state share one folder, and removal leaves nothing', () => {
   const stateDir = mkdtempSync(join(tmpdir(), 'serena-one-'));
-  const deps: SerenaDeps = { ...realSerenaDeps(() => true), spawnDetached: () => 111 };
+  const deps = realFsDeps();
   assert.equal(startSerena(deps, { ...start, stateDir, route: 'ws/proj', ticket: 12, noMainIndex: true }).code, 0);
   const file = attachFilePath(stateDir, 'ws/proj', '012');
   writeAttachFile(file, 'http://127.0.0.1:9/mcp');
