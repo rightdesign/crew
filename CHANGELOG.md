@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.11] — 2026-12-09
+
+- The `intel: serena` symbol service starts again with Serena 2.1.0, including for repositories that commit no `.serena/project.yml` (CREW-4520).
+- A triage run now uses its own ticket's repository and toolchain, so it no longer starts on a toolchain another role just found signed out (CREW-4521).
+
 ## [0.189.10] — 2026-12-09
 
 - A config with no `ship.agent.bin` now finds `claude` on the ship's PATH instead of looking for it in the config directory (CREW-4554).
