@@ -59,6 +59,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `list_truncated` | `none` | |
 | `noop_runs` | `none` | |
 | `periscope_idle` | `none` | |
+| `pr_feedback_unreadable` | `none`; `detail` names the repository the credential must read | |
 | `relay_control_unsupported` | `needs_admin` | |
 | `release_lock_missing` | `needs_admin` when the write is forbidden, else `reconnect` | `release` |
 | `release_merge_failed` | `none` | `release` |
