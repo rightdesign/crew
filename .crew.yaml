@@ -29,8 +29,8 @@ sandbox:
     - |
       set -e
       arch="$(uname -m)"; case "$arch" in aarch64|arm64) arch=arm64;; x86_64) arch=x64;; esac
-      curl -fsSL "https://nodejs.org/dist/v24.19.0/node-v24.19.0-linux-${arch}.tar.gz" | tar -xz -C /opt/crew
-      mv "/opt/crew/node-v24.19.0-linux-${arch}" /opt/crew/node
+      curl -fsSL "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-${arch}.tar.gz" | tar -xz -C /opt/crew
+      mv "/opt/crew/node-v24.24.0-linux-${arch}" /opt/crew/node
       for b in node npm npx corepack; do ln -sf "/opt/crew/node/bin/$b" "/opt/crew/bin/$b"; done
     # pnpm at the version package.json's `packageManager` pins, through npm
     # rather than a corepack shim that would fetch per user at run time.
