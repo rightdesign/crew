@@ -6,7 +6,7 @@
  * one place when it comes to auditing what the crew can do to a checkout.
  */
 
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execFile } from 'node:child_process';
 import {
   existsSync, mkdirSync, openSync, closeSync, writeSync, statSync, unlinkSync, readFileSync, writeFileSync,
   readdirSync, rmSync,
@@ -445,6 +445,29 @@ export function fetchRemote(cwd: string, remote = 'origin'): boolean {
   // refusal here is not a fetch failure.
   gitOk(cwd, ['fetch', '--quiet', remote, 'refs/tags/*:refs/tags/*']);
   return true;
+}
+
+/**
+ * CREW-4667: fetch several checkouts' remotes at once, each held to `timeoutMs`, so `crew status` on a ship
+ * with many repositories waits for the slowest one rather than the sum. The answer is keyed by
+ * `fetchKey(cwd, remote)`; a remote that is not configured (or lives behind a remote dir) is left out, and
+ * the caller's own synchronous path handles it. A timeout or failure answers false, as `fetchRemote` does.
+ */
+export function fetchKey(cwd: string, remote: string): string { return `${cwd}\0${remote}`; }
+
+export async function fetchRemotesParallel(targets: { dir: string; remote: string }[], timeoutMs: number): Promise<Map<string, boolean>> {
+  const out = new Map<string, boolean>();
+  const jobs = new Map<string, { dir: string; remote: string }>();
+  for (const t of targets) {
+    if (remoteOf(t.dir) || !remoteConfigured(t.dir, t.remote)) continue;
+    jobs.set(fetchKey(t.dir, t.remote), t);
+  }
+  await Promise.all([...jobs].map(([key, t]) => new Promise<void>((done) => {
+    // Same refspec work as `fetchRemote` minus the tag pass, which only a release reads.
+    execFile('git', ['fetch', '--prune', '--quiet', t.remote], { cwd: t.dir, timeout: timeoutMs, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } },
+      (err) => { out.set(key, !err); done(); });
+  })));
+  return out;
 }
 
 /**
@@ -916,11 +939,15 @@ export function describeUnsafeBase(r: Extract<BaseRefreshOutcome, { action: 'div
  * specifically may; the rest are quiet by design, same reasoning
  * `release-run.ts` already documented for its own copy of this check.
  */
-export function refreshBaseBranch(cwd: string, remote: string, base: string, dryRun = false): BaseRefreshOutcome {
+export function refreshBaseBranch(
+  cwd: string, remote: string, base: string, dryRun = false,
+  /** CREW-4667: how the remote is brought up to date; `status` passes a stand-in that reads refs already fetched. */
+  fetch: (cwd: string, remote: string) => boolean = fetchRemote,
+): BaseRefreshOutcome {
   if (!remoteConfigured(cwd, remote)) {
     return { action: 'not-applicable', detail: `${remote} is not configured` };
   }
-  if (!fetchRemote(cwd, remote)) {
+  if (!fetch(cwd, remote)) {
     return { action: 'fetch-failed', detail: `could not fetch ${remote}` };
   }
   if (!remoteBranchExists(cwd, remote, base)) {

@@ -196,7 +196,7 @@ import { DoctorReport, renderDoctor, fixPhaseNothingToOffer } from './doctor-rep
 import {
   resolve as gitResolve, worktrees, git, gitOk, probeGit, syncState, fastForward, fetchRemote, branchForIssue, worktreeForNumber,
   remoteConfigured, remoteBranchExists, deleteRemoteBranch, findCarryingCommit, isAncestor, firstReleaseTagContaining,
-  ensureRepoCheckout, acquireCheckoutLock, originUrlOf, setCloneRecorder, setForgeTokenHosts, status as gitWorkingTreeStatus, pushBranchUpstream, headSha, GitError, refreshBaseBranch, baseBranchUnsafe, describeUnsafeBase, type SyncState,
+  ensureRepoCheckout, acquireCheckoutLock, originUrlOf, setCloneRecorder, setForgeTokenHosts, status as gitWorkingTreeStatus, pushBranchUpstream, headSha, GitError, refreshBaseBranch, fetchRemotesParallel, fetchKey, baseBranchUnsafe, describeUnsafeBase, type SyncState,
   currentBranch,
 } from './git.ts';
 import { planWorktreeSweep, applyWorktreeSweep, planRemoteBranchCleanup, applyRemoteBranchCleanup, planLocalBranchCleanup, applyLocalBranchCleanup, sweepCandidatesExist, worktreeTicketNumbers, draftWorktrees, orphanedWorktreeDirs, warnOrphanedWorktreeDirs, remoteBranchTicketNumbers, localBranchTicketNumbers } from './worktree-sweep.ts';
@@ -2070,9 +2070,16 @@ async function doctorFix(o: { prompt: boolean; host: ReturnType<typeof hostPlatf
  * Read-only base-branch health for one repo (CREW-1379): fetches but never
  * fast-forwards. `unsafe` is the stop condition for cutting a worktree.
  */
-function baseHealth(r: { dir: string; config: { branch: { remote: string; base: string } } }) {
+function baseHealth(
+  r: { dir: string; config: { branch: { remote: string; base: string } } },
+  /** CREW-4667: `skip` compares with the refs already fetched (no network); a map is the result of a parallel fetch. */
+  fetched?: 'skip' | Map<string, boolean>,
+) {
   const { remote, base } = r.config.branch;
-  const out = refreshBaseBranch(r.dir, remote, base, true);
+  const fetch = fetched === 'skip' ? () => true
+    : fetched ? (cwd: string, rem: string) => fetched.get(fetchKey(cwd, rem)) ?? fetchRemote(cwd, rem)
+    : undefined;
+  const out = refreshBaseBranch(r.dir, remote, base, true, fetch);
   const unsafe = baseBranchUnsafe(out);
   return { action: out.action, unsafe, detail: unsafe ? describeUnsafeBase(out, remote, base) : out.detail };
 }
@@ -8006,6 +8013,12 @@ switch (command) {
       }
     }
     let noTracker = lightRead || trackerError !== undefined;
+    // CREW-4667: the base-branch check fetches every repository, one after another when each does it itself
+    // (28 s on nine repositories, past the Mac app's 20 s). The light read does no network work at all and
+    // compares with the refs already fetched; the full read fetches them together, each held to 8 s.
+    const baseFetched: 'skip' | Map<string, boolean> = lightRead
+      ? 'skip'
+      : await fetchRemotesParallel((await resolvedRepos(route, { noTracker: true })).map((r) => ({ dir: r.dir, remote: r.config.branch.remote })), 8000);
     // The tracker the blocks below may read from; undefined whenever they are left out.
     const board = noTracker ? undefined : statusTracker;
     const shipRows = board ? await board.shipRows() : [];
@@ -8194,7 +8207,7 @@ switch (command) {
             toolchain: resolveToolchain(cfg.ship, route, r.name).name,
             // Additive (CREW-1379): `unsafe` means a ship must not cut a
             // worktree or release from this base. `version` stays 1.
-            baseBranch: baseHealth(r),
+            baseBranch: baseHealth(r, baseFetched),
             // Additive (CREW-2537): gaps that only matter once a ticket reaches
             // release (no deploy hook, no CI provider...). They never stop a poll.
             releaseReadiness: validateEffective(r.config),
@@ -8259,7 +8272,7 @@ switch (command) {
     } catch { /* a tracker blip must not break `status` */ }
     const repoViews: StatusRepo[] = [];
     for (const r of await resolvedRepos(route, { noTracker })) {
-      const bh = baseHealth(r);
+      const bh = baseHealth(r, baseFetched);
       const rel = statusTracker
         ? await releaserLine(statusTracker, route.route, r.name, r.config.release)
         : { line: 'release lock not read', lockHeld: false };
