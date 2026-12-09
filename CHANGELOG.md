@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.193.0] — 2026-12-09
+
+- CREW-4682 The dev lane works a pull request feedback round: it changes, answers or leaves each approved item; the crew posts its answers on the pull request, and a round with no commit goes back to review without a QA run.
+
 ## [0.192.0] — 2026-12-09
 
 - CREW-4681 The crew starts a feedback round when a person-approved review comment sits on a ticket's pull request past a quiet period; set feedback.enabled or feedback.quietMinutes in .crew.yaml to opt out or change the wait.
