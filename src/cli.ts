@@ -101,6 +101,7 @@ import { planStamp, applyStamp, RELEASE_CLAIMED_EVENT, applyMergeStamp, applyExt
 import { applyReview, reviewApplies } from './review.ts';
 import { runFeedbackCycle } from './feedback-round.ts';
 import { postPendingAnswers } from './feedback-answer.ts';
+import { postChangeReplies } from './feedback-reply.ts';
 import { readFeedback, reportFeedbackAttention } from './pr-feedback.ts';
 import { verifiedShaFor } from './verified-tip.ts';
 import { sandboxEnv } from './sandbox-brief.ts';
@@ -3229,6 +3230,12 @@ async function releasePhase(
         // CREW-4682: the answers the dev lane gave to feedback items go to GitHub, signed; a failed post is retried next cycle.
         if (repo.feedback?.enabled !== false) {
           await postPendingAnswers({
+            tracker, contract: tracker.contract, emit: remit, routeName: c.route, seat: releaseSeat(c), role: 'dev',
+            ticketIds: new Set(tickets.map((t) => t.id)), forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
+            attention: { state, emit: remit, route: c, ship: cfg.ship }, dryRun,
+          });
+          // CREW-4683: once the round's commits are pushed for review, each item changed gets a reply naming the commit.
+          await postChangeReplies({
             tracker, contract: tracker.contract, emit: remit, routeName: c.route, seat: releaseSeat(c), role: 'dev',
             ticketIds: new Set(tickets.map((t) => t.id)), forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
             attention: { state, emit: remit, route: c, ship: cfg.ship }, dryRun,
