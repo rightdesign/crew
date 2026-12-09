@@ -418,8 +418,21 @@ export interface RepoPeriscope {
   inspector: PeriscopeInspector;
 }
 
+/** `feedback:` (CREW-4681): whether the crew acts on a pull request's approved feedback, and how long the pull request must be quiet first. */
+export interface RepoFeedback {
+  /** `false` opts the repository out: no request to GitHub and no round. Absent means on. */
+  enabled?: boolean;
+  /** Minutes without any activity on the pull request before a round starts. Absent means `DEFAULT_FEEDBACK_QUIET_MINUTES`. */
+  quietMinutes?: number;
+}
+
+/** Map v1 §8: ten minutes. */
+export const DEFAULT_FEEDBACK_QUIET_MINUTES = 10;
+
 export interface RepoConfig {
   version: number;
+  /** Absent means the defaults (on, ten minutes). */
+  feedback?: RepoFeedback;
   /** Set when an older crew ignored keys of a newer contract and still serves the repository (CREW-3874). */
   newerContract?: NewerContractNote;
   /** Absent means the defaults (`inspector: proxy`). */
@@ -581,7 +594,7 @@ export const HOOK_NAMES: Array<keyof RepoHooks> = [
 export const BUMP_SIZES = ['major', 'minor', 'patch'] as const;
 export type BumpSize = (typeof BUMP_SIZES)[number];
 export const TOP_LEVEL = new Set([
-  'version', 'minCrewVersion', 'platform', 'shell', 'branch', 'worktrees', 'docs', 'hooks', 'labels', 'release', 'sandbox', 'periscope',
+  'version', 'minCrewVersion', 'platform', 'shell', 'branch', 'worktrees', 'docs', 'hooks', 'labels', 'release', 'sandbox', 'periscope', 'feedback',
 ]);
 /** The keys the loader accepts under `sandbox`. */
 export const SANDBOX_KEYS = new Set(['image', 'packages', 'setup', 'warm', 'hosts', 'toolchains']);
@@ -631,6 +644,23 @@ export const DEFAULT_ISOLATE_MAX_CANDIDATES = 8;
 
 /** Minutes a conflict hand-back keeps right of way over its paths (CREW-3386). */
 export const DEFAULT_RIGHT_OF_WAY_MINUTES = 60;
+
+/** `feedback.enabled` and `feedback.quietMinutes` (CREW-4681); undefined when neither is given. */
+export function parseFeedback(raw: unknown, fail: (m: string) => Error): RepoFeedback | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: RepoFeedback = {};
+  if (r.enabled !== undefined && r.enabled !== null) {
+    if (typeof r.enabled !== 'boolean') throw fail(`feedback.enabled must be true or false (got "${String(r.enabled)}")`);
+    out.enabled = r.enabled;
+  }
+  if (r.quietMinutes !== undefined && r.quietMinutes !== null) {
+    const n = Number(r.quietMinutes);
+    if (!Number.isInteger(n) || n < 0) throw fail(`feedback.quietMinutes must be a non-negative integer (got "${String(r.quietMinutes)}")`);
+    out.quietMinutes = n;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 
 /** `release.rebuildPrimary`: a boolean, undefined when not given (CREW-3864). */
 export function parseRebuildPrimary(raw: unknown, fail: (m: string) => Error): boolean | undefined {
@@ -789,6 +819,7 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
   rejectUnknown(raw.branch, BRANCH_KEYS, 'branch', file, newer);
   rejectUnknown(raw.worktrees, new Set(['copy', 'prefix', 'name']), 'worktrees', file, newer);
   rejectUnknown(raw.periscope, new Set(['inspector']), 'periscope', file, newer);
+  rejectUnknown(raw.feedback, new Set(['enabled', 'quietMinutes']), 'feedback', file, newer);
   rejectUnknown(raw.docs, new Set(['triagePolicy', 'designGuide', 'styleGuideCopy']), 'docs', file, newer);
   rejectUnknown(raw.sandbox, SANDBOX_KEYS, 'sandbox', file, newer);
 
@@ -1092,8 +1123,11 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
     throw new RepoConfigError(`${file}: periscope.inspector must be "proxy" or "repo"`);
   }
 
+  const feedback = parseFeedback(raw.feedback, (m) => new RepoConfigError(`${file}: ${m}`));
+
   return {
     version: SPEC_VERSION,
+    ...(feedback ? { feedback } : {}),
     ...(newer && newer.ignored.length > 0 ? { newerContract: { required: newer.required, running: newer.running, keys: newer.ignored } } : {}),
     branch,
     worktrees,
@@ -1396,6 +1430,7 @@ export function resolveRepoConfig(
     ...(repo?.newerContract ? { newerContract: repo.newerContract } : {}),
     // Repo-only, like platform: what a repo needs installed is a fact about it.
     ...(repo?.sandbox ? { sandbox: repo.sandbox } : {}),
+    ...(repo?.feedback ? { feedback: repo.feedback } : {}),
     worktrees: {
       // Not merged: which gitignored files a worktree needs is a fact about
       // the repository and nothing else, so a ship cannot supply or override

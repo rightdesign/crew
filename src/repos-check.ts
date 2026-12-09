@@ -14,7 +14,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import {
-  RepoConfigError, newerContractSummary, effectiveBranchTemplate, effectiveWorktreeDirName, findRepoConfig, hookLabel,
+  DEFAULT_FEEDBACK_QUIET_MINUTES, RepoConfigError, newerContractSummary, effectiveBranchTemplate, effectiveWorktreeDirName, findRepoConfig, hookLabel,
   parseRepoConfig, renderBranchName, renderWorktreeName, resolveRepoConfig, validateEffective,
   type BranchContext, type EffectiveRepoConfig, type RepoConfig, type RepoHooks, type ShipRepoSettings,
 } from './repo-config.ts';
@@ -154,6 +154,7 @@ export function renderRepoCheck(r: RepoCheckReport): string {
     `  branch.base        ${e.branch.base}`,
     `  branch.name        ${e.branch.name}`,
     `  branch.push        ${e.branch.push}`,
+    `  feedback           ${e.feedback?.enabled === false ? 'off' : `on, quiet period ${e.feedback?.quietMinutes ?? DEFAULT_FEEDBACK_QUIET_MINUTES} minutes`}`,
   ];
   if (e.newerContract) lines.push(`  newer contract: ${newerContractSummary(e.newerContract)}`);
   for (const s of r.samples) lines.push(`  ${s.case}: branch ${s.branch}, worktree ../${s.worktree}`);

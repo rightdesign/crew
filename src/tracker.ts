@@ -766,6 +766,11 @@ export class Tracker {
     return this.listAll<CrewRow>(this.models.crew, 'Crew rows');
   }
 
+  /** Whether the Crew table has the GitHub username column (CREW-4681); without it no feedback is read. */
+  async crewHasGithubLogin(): Promise<boolean> {
+    return (await this.columnNames(this.models.crew)).has(this.contract.crew.githubLogin);
+  }
+
   /**
    * One row of the `Repos` table, for whatever it can tell the crew that
    * isn't in `.crew.yaml` — which `Projects` (area) row it belongs to, in

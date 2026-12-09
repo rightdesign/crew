@@ -98,7 +98,9 @@ import { existingBranchForTicket, locateBranchForTicket, pushedBranchForTicket, 
 import { remoteOf } from './remote-dir.ts';
 import { sweepPipelineRoute } from './pipeline-sweep.ts';
 import { planStamp, applyStamp, RELEASE_CLAIMED_EVENT, applyMergeStamp, applyExternalClosures } from './stamp.ts';
-import { applyReview } from './review.ts';
+import { applyReview, reviewApplies } from './review.ts';
+import { runFeedbackCycle } from './feedback-round.ts';
+import { readFeedback, reportFeedbackAttention } from './pr-feedback.ts';
 import { verifiedShaFor } from './verified-tip.ts';
 import { sandboxEnv } from './sandbox-brief.ts';
 import { renderEnvironment, pairFilingNote } from './environment.ts';
@@ -3208,6 +3210,24 @@ async function releasePhase(
         tracker, tracker.contract, outcome.review, repo.branch.remote, remit, releaseSeat(c),
         await tracker.reviewColumns(), dryRun,
       );
+    }
+
+    // CREW-4681: approved pull request feedback on a ticket under review becomes a round for the dev lane.
+    // Non-fatal: whatever happened above has happened.
+    if (reviewApplies(repo, tracker.contract)) {
+      try {
+        await runFeedbackCycle({
+          tracker, contract: tracker.contract, emit: remit, seat: releaseSeat(c), devSeat: c.resolved?.seats.dev,
+          tickets, repo, dryRun,
+          read: (input) => readFeedback({
+            ...input, contract: tracker.contract, routeName: c.route, forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
+            log: (m) => remit.emit(m, { step: 'release' }),
+          }),
+          report: (result) => reportFeedbackAttention({ state, emit: remit, route: c, ship: cfg.ship }, result),
+        });
+      } catch (e) {
+        remit.warn(`pull request feedback skipped this cycle: ${(e as Error).message}`, { step: 'release' });
+      }
     }
 
     // Verified tickets whose branch moved past what QA verified were left out
