@@ -8,7 +8,7 @@ import { runRelease } from '../src/release-run.ts';
 import { parseRepoConfig, resolveRepoConfig } from '../src/repo-config.ts';
 import { DEFAULT_CONTRACT } from '../src/contract.ts';
 import { Emitter } from '../src/events.ts';
-import { describeRelease, recoveredFailureHeadlines } from '../src/notify.ts';
+import { describeRelease, gateFailureHeadlines, recoveredFailureHeadlines } from '../src/notify.ts';
 import { applyFailureAlert, applyFailureRecovery, ticketQuotingFailure, type FailureAlertWriter } from '../src/failure-alert.ts';
 import { restoreVerifiedIfUnchanged, unansweredBuildFailure } from '../src/build-failure.ts';
 import { enforceHandoff, type HandoffWriter } from '../src/handoff-guard.ts';
@@ -300,5 +300,66 @@ for (const [what, broken] of VARYING) {
     assert.equal(out.deployed, true);
     assert.equal(out.merged.length, 12);
     assert.equal(r.count(), 4, 'the batch, the base, the base again, the whole batch');
+  });
+}
+
+// CREW-4519: where the output varies the halving ends at the first branch, so a fix beside a broken branch is missed.
+
+/** 12 branches, the fix in `fix`, issue-3 broken; red the same way for both reasons unless `print` says otherwise. */
+const besideBroken = (print: string, fix = 7) =>
+  counted(12, `test -f fix.txt && test ! -f f3.txt || { ${print}; exit 1; }`, [fix]);
+const STABLE = 'if test -f fix.txt; then echo "three is broken"; else echo "AUDIT"; fi';
+const EVERY_RUN = 'w=$(echo abcdefghijklmnopqrstuvwxyz | cut -c$((n % 20 + 1))); echo "AUDIT pkg-$w"';
+const WHAT_IS_MERGED = 'if ls f*.txt >/dev/null 2>&1; then echo "--- lint"; else echo "skipped"; fi';
+
+test('a fix beside one broken branch, stable output: the other eleven are released', async () => {
+  const out = await go(besideBroken(STABLE));
+  assert.equal(out.deployed, true);
+  assert.equal(out.merged.length, 11);
+});
+
+for (const [what, print] of [['differs on every run', EVERY_RUN], ['depends on what is merged', WHAT_IS_MERGED]] as const) {
+  test(`a fix beside one broken branch, output that ${what}: missed within a few gate runs, as documented`, async () => {
+    const r = besideBroken(print);
+    const out = await go(r);
+    assert.equal(out.deployed, false);
+    assert.equal(out.buildCulprits, undefined);
+    assert.equal(out.unfixedGate, 'test');
+    assert.ok(r.count() <= 9, `${r.count()} gate runs for 12 branches`);
+  });
+
+  test(`the failure alert's own branch is found beside a broken one, output that ${what}`, async () => {
+    const r = besideBroken(print);
+    r.tickets[6]!.title = gateFailureHeadlines('c')[0]!;
+    const out = await runRelease({ cwd: r.dir, repo: r.repo, contract: DEFAULT_CONTRACT, tickets: r.tickets, emit: emitter(), dryRun: false, scope: 'c' });
+    assert.equal(out.deployed, true);
+    assert.equal(out.merged.length, 11);
+    assert.ok(!out.merged.some((m) => m.ticket.issue_id === 'ISSUE-3'));
+  });
+}
+
+// A broken branch whose failure reads like the base's: the batch looks unchanged, so only the first 3 are built alone.
+const SAME_READING: Array<[string, string]> = [['the same line', 'echo "command failed"'], ['nothing', ':']];
+
+for (const [what, print] of SAME_READING) {
+  test(`both failures print ${what}: a fix beside one broken branch is missed after the third in merge order`, async () => {
+    for (const fix of [4, 7]) {
+      const r = besideBroken(print, fix);
+      const out = await go(r);
+      assert.equal(out.deployed, false, `fix in ${fix}`);
+      assert.equal(out.unfixedGate, 'test');
+      assert.equal(r.count(), 7, 'three branches are built alone, not all twelve');
+    }
+  });
+
+  test(`both failures print ${what}: a fix among the first three, or on the alert's ticket, is still found`, async () => {
+    const early = besideBroken(print, 2);
+    assert.equal((await go(early)).merged.length, 11);
+
+    const r = besideBroken(print);
+    r.tickets[6]!.title = gateFailureHeadlines('c')[0]!;
+    const out = await runRelease({ cwd: r.dir, repo: r.repo, contract: DEFAULT_CONTRACT, tickets: r.tickets, emit: emitter(), dryRun: false, scope: 'c' });
+    assert.equal(out.deployed, true);
+    assert.equal(out.merged.length, 11);
   });
 }

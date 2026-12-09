@@ -441,8 +441,22 @@ so a machine that stays broken never costs a gate per branch:
   stops being the base's. That branch is built alone, and if it fails, the batch
   without it.
 
-A fix hidden behind two broken branches is therefore not found, unless it is the
-failure alert's own branch, which is merged first.
+Some fixes are therefore not found, and the base stays red with every ticket
+`verified`:
+
+- When the hook's last lines are stable (the same for the same failure) and tell
+  different failures apart, a fix hidden behind two broken branches.
+- When a broken branch's own failure reads the same as the base's (same exit code
+  and last lines, ignoring numbers), the batch looks unchanged. One broken branch
+  is then enough to miss a fix that comes after the third branch in merge order.
+  A hook that prints nothing, or the same closing lines whatever failed (for
+  example, because it runs further checks after the failing one), reads this way.
+- When those lines differ between runs, or change with whatever is merged, the
+  halving ends at the first branch in merge order. A fix beside even one broken
+  branch is then missed, unless the fix or that broken branch is the first one.
+
+The failure alert's own branch is merged first, so a fix pushed on the alert
+ticket is found in all of these cases.
 
 ### A ship that fails on its own
 

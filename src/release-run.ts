@@ -1719,9 +1719,14 @@ const failureSignature = (r: Pick<HookRun, 'code' | 'output'>): string =>
  * prints. The search is bounded either way: `RED_BASE_PROBES` branches when the
  * batch failed the way the base does, otherwise a halving, the branch it ends
  * at, and the batch without that branch. Finding nothing sets `unfixedGate`,
- * which counts toward the ship's stand-down. A fix hidden behind two broken
- * branches is missed unless it is the failure alert's own branch, which is
- * merged first and so is where the halving ends.
+ * which counts toward the ship's stand-down.
+ *
+ * Known misses (CREW-4519, accepted to keep that bound): a fix hidden behind two
+ * broken branches. One broken branch is enough in two cases. If its failure has
+ * the base's signature, the batch looks unchanged and a fix after the first
+ * `RED_BASE_PROBES` branches is never tried. If the hook's last lines differ
+ * between runs or with what is merged, the halving ends at the first branch. The
+ * failure alert's own branch is merged first, so it is found in every case.
  */
 async function redBase(
   o: ReleaseRunOptions,
