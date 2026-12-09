@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.9] — 2026-12-09
+
+- `crew daemon start`, `stop`, `restart` and `crew reload` now refuse to act on the scheduler's daemon from a foreign HOME or under a config other than the installed unit's, as `crew uninstall` does (CREW-4516).
+
 ## [0.189.8] — 2026-12-09
 
 - `crew ports` and `crew reap` now see tickets numbered 1000 to 9999, and the symbol service listens on 10000 plus the ticket number so it keeps working past ticket 5535 (CREW-4515).
