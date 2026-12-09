@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.10] — 2026-12-09
+
+- A config with no `ship.agent.bin` now finds `claude` on the ship's PATH instead of looking for it in the config directory (CREW-4554).
+
 ## [0.189.9] — 2026-12-09
 
 - `crew daemon start`, `stop`, `restart` and `crew reload` now refuse to act on the scheduler's daemon from a foreign HOME or under a config other than the installed unit's, as `crew uninstall` does (CREW-4516).
