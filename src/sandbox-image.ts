@@ -196,7 +196,10 @@ export function serenaInstallCommand(): string {
 export function serenaWarmCommand(): string {
   return [
     `mkdir -p ${SERENA_IMAGE_HOME}`,
-    `SERENA_HOME=${SERENA_IMAGE_HOME} serena project index ${WARM_DIR}`,
+    // With no project.yml, indexing creates one and asks about each further language server it
+    // found (stdin at EOF exits 1, CREW-4663). Empty answers say no, as the sandbox cache index does,
+    // so only the language with the most files is enabled and downloaded.
+    `seq 200 | sed 's/.*//' | SERENA_HOME=${SERENA_IMAGE_HOME} serena project index ${WARM_DIR}`,
   ].join('; ');
 }
 

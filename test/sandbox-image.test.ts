@@ -189,6 +189,8 @@ test('a serena declaration adds the pinned bridge to the crew layer and indexes 
   assert.match(intel.layers[1]!.dockerfile, /serena-agent==\d+\.\d+\.\d+/);
   assert.match(intel.layers[1]!.dockerfile, /CREW_SERENA_LANGUAGE_SERVERS=\/opt\/crew\/serena\/language_servers/);
   assert.match(intel.layers[2]!.dockerfile, /serena project index \/tmp\/crew-warm/);
+  // Indexing prompts for each further language; with stdin at EOF it exits 1, so it is fed empty answers (CREW-4663).
+  assert.match(intel.layers[2]!.dockerfile, /seq 200 \| sed 's\/\.\*\/\/' \| SERENA_HOME=\S+ serena project index/);
   // Serena generates its own default config; a hand-written partial one fails indexing (no `projects` key).
   assert.doesNotMatch(intel.layers[2]!.dockerfile, /serena_config\.yml/);
   // The Python and TypeScript language servers run on node.
