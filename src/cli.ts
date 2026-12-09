@@ -4411,7 +4411,7 @@ switch (command) {
         }),
       });
         await runCommentDeliveryPass({
-          runs: () => liveRuns(cfg.ship.stateDir),
+          runs: () => liveRuns(cfg.ship.stateDir).map(workingTicket),
           warn: (m) => emit.warn(m),
           fetch: async (slug) => {
             const rt = servable.find((r) => routeSlug(r.route) === slug);
@@ -7147,7 +7147,7 @@ switch (command) {
             const [rows, ships] = [await trackerP.livePeriscopesForTicket(ticketRecordId), await trackerP.shipRows()];
             return rows.map((r) => ({ ship: ships.find((x) => x.id === r.ship_id)?.name ?? r.ship_id ?? 'an unknown ship', url: r.url ?? '', worktree: r.worktree }));
           },
-          hasLiveRun: (ticketRecordId) => liveRuns(cfg.ship.stateDir).some((r) => r.ticketRecordId === ticketRecordId),
+          hasLiveRun: (ticketRecordId) => liveRuns(cfg.ship.stateDir).map(workingTicket).some((r) => r.ticketRecordId === ticketRecordId),
           hold: async (id) => {
             const auth = await trackerP.authorshipProbe();
             await trackerP.updateTicket(id, {

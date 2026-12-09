@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'nod
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { liveRuns, settleRunEnd, staleIdleSeats, clearStaleIdleSeats, describeRun, workingTicket, type LiveRun } from '../src/live-runs.ts';
+import { liveRuns, settleRunEnd, staleIdleSeats, clearStaleIdleSeats, describeRun, workingTicket, runWorksTicket, type LiveRun } from '../src/live-runs.ts';
 import type { RunSidecar } from '../src/agent.ts';
 import type { Route } from '../src/config.ts';
 import type { Emitter } from '../src/events.ts';
@@ -194,4 +194,18 @@ test('a run that claimed another ticket is described on that ticket, with no rep
   assert.deepEqual([d.ticket, d.ticketRecordId, d.ticketTitle, d.repo, d.worktree], ['CREW-2', 'rec-2', 'second', null, null]);
   const unclaimed: LiveRun = { ...sidecar({}), streamPath: '/nonexistent.jsonl' };
   assert.equal(workingTicket(unclaimed), unclaimed);
+});
+
+// CREW-4674: a run that moved is working the claimed ticket, not the one it started on.
+test('runWorksTicket follows the claimed ticket for a run that moved', () => {
+  const start = { id: 'rec-1', issue_id: 'ISSUE-1' };
+  const other = { id: 'rec-2', issue_id: 'ISSUE-2' };
+  const plain: LiveRun = { ...sidecar({ ticket: 'ISSUE-1', ticketRecordId: 'rec-1' }), streamPath: '/x.jsonl' };
+  assert.equal(runWorksTicket(plain, start), true);
+  assert.equal(runWorksTicket(plain, other), false);
+  const moved: LiveRun = { ...plain, claimed: { ticket: null, ticketRecordId: 'rec-2' } };
+  assert.equal(runWorksTicket(moved, other), true);
+  assert.equal(runWorksTicket(moved, start), false);
+  const keyOnly: LiveRun = { ...sidecar({ ticket: 'CREW-1', ticketRecordId: null }), streamPath: '/x.jsonl' };
+  assert.equal(runWorksTicket(keyOnly, start), true);
 });

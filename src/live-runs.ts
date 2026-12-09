@@ -36,6 +36,19 @@ export function workingTicket(run: LiveRun): LiveRun {
   return { ...run, ticket, ticketRecordId, ticketTag: null, repo: null };
 }
 
+/**
+ * Whether a live run is working the ticket with this record id and `issue_id` (CREW-4674). A run that
+ * moved to another ticket is on the claimed one only, so the starting ticket no longer counts as having
+ * a live run; a run that never moved matches by record id or, as before, by the key's number.
+ */
+export function runWorksTicket(run: LiveRun, ticket: { id: string; issue_id: string }): boolean {
+  const w = workingTicket(run);
+  if (w.ticketRecordId && w.ticketRecordId === ticket.id) return true;
+  if (run.claimed) return false;
+  const n = (s: string): string => s.replace(/^\D+/, '');
+  return !!w.ticket && n(w.ticket) === n(ticket.issue_id);
+}
+
 /** Every unfinished run on this ship whose agent process is alive, oldest first. */
 export function liveRuns(stateDir: string, isAlive: (sc: RunSidecar) => boolean = runIsAlive): LiveRun[] {
   const dir = join(stateDir, 'streams');

@@ -35,7 +35,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { worktrees, git, gitOk, status, remoteConfigured, deleteRemoteBranch, type WorktreeInfo } from './git.ts';
 import { pidsInWorktree, killGently } from './ports.ts';
-import { liveRuns } from './live-runs.ts';
+import { liveRuns, runWorksTicket } from './live-runs.ts';
 import { worktreeHoldsUnpushed } from './run-worktree.ts';
 import type { RepoTarget } from './config.ts';
 import type { Contract } from './contract.ts';
@@ -272,7 +272,7 @@ export async function applyWorktreeSweep(
     const pids = pidsInWorktree(a.path, n);
     // CREW-3204: a seat still working in a worktree, or a process inside it, makes
     // a dirty or unpushed state transient, not a hold. Leave it for the next cycle.
-    const liveRun = !!held && liveRuns(held.state.dir).some((r) => (r.ticket ?? '').replace(/^\D+/, '') === String(n));
+    const liveRun = !!held && liveRuns(held.state.dir).some((r) => runWorksTicket(r, a.ticket));
     const defer = (): void => {
       log.emit(
         `leaving ${a.path} for the next cycle: ${liveRun ? `${displayKey(a.ticket)} has a run in progress on this ship` : `processes are still inside it (${pids.join(' ')})`}`,
