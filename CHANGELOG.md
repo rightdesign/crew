@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.13] — 2026-12-09
+
+- That includes a refused-key `release_stopped` item, so releases no longer show as stopped after a successful sign-in (CREW-4536).
+- A `crew connect` that gets through now clears the route's `agent_log_refused`, `route_stopped` and `run_failed` items that asked for a sign-in; they are raised again if the key is still refused (CREW-4536).
+
 ## [0.189.12] — 2026-12-09
 
 - The release docs also say that a fix for a red base can be missed when a broken branch's failure reads the same as the base's (CREW-4519).
