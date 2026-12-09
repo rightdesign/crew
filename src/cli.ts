@@ -8049,12 +8049,15 @@ switch (command) {
     const crewMinVersion = noTracker ? null : (await readCrewFloor(route, cfg.ship)) ?? null;
     // Every live run on this ship, read from the run sidecars (CREW-2822), so
     // it is right across daemon restarts and for one-shot `crew run` processes.
-    const runs = liveRuns(cfg.ship.stateDir).map(workingTicket);
+    const movedRuns = liveRuns(cfg.ship.stateDir).map(workingTicket);
     // CREW-3247: titles of the tickets those runs are on, so a monitor shows more than the tag.
-    const runTitles = new Map(
-      (!board ? [] : await board.ticketsByIds([...new Set(runs.map((x) => x.ticketRecordId).filter((id): id is string => !!id))]).catch(() => []))
-        .map((t) => [t.id, t.title ?? null] as const),
-    );
+    const runTickets = (!board ? [] : await board.ticketsByIds([...new Set(movedRuns.map((x) => x.ticketRecordId).filter((id): id is string => !!id))]).catch(() => []));
+    const runTitles = new Map(runTickets.map((t) => [t.id, t.title ?? null] as const));
+    // CREW-4675: a run that claimed another ticket carries only its record id; its key comes from that record.
+    const runs = movedRuns.map((x) => {
+      const t = !x.ticket && x.ticketRecordId ? runTickets.find((r) => r.id === x.ticketRecordId) : undefined;
+      return t ? { ...x, ticket: t.issue_id } : x;
+    });
     const lastRuns = lastRunsBySeat(cfg.ship.stateDir);
     // CREW-3323: a run's `ticket` is whichever key the agent named (the brief's `ISSUE-NNN`); resolve it to the
     // display tag (`TABL-NNN`) here, at the status boundary. The sidecar and lookups stay on the issue_id.

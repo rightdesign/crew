@@ -33,7 +33,7 @@ async function run(claims: unknown[]) {
 
 test('a claim of another ticket lands in the pid sidecar, leaving the starting ticket as it was', async () => {
   const sc = await run([{ say: 'Claiming TABL-9.', recordId: 'row-9' }]);
-  assert.deepEqual(sc.claimed, { ticket: 'TABL-9', ticketRecordId: 'row-9' });
+  assert.deepEqual(sc.claimed, { ticket: null, ticketRecordId: 'row-9' });
   assert.deepEqual([sc.ticket, sc.ticketRecordId], ['ISSUE-7', 'row-7']);
 });
 
@@ -63,5 +63,5 @@ test('a claim the dead daemon never recorded is written when the run is picked u
     ticketRecordId: 'row-7', model: 'm', toolchain: 't', harness: 'claude', provider: 'anthropic', eventsPath: r.plan.eventsPath, promptSha: 'sha',
   }));
   await reattachRun(r.plan.streamPath, readRunSidecar(r.plan.streamPath)!, r.emit, { isAlive: () => false });
-  assert.deepEqual(readRunSidecar(r.plan.streamPath)!.claimed, { ticket: 'TABL-9', ticketRecordId: 'row-9' });
+  assert.deepEqual(readRunSidecar(r.plan.streamPath)!.claimed, { ticket: null, ticketRecordId: 'row-9' });
 });

@@ -52,9 +52,9 @@ export interface ClaimedTicket { ticket: string | null; ticketRecordId: string |
 /**
  * What a claim write means for a run that started on `started` (CREW-4646):
  * undefined when it is that ticket again, else the ticket it moved to. The
- * claim's record id decides when both are known; `named` (the key last named
- * in the transcript) only labels it, and a label still pointing at the
- * starting ticket is dropped rather than shown.
+ * claim's record id decides when it is known, and then no label is kept (the
+ * key last named in the transcript may be a third ticket); `named` labels a
+ * claim that carries no record id, unless it still points at the starting ticket.
  */
 export function claimedTicket(
   started: { ticket: string | null; ticketTag?: string | null; ticketRecordId: string | null },
@@ -64,7 +64,9 @@ export function claimedTicket(
   const namesStart = !!named && (named === started.ticket || (!!tag && canonicalTicketKey(named, tag) === tag));
   if (recordId && started.ticketRecordId) {
     if (recordId === started.ticketRecordId) return undefined;
-    return { ticket: named && !namesStart ? named : null, ticketRecordId: recordId };
+    // `named` is only what the transcript last mentioned: a run that skips past a blocked ticket to the next one
+    // names the blocked one (CREW-4675). The record id is the truth; `crew status` reads its tag from the board.
+    return { ticket: null, ticketRecordId: recordId };
   }
   if (!named || namesStart) return undefined;
   return { ticket: named, ticketRecordId: recordId ?? null };

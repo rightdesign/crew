@@ -124,7 +124,9 @@ test('canonicalTicketKey maps an ISSUE- key to the hint tag when the numbers mat
 test('claimedTicket: a claim of the run\'s own record or key is no change; another record is named, or left unnamed (CREW-4646)', () => {
   const started = { ticket: 'ISSUE-7', ticketTag: 'TABL-7', ticketRecordId: 'row-7' };
   assert.equal(claimedTicket(started, 'row-7', 'TABL-9'), undefined, 'the record id wins over the last-named key');
-  assert.deepEqual(claimedTicket(started, 'row-9', 'TABL-9'), { ticket: 'TABL-9', ticketRecordId: 'row-9' });
+  // CREW-4675: the last-named key may be a third ticket (TABL-3 skipped, row-9 claimed), so a record id carries no label.
+  assert.deepEqual(claimedTicket(started, 'row-9', 'TABL-3'), { ticket: null, ticketRecordId: 'row-9' });
+  assert.deepEqual(claimedTicket(started, 'row-9', 'TABL-9'), { ticket: null, ticketRecordId: 'row-9' });
   // The agent never named the other ticket: no ticket rather than the starting one.
   assert.deepEqual(claimedTicket(started, 'row-9', 'ISSUE-7'), { ticket: null, ticketRecordId: 'row-9' });
   assert.deepEqual(claimedTicket(started, 'row-9', undefined), { ticket: null, ticketRecordId: 'row-9' });
