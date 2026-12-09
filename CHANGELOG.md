@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.16] — 2026-12-09
+
+- CREW-4663 The sandbox image build for `intel: serena` no longer fails at the bridge's language prompt; it answers with empty lines, so the warm tree's main language is indexed.
+
 ## [0.189.15] — 2026-12-09
 
 - `crew status` now names the ticket a live run has claimed, instead of the one it started on, until the run ends (CREW-4646).
