@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.12] — 2026-12-09
+
+- The release docs also say that a fix for a red base can be missed when a broken branch's failure reads the same as the base's (CREW-4519).
+- The release docs now say that when a hook's output varies, a fix for a red base beside one broken branch can be missed, and that a fix pushed on the failure alert's ticket is still found (CREW-4519).
+
 ## [0.189.11] — 2026-12-09
 
 - The `intel: serena` symbol service starts again with Serena 2.1.0, including for repositories that commit no `.serena/project.yml` (CREW-4520).
