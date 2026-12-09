@@ -105,7 +105,7 @@ import { renderEnvironment, pairFilingNote } from './environment.ts';
 import { withRepoMaps, mapFilePath, inspectMapFile } from './repo-map.ts';
 import { notify, describeRelease, recoveredFailureHeadlines } from './notify.ts';
 import { applyFailureAlert, applyFailureRecovery } from './failure-alert.ts';
-import { describeRun, liveRuns, settleRunEnd } from './live-runs.ts';
+import { describeRun, liveRuns, settleRunEnd, workingTicket } from './live-runs.ts';
 import { lastRunsBySeat } from './run-snapshot.ts';
 import { lookupTicketTag } from './ticket-tags.ts';
 import { resolveRunTags } from './run-tags.ts';
@@ -8036,7 +8036,7 @@ switch (command) {
     const crewMinVersion = noTracker ? null : (await readCrewFloor(route, cfg.ship)) ?? null;
     // Every live run on this ship, read from the run sidecars (CREW-2822), so
     // it is right across daemon restarts and for one-shot `crew run` processes.
-    const runs = liveRuns(cfg.ship.stateDir);
+    const runs = liveRuns(cfg.ship.stateDir).map(workingTicket);
     // CREW-3247: titles of the tickets those runs are on, so a monitor shows more than the tag.
     const runTitles = new Map(
       (!board ? [] : await board.ticketsByIds([...new Set(runs.map((x) => x.ticketRecordId).filter((id): id is string => !!id))]).catch(() => []))

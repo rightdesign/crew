@@ -26,6 +26,16 @@ export interface LiveRun extends RunSidecar {
   streamPath: string;
 }
 
+/**
+ * The run as it should be shown: on the ticket it claimed, if it moved (CREW-4646). The repo and tag
+ * belonged to the starting ticket and are dropped, so no worktree is reported for the wrong one.
+ */
+export function workingTicket(run: LiveRun): LiveRun {
+  if (!run.claimed) return run;
+  const { ticket, ticketRecordId } = run.claimed;
+  return { ...run, ticket, ticketRecordId, ticketTag: null, repo: null };
+}
+
 /** Every unfinished run on this ship whose agent process is alive, oldest first. */
 export function liveRuns(stateDir: string, isAlive: (sc: RunSidecar) => boolean = runIsAlive): LiveRun[] {
   const dir = join(stateDir, 'streams');

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ticketMentions, TicketAttributionTracker, canonicalTicketKey } from '../src/ticket-attribution.ts';
+import { ticketMentions, TicketAttributionTracker, canonicalTicketKey, claimedTicket } from '../src/ticket-attribution.ts';
 
 test('ticketMentions finds every ticket-key-shaped token, in order', () => {
   assert.deepEqual(ticketMentions('picking up ISSUE-621 instead of CREW-12'), ['ISSUE-621', 'CREW-12']);
@@ -119,4 +119,16 @@ test('canonicalTicketKey maps an ISSUE- key to the hint tag when the numbers mat
   assert.equal(canonicalTicketKey('ISSUE-4009', null), 'ISSUE-4009');
   assert.equal(canonicalTicketKey('TABL-4009', 'TABL-4009'), 'TABL-4009');
   assert.equal(canonicalTicketKey('CREW-4009', 'TABL-4009'), 'CREW-4009');
+});
+
+test('claimedTicket: a claim of the run\'s own record or key is no change; another record is named, or left unnamed (CREW-4646)', () => {
+  const started = { ticket: 'ISSUE-7', ticketTag: 'TABL-7', ticketRecordId: 'row-7' };
+  assert.equal(claimedTicket(started, 'row-7', 'TABL-9'), undefined, 'the record id wins over the last-named key');
+  assert.deepEqual(claimedTicket(started, 'row-9', 'TABL-9'), { ticket: 'TABL-9', ticketRecordId: 'row-9' });
+  // The agent never named the other ticket: no ticket rather than the starting one.
+  assert.deepEqual(claimedTicket(started, 'row-9', 'ISSUE-7'), { ticket: null, ticketRecordId: 'row-9' });
+  assert.deepEqual(claimedTicket(started, 'row-9', undefined), { ticket: null, ticketRecordId: 'row-9' });
+  const hintOnly = { ticket: 'ISSUE-7', ticketTag: 'TABL-7', ticketRecordId: null };
+  assert.equal(claimedTicket(hintOnly, 'row-7', 'TABL-7'), undefined);
+  assert.deepEqual(claimedTicket(hintOnly, 'row-9', 'TABL-9'), { ticket: 'TABL-9', ticketRecordId: 'row-9' });
 });

@@ -46,6 +46,30 @@ export function canonicalTicketKey(key: string, hint?: string | null): string {
   return tagged && tagged[1] === issue[1] && !hint.startsWith('ISSUE-') ? hint : key;
 }
 
+/** A ticket a run moved to after it started. `ticket` is null when the transcript never named it. */
+export interface ClaimedTicket { ticket: string | null; ticketRecordId: string | null }
+
+/**
+ * What a claim write means for a run that started on `started` (CREW-4646):
+ * undefined when it is that ticket again, else the ticket it moved to. The
+ * claim's record id decides when both are known; `named` (the key last named
+ * in the transcript) only labels it, and a label still pointing at the
+ * starting ticket is dropped rather than shown.
+ */
+export function claimedTicket(
+  started: { ticket: string | null; ticketTag?: string | null; ticketRecordId: string | null },
+  recordId: string | undefined, named: string | undefined,
+): ClaimedTicket | undefined {
+  const tag = started.ticketTag ?? undefined;
+  const namesStart = !!named && (named === started.ticket || (!!tag && canonicalTicketKey(named, tag) === tag));
+  if (recordId && started.ticketRecordId) {
+    if (recordId === started.ticketRecordId) return undefined;
+    return { ticket: named && !namesStart ? named : null, ticketRecordId: recordId };
+  }
+  if (!named || namesStart) return undefined;
+  return { ticket: named, ticketRecordId: recordId ?? null };
+}
+
 /**
  * Accumulates token spend per ticket key across a run's assistant turns.
  * Feed it turn by turn, in order, as the stream is parsed — it needs no

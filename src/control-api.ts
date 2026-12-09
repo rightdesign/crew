@@ -64,7 +64,7 @@ import { execFile, spawn } from 'node:child_process';
 import type { RoleName } from './config.ts';
 import { addSeatNote } from './seat-notes.ts';
 import { eventFileFor, ROTATED_EVENTS_RE } from './events.ts';
-import { liveRuns, type LiveRun } from './live-runs.ts';
+import { liveRuns, workingTicket, type LiveRun } from './live-runs.ts';
 import { appendRunNote } from './run-snapshot.ts';
 import { runInputFor } from './run-input.ts';
 import { markMessage, postMessage } from './agent-log.ts';
@@ -499,7 +499,7 @@ export async function route(deps: ControlDeps, method: string, url: URL, req: In
     });
   }
   if (p === '/events' && get) return tailReply(eventFileFor(deps.stateDir), url.searchParams, true, abort);
-  if (p === '/streams' && get) return reply(200, { streams: liveRuns(deps.stateDir).map(describeStream) });
+  if (p === '/streams' && get) return reply(200, { streams: liveRuns(deps.stateDir).map(workingTicket).map(describeStream) });
   if (p.startsWith('/streams/') && get) {
     const run = decodeURIComponent(p.slice('/streams/'.length));
     // The name becomes a path: only a plain file name inside streams/, and never a sidecar or event file.

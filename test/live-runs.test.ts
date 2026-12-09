@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'nod
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { liveRuns, settleRunEnd, staleIdleSeats, clearStaleIdleSeats, describeRun, type LiveRun } from '../src/live-runs.ts';
+import { liveRuns, settleRunEnd, staleIdleSeats, clearStaleIdleSeats, describeRun, workingTicket, type LiveRun } from '../src/live-runs.ts';
 import type { RunSidecar } from '../src/agent.ts';
 import type { Route } from '../src/config.ts';
 import type { Emitter } from '../src/events.ts';
@@ -183,4 +183,15 @@ test("describeRun finds the ticket's own worktree by its recorded tag", () => {
   assert.equal(describeRun(run, route, {}).worktree, null);
   git('worktree', 'add', '-q', '-b', 'zed-50', join(root, 'repo-zed-50'));
   assert.equal(describeRun(run, route, {}).worktree, join(root, 'repo-zed-50'));
+});
+
+test('a run that claimed another ticket is described on that ticket, with no repo or worktree from the starting one (CREW-4646)', () => {
+  const run: LiveRun = {
+    ...sidecar({ ticket: 'ISSUE-1', ticketTag: 'CREW-1', repo: 'crew', claimed: { ticket: 'CREW-2', ticketRecordId: 'rec-2' } }),
+    streamPath: '/nonexistent.jsonl',
+  };
+  const d = describeRun(workingTicket(run), MAIN, {}, () => '/wrong', { titles: new Map([['rec-1', 'first'], ['rec-2', 'second']]) });
+  assert.deepEqual([d.ticket, d.ticketRecordId, d.ticketTitle, d.repo, d.worktree], ['CREW-2', 'rec-2', 'second', null, null]);
+  const unclaimed: LiveRun = { ...sidecar({}), streamPath: '/nonexistent.jsonl' };
+  assert.equal(workingTicket(unclaimed), unclaimed);
 });

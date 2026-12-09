@@ -50,7 +50,7 @@ import { deadlineFor, msUntilDeadline, resolveMaxRunMinutes, WALL_CLOCK_REASON }
 import { appendAdditions } from './prompt-additions.ts';
 import { STYLE_GUIDE_FILE, styleGuideFiles, styleGuideLine, type StyleGuideRef } from './style-guide.ts';
 import { readPersonaFile } from './persona-file.ts';
-import { TicketAttributionTracker, isClaimWrite, canonicalTicketKey } from './ticket-attribution.ts';
+import { TicketAttributionTracker, isClaimWrite, canonicalTicketKey, classifyWrite, claimedTicket, type ClaimedTicket } from './ticket-attribution.ts';
 import { selfLaunch } from './runtime-info.ts';
 
 /**
@@ -802,6 +802,11 @@ export interface RunSidecar {
   ticketTag?: string | null;
   /** The tracker record id of the ticket the runner claimed for this run, if any. */
   ticketRecordId: string | null;
+  /**
+   * CREW-4646: the ticket the run claimed in place of the one above. The fields above stay as spawned
+   * (locks, hand-off checks and reattach read them); only what is shown about a live run follows this.
+   */
+  claimed?: ClaimedTicket;
   /** Which runner started it (CREW-2793); absent on sidecars written before, which are host runs. */
   runner?: RunnerKind;
   /** The OpenShell sandbox the run executes in; `pid` is then the `sandbox exec` client on the host. */
@@ -848,6 +853,17 @@ function updateSidecar(streamPath: string, patch: Partial<RunSidecar>): void {
   const sc = readRunSidecar(streamPath);
   if (!sc) return;
   try { replaceRunFile(pidPathFor(streamPath), JSON.stringify({ ...sc, ...patch })); } catch { /* the finish path still has the row id in memory */ }
+}
+
+/** CREW-4646: records in the `.pid` sidecar which ticket a claim write moved the run to. */
+function recordClaim(streamPath: string, input: Record<string, unknown>, named: string | undefined): void {
+  const sc = readRunSidecar(streamPath);
+  if (!sc) return;
+  // A `status` write on another table (an epic, say) is not a claim of a ticket.
+  const issues = sc.agentLog?.tickets?.issuesModelId;
+  if (issues && typeof input.dataModelId === 'string' && input.dataModelId !== issues) return;
+  const recordId = typeof input.recordId === 'string' ? input.recordId : undefined;
+  updateSidecar(streamPath, { claimed: claimedTicket(sc, recordId, named) });
 }
 
 /** The sidecar path for a stream. */
@@ -1016,6 +1032,8 @@ class RunObserver {
   onResult?: () => void;
   /** Called after `liveTicket` changes, so the sidecar can be rewritten. */
   onClaim?: () => void;
+  /** CREW-4646: every claim write, replayed ones included, so a reattached run's sidecar catches up. */
+  onClaimWrite?: (input: Record<string, unknown>, named: string | undefined) => void;
   private buf = '';
   private readonly startMs = Date.now();
   private readonly mapper: { map(p: unknown): StreamKindEvent[]; flush(): StreamKindEvent[] };
@@ -1090,6 +1108,7 @@ class RunObserver {
     for (const ev of events) if ((ev.kind === 'thought' || ev.kind === 'text') && ev.text) this.attribution.note(ev.text);
     for (const ev of events) {
       if (ev.kind === 'tool') this.attribution.noteWrite(ev.tool, ev.input);
+      if (ev.kind === 'tool' && ev.input && classifyWrite(ev.tool, ev.input)?.kind === 'claim') this.onClaimWrite?.(ev.input, this.attribution.current);
       // A replayed (muted) stream has lost the real timing, so it counts without a time.
       if (ev.kind === 'tool') this.beforeFirstEdit.note(ev.tool, ev.target, this.muted ? undefined : Date.now() - this.startMs);
       if (ev.kind === 'tool' && isClaimWrite(ev.tool, ev.input)) {
@@ -1583,6 +1602,7 @@ function spawnPlanned(plan: AgentPlan, emit: Emitter, hintMoved?: HintMoved): Pr
     // run (no `close`) still leaves a sidecar naming the ticket it was on (CREW-1776).
     const meta = { pid: child.pid ?? null, ...(deadline ? { deadline } : {}) };
     obs.onClaim = () => writeRunMeta(id, startedAt, obs.liveTicket, meta);
+    obs.onClaimWrite = (input, named) => recordClaim(plan.streamPath, input, named);
     if (child.pid !== undefined) writeRunMeta(id, startedAt, obs.liveTicket, meta);
     const tail = new FileTail(plan.streamPath);
     const timer = setInterval(() => obs.feed(tail.poll()), TAIL_POLL_MS);
@@ -1692,6 +1712,7 @@ export async function reattachRun(
   const obs = new RunObserver(id, adapter, eventsSink, emit.cycle);
   const tail = new FileTail(streamPath);
 
+  obs.onClaimWrite = (input, named) => recordClaim(streamPath, input, named);
   obs.muted = true;
   obs.feed(tail.poll());
   obs.muted = false;
