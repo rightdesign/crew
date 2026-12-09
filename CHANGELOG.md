@@ -17,6 +17,13 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.17] — 2026-12-09
+
+- CREW-4667 `crew status` answers in seconds on a ship with many repositories: base-branch fetches run together with a time limit, and `--json --no-tracker` does no network work.
+- CREW-4671 The test hook runs at most four test files at once, so a busy ship no longer times out the git-heavy release tests.
+- CREW-4675 `crew status` names a run that moved to another ticket by the claimed record's tag, never by a third ticket the run only mentioned.
+- Tickets that agents file or comment on are now named by their tag as a clickable [[TAG]] link instead of showing both the tag and the ISSUE- id (CREW-4676).
+
 ## [0.189.16] — 2026-12-09
 
 - CREW-4663 The sandbox image build for `intel: serena` no longer fails at the bridge's language prompt; it answers with empty lines, so the warm tree's main language is indexed.
