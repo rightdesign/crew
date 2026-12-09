@@ -189,6 +189,8 @@ export interface CrewRow {
    * for a person whose row was never linked.
    */
   user_id?: string | null;
+  /** The person's GitHub username, read from `contract.crew.githubLogin` (CREW-4678); absent without the column. */
+  github_login?: string | null;
   /** `working` or `idle`; absent on a workspace without the status columns. */
   status?: string | null;
   /** The seat's current ticket (a Tickets row id); cleared whenever the seat is idle (CREW-3689). */

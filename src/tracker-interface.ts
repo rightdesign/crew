@@ -268,6 +268,7 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
     })),
   f('crew', 'userId', 'crew.userId', 'user_id', 'any', 'Workspace membership', 'Without it the platform cannot find the adding member’s seat (the field holds the workspace membership id of the person the seat is).', opt),
   f('crew', 'projects', 'crew.projects', 'projects', 'link', 'Assigned projects', 'Without it a seat cannot be limited to some projects; every seat works every project it can reach. When an agent seat lists projects it takes tickets only from those; a person\u2019s row is never restricted.', { ...opt, multiple: true, linkTo: 'projects' }),
+  f('crew', 'githubLogin', 'crew.githubLogin', 'github_login', 'text', 'GitHub username', 'Without it crew reads no pull request feedback: nobody can be recognized as a person who may approve it.', opt),
   // The optional questions part (interface 1.1, CREW-3588). The shapes are the
   // ones the platform's Record choices requirement asks of its questions and
   // answers tables; `questionsPartMapped` says when a mapping carries enough of

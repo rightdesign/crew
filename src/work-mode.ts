@@ -39,7 +39,7 @@ export interface WorkModes {
 }
 
 /** The ids a Crew row's multi-link holds, tolerating a missing column, null, a bare id or `{id}` objects. */
-function linkIds(v: unknown): string[] {
+export function linkIds(v: unknown): string[] {
   const list = Array.isArray(v) ? v : v ? [v] : [];
   return list
     .map((x) => (typeof x === 'string' ? x : x && typeof x === 'object' && typeof (x as { id?: unknown }).id === 'string' ? (x as { id: string }).id : ''))

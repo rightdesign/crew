@@ -350,6 +350,11 @@ export interface ContractCrew {
    * A table without the column, or an empty list, restricts nothing.
    */
   projects: string;
+  /**
+   * The person's GitHub username (CREW-4678, EPIC-118 Map v1 §4): text. Without
+   * the column crew reads no pull request feedback.
+   */
+  githubLogin: string;
 }
 
 export interface ContractQuestions {

@@ -86,6 +86,7 @@ An app that implements this interface declares a mapping from each role below to
 | --- | --- | --- | --- | --- |
 | `crew.userId` | `user_id` | any column | no | Without it the platform cannot find the adding member’s seat (the field holds the workspace membership id of the person the seat is). |
 | `crew.projects` | `projects` | a link field | no | Without it a seat cannot be limited to some projects; every seat works every project it can reach. When an agent seat lists projects it takes tickets only from those; a person’s row is never restricted. |
+| `crew.githubLogin` | `github_login` | a text field | no | Without it crew reads no pull request feedback: nobody can be recognized as a person who may approve it. |
 
 ## Projects fields
 
