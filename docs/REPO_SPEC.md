@@ -679,6 +679,125 @@ running or failed build simply answers with nothing rather than needing
 script-side state logic — the same "print nothing until you actually know"
 contract every other `hooks.released` script follows.
 
+### Pull request feedback
+
+A ticket at `reviewing` is not waiting on a reviewer's commit alone. The crew
+also reads what reviewers write on the ticket's pull request and acts on what a
+qualifying person approved. A reviewer's commit still returns the ticket to QA
+(above); feedback is the second thing the crew notices.
+
+**What is read.** On the open pull request of a `reviewing` ticket, each of
+these is one *item*: a comment thread on a line or file with its replies, the
+summary text of a submitted review, and a general comment in the pull request's
+conversation. Not items: a review submitted with no text, a resolved thread,
+comments still pending in an unsubmitted review, and anything the crew itself
+posted. The ticket's pull request is the one in `pr_url`.
+
+**Who can approve.** A *qualifying person* is a Crew row that has a User, a
+GitHub username (the Crew table's optional `github_login` column, see
+`docs/CONTRACT.md`) and the ticket's project among its Projects. Usernames are
+compared without regard to letter case. The ticket's operator has no special
+standing. Everyone else, including every automated reviewer, can leave feedback
+but cannot approve anything, their own included.
+
+An item is **approved** when:
+
+- its author is a qualifying person (a person's own comment is acted on with no
+  second gesture), or
+- a qualifying person gave it a thumbs-up reaction, or replied agreeing. A
+  reply is direction: an approving reply can add a condition or change what was
+  asked, and its text goes on the ticket with the item.
+
+An item is **declined**, and never raised again, when a qualifying person gave
+it a thumbs-down or replied refusing. When qualifying people disagree the
+objection wins: the item is held until the objector withdraws it or replies
+agreeing. Replies are read by a conservative keyword reading (`yes`, `lgtm`,
+`please fix` agree; `no`, `don't`, `not needed` refuse); a reply that reads
+neither way or both is no signal at all, never an approval. For a review
+summary or a general comment, which have no thread, a qualifying person
+approves with a reaction, or writes their own comment, which is an item of its
+own. **An item with no signal from a qualifying person is left alone for good:
+the crew sends no reminder and has no timeout, so an automated reviewer's
+remarks are never acted on until a person approves them.**
+
+**When a round starts.** Each cycle the crew checks the pull request of every
+`reviewing` ticket in a project that is not `manual`. A *round* starts when at
+least one approved item has not been handled and the pull request has had no new
+comment, reply, review or reaction for `feedback.quietMinutes` (default `10`),
+so several comments, or several approvals, become one round. Items approved
+while a round is with a lane wait for the next one.
+
+**What a round does to the ticket.**
+
+1. Each approved item is posted on the ticket as a comment naming its author,
+   who approved it, where in the change it sits and a link to it on GitHub.
+   Items that are not approved are never copied to the ticket.
+2. The items taken are recorded as a `feedback_round` event on the ticket, so
+   every ship reads the same answer and no item is taken twice. An item is
+   taken again only when a qualifying person later replies approvingly.
+3. The ticket moves from `reviewing` to `building`: unassigned in an
+   `automatic` project, assigned to the dev seat in a `hybrid` one. A `manual`
+   project gets no rounds.
+
+**What the dev lane does.** It resumes the ticket's existing branch. For each
+item it reports one of: *change* (make it), *answer* (reply on the thread with an
+answer, or with its reasons for not changing something it judges wrong) or
+*nothing* (a remark that asks for nothing gets neither a change nor a reply).
+Approval makes an item the lane's business, not an order. Answers are posted to
+GitHub when the lane finishes.
+
+**Changes go through QA before reaching the pull request.** If the round made
+no commit, the ticket goes straight back to `reviewing`; the branch is still
+what QA verified. If it made commits, the ticket takes the ordinary path:
+`handoff`, QA, `verified`, then the review hand-off above pushes to the same
+branch and pull request and returns the ticket to `reviewing`. The reviewer
+waits one more lane run so that the branch they see is always what QA verified.
+
+**What the crew posts on GitHub.** Everything it posts carries a visible
+signature naming the seat and the ticket and a hidden marker. Anything carrying
+the marker is never feedback and never an approval, whichever account posted it,
+so the ship's credential may belong to a qualifying person. Once a round's
+commits are pushed, the crew replies on each item it changed something for
+saying what changed and in which commit (as a conversation comment that links
+the item for a review summary or general comment). It never resolves a thread,
+adds a reaction, approves, merges, dismisses a review or requests reviewers;
+resolving stays with the reviewer.
+
+**Merged or closed.** If the pull request is merged or closed with approved
+items outstanding, the crew acts on none of them and posts one comment on the
+ticket listing what was left unaddressed.
+
+**Settings.** Both live under `feedback:` in `.crew.yaml` (see the field
+reference): `feedback.enabled` (default `true`; `false` opts the repository out,
+and then no request is made to GitHub for its tickets) and
+`feedback.quietMinutes` (default `10`; `0` starts a round on the next cycle).
+Anything else under `feedback:` is refused. There is no switch to turn on: the
+feature is live for a ticket when its repository hands work off for review
+(`release.mode: external` with a `reviewing` status), is hosted on GitHub, the
+workspace's Crew table has the `github_login` column, and at least one person
+qualifies for the ticket's project. GitHub is the only host covered; a GitLab
+merge request's feedback is not read.
+
+**Adopting it.** For each person whose approval should count:
+
+1. Put their GitHub username in the `github_login` field on their Crew row. The
+   Crew table needs that optional text column; without it nobody qualifies and
+   no feedback is read.
+2. Assign them to the project on that row (the row's Projects field).
+
+Nothing else is switched on, and until someone is set up nobody qualifies and
+the crew does nothing. A person whose GitHub account is renamed needs their row
+edited. Two rows with the same username qualify neither, and the crew logs both.
+
+The credential the ship holds for GitHub (the same one used to push and find
+pull requests) must also be able to read and comment on the repository's pull
+requests. When it cannot, the crew does not fail the cycle: it raises a ship
+attention item and tries again next cycle. `pr_feedback_unreadable` means it
+could not read a pull request's feedback (no feedback is acted on for that
+repository); `pr_feedback_reply_failed` means a reply could not be posted and is
+retried. Both name the repository and clear once the credential works; see
+[Remedies](./remedies.md).
+
 ### Recipe: an npm package repo (`ci_auto`)
 
 For a package published to npm from a tag-triggered workflow (OIDC Trusted

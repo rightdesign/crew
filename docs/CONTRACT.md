@@ -56,7 +56,7 @@ ticket goes after any positioned one. It is a tiebreak, never an override — it
 beats the severity and epic tiebreakers but can never move a ticket across an
 effective-priority band.
 
-`github_login` (text on the Crew table, `crew.githubLogin`, optional) is the person's GitHub username. Crew uses it to tell whether the author of a pull request comment is a person who may approve feedback on a ticket: the row must have a User, this username (compared without regard to letter case, ignoring a leading `@`) and the ticket's project among its Projects. Two rows with the same username qualify neither, and crew logs both. A Crew table without the column has not adopted the feature: nobody qualifies and crew reads no pull request feedback; everything else is unchanged.
+`github_login` (text on the Crew table, `crew.githubLogin`, optional; the app's label is "GitHub username") is the person's GitHub username. Crew uses it to tell whether the author of a pull request comment is a person who may approve feedback on a ticket: the row must have a User, this username (compared without regard to letter case, ignoring a leading `@`) and the ticket's project among its Projects. Two rows with the same username qualify neither, and crew logs both. A Crew table without the column has not adopted the feature: nobody qualifies and crew reads no pull request feedback; everything else is unchanged. What crew does with the feedback, the two `.crew.yaml` settings and how a team adopts it are in `docs/REPO_SPEC.md`, under "Pull request feedback".
 
 `operator_id` (a link to the Crew table, `columns.operator`, role
 `issues.operator`, optional) names the person responsible for a filed ticket.
