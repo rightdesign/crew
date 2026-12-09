@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.193.2] — 2026-12-09
+
+- CREW-4684 The docs now describe pull request feedback: who can approve an item, how a round runs, the `feedback.enabled` and `feedback.quietMinutes` settings, the GitHub username column on the Crew table and how a team adopts it.
+- CREW-4690 The crew repository now pins Node 24.24.0 (.nvmrc, CI workflows via .nvmrc, sandbox image).
+
 ## [0.193.1] — 2026-12-09
 
 - CREW-4683 The crew replies on the pull request for each item it changed in a feedback round, naming the pushed commit; a refused reply is reported and retried and never holds the ticket.
