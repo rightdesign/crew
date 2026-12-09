@@ -224,6 +224,8 @@ Once approved, every configured route of that workspace uses the new key:
 
 The new key is in place even when the connect then stops on a `choice`; answer it by running the command again without `--sign-in`. With `--dry-run` the approved key is stored, as for any dry-run sign-in, and neither `crew.yaml` nor a key file is changed.
 
+A connect that gets through, with `--sign-in` or without, closes the connected route's [attention items](/remedies) that only said its key was refused. Items of the workspace's other routes close when their own work next gets through, or when each is connected.
+
 ## Ship control API
 
 While `crew daemon` runs it serves an HTTP API on a unix socket, `control.sock` in the ship's state directory (mode 0600), for monitoring and control of a ship a client cannot read from disk. If the socket cannot be opened (a path too long for a unix socket, another live process on it) the daemon logs that and runs without it.

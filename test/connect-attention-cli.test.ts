@@ -3,10 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { agentLogRefusedItem, type ShipAttentionItem } from '../src/ship-attention.ts';
+import { releaseStoppedItem, routeStoppedItem } from '../src/failure-fault.ts';
+import { State } from '../src/state.ts';
 
 interface Refusals {
   locks?: boolean; operatorLink?: boolean; ships?: boolean;
@@ -224,5 +227,35 @@ test('a check that cannot be read on a rerun keeps the item it raised before', {
     assert.equal(third.code, 0, third.stderr);
     // The mock Ships table still has no owner column.
     assert.deepEqual(await open(), ['ship_owner']);
+  } finally { await m.close(); }
+});
+
+test('a connect that gets through clears the refused-key items; one that does not keeps them', { timeout: 120000 }, async () => {
+  const refuse: Refusals = {};
+  const m = await mockTracker(refuse);
+  const dir = mkdtempSync(join(tmpdir(), 'crew-attn-'));
+  try {
+    const first = await connect(dir, m.url);
+    assert.equal(first.code, 0, first.stderr);
+    const done = events(first.stdout).find((e) => e.event === 'done')!;
+    const stateDir = /^(.*)\/resolved\//.exec(done.resolvedPath)![1]!;
+    const store = new State(stateDir).shipAttention();
+    const refused: ShipAttentionItem[] = [
+      agentLogRefusedItem('ws/issues', 'qa', 401),
+      routeStoppedItem('ws/issues', 'refused', { action: 'sign_in', route: 'ws/issues' }),
+      releaseStoppedItem('ws/issues', 'app', 'refused', { action: 'sign_in', route: 'ws/issues', repo: 'app' }),
+    ];
+    store.persist([...store.previous(), ...refused]);
+    const open = () => (JSON.parse(readFileSync(join(stateDir, '.ship-attention.json'), 'utf8')) as ShipAttentionItem[])
+      .filter((i) => i.kind !== 'connect_incomplete').map((i) => i.key);
+
+    refuse.ships = true;
+    assert.equal((await connect(dir, m.url)).code, 2);
+    assert.deepEqual(open(), refused.map((i) => i.key));
+
+    refuse.ships = false;
+    const again = await connect(dir, m.url);
+    assert.equal(again.code, 0, again.stderr);
+    assert.deepEqual(open(), []);
   } finally { await m.close(); }
 });

@@ -11,17 +11,24 @@
  * so the events follow `signed_in` and its neighbors. `finish` clears the
  * route's items whose step did not fail this time, except the steps this run
  * never attempted (`hold`). A cycle clears what it can see is in place
- * (`self-repair.ts`).
+ * (`self-repair.ts`). `finish` also clears what other phases raised about the
+ * route's key being refused (CREW-4536).
  *
  * Items are stored without being announced: connect has already printed its
  * own line, and the text output does not change.
  */
 
 import { stripCommandHint, type Blocks, type Remedy, type RemedyAction } from './remedy.ts';
-import { clearShipAttention, upsert, type ShipAttentionItem } from './ship-attention.ts';
+import { clearShipAttention, upsert, type ShipAttentionItem, type ShipAttentionKind } from './ship-attention.ts';
 import type { State } from './state.ts';
 
 export const connectIncompleteKey = (route: string, step: string): string => `connect_incomplete:${route}:${step}`;
+
+/**
+ * Kinds that, with remedy `sign_in`, say only that the tracker refused the
+ * route's key (CREW-4536). Each is raised again if it still does.
+ */
+const REFUSED_KEY_KINDS: ReadonlySet<ShipAttentionKind> = new Set(['agent_log_refused', 'route_stopped', 'run_failed', 'release_stopped']);
 
 export interface StepFailure {
   /** Stable name of the step, unique within a route: `ssh_key`, `seat:qa`. */
@@ -96,12 +103,17 @@ export class ConnectSteps {
     }
   }
 
-  /** The connect got through: what did not fail is in place. */
+  /** The connect got through: what did not fail is in place, and the key is accepted. */
   finish(): void {
     this.flush();
     if (!this.state || !this.route) return;
     const prefix = connectIncompleteKey(this.route, '');
-    for (const { key } of this.state.shipAttention().previous()) {
+    for (const { kind, key, remedy } of this.state.shipAttention().previous()) {
+      // An item an older crew stored has no remedy.
+      if (REFUSED_KEY_KINDS.has(kind) && remedy?.action === 'sign_in' && remedy.route === this.route) {
+        clearShipAttention(this.state, key);
+        continue;
+      }
       if (!key.startsWith(prefix) || this.failed.has(key)) continue;
       const step = key.slice(prefix.length);
       if (this.held.some((h) => step === h || step.startsWith(`${h}:`))) continue;

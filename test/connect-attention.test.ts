@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { ConnectSteps, connectIncompleteKey, stepWrite } from '../src/connect-attention.ts';
 import { ConnectHttpError } from '../src/connect.ts';
 import { State } from '../src/state.ts';
-import type { ShipAttentionItem } from '../src/ship-attention.ts';
+import { agentLogRefusedItem, type ShipAttentionItem } from '../src/ship-attention.ts';
+import { releaseStoppedItem, routeStoppedItem, runFailedItem } from '../src/failure-fault.ts';
 
 const fresh = () => new State(mkdtempSync(join(tmpdir(), 'crew-steps-')));
 const open = (s: State) => s.shipAttention().previous();
@@ -61,6 +62,39 @@ test('finish clears the route’s items that did not fail this time, keeping hel
     connectIncompleteKey('ws/issues', 'seat_key:qa'),
     connectIncompleteKey('ws/other', 'ssh_key'),
   ]);
+});
+
+test('finish clears the route’s refused-key items, and no others', () => {
+  const state = fresh();
+  const signIn = (route: string) => ({ action: 'sign_in' as const, route });
+  const gone = [
+    agentLogRefusedItem('ws/issues', 'qa', 401),
+    routeStoppedItem('ws/issues', 'refused', signIn('ws/issues')),
+    runFailedItem('ws/issues', 'dev', 'refused', signIn('ws/issues')),
+    releaseStoppedItem('ws/issues', 'app', 'refused', signIn('ws/issues')),
+  ];
+  const stays = [
+    agentLogRefusedItem('ws/other', 'qa', 401),
+    routeStoppedItem('ws/other', 'refused', signIn('ws/other')),
+    runFailedItem('ws/issues', 'qa', 'no disk', { action: 'none', route: 'ws/issues' }),
+    releaseStoppedItem('ws/other', 'app', 'refused', signIn('ws/other')),
+    releaseStoppedItem('ws/issues', 'lib', 'no disk'),
+  ];
+  state.shipAttention().persist([...gone, ...stays]);
+  const steps = new ConnectSteps(state, () => {});
+  steps.name('ws/issues');
+  steps.finish();
+  assert.deepEqual(open(state).map((i) => i.key), stays.map((i) => i.key));
+});
+
+test('a refused write and a stopped route that a key cannot fix survive a connect', () => {
+  const state = fresh();
+  const items = [agentLogRefusedItem('ws/issues', 'qa', 403), routeStoppedItem('ws/issues', 'no repository is servable')];
+  state.shipAttention().persist(items);
+  const steps = new ConnectSteps(state, () => {});
+  steps.name('ws/issues');
+  steps.finish();
+  assert.deepEqual(open(state).map((i) => i.key), items.map((i) => i.key));
 });
 
 test('a dry run stores and announces nothing', () => {

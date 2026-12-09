@@ -111,6 +111,7 @@ A network error or a 5xx raises nothing here (`tracker_unreachable` covers an ou
 - `release_setup_failing` is raised when the `setup` hook fails two releases running on this ship, with the count and the last lines of the hook's output; it clears at the next setup that passes. Nothing waiting to be released does not clear it.
 - `checkout_failed` clears once the checkout exists.
 - `route_stopped` clears on the route's next good cycle.
+- A `crew connect` that gets through also clears the route's `agent_log_refused`, `route_stopped`, `run_failed` and `release_stopped` items whose remedy is `sign_in`, since they only said the key was refused. Each is raised again if the key is still refused.
 - `tickets_unplaceable` is one per route and names the verified tickets no release here can take; it clears when none remain.
 
 Conditions that do not stop a seat or a release (sweeps, heartbeats, comments and ticket writes that failed, periscopes and passengers) stay log lines.
