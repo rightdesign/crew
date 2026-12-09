@@ -53,7 +53,12 @@ hooks:
   # speed target: release-run tests drive real git and take ~11s alone, but
   # a release gate or several lanes running at once (load average 20+) made
   # one overrun 90s and fail a release that passed on rerun (CREW-3563).
-  test: node --test --test-timeout 300000 --experimental-strip-types test/*.test.ts
+  # --test-concurrency caps how many test files run at once. The default is
+  # the core count minus one, so on a 16+ core ship every file (the git-heavy
+  # release ones included) started together, and with another suite running
+  # beside it 22 tests hit the 300s limit (CREW-4671). Four keeps the files
+  # that drive real git from competing with each other.
+  test: node --test --test-concurrency=4 --test-timeout 300000 --experimental-strip-types test/*.test.ts
 
   # Typecheck, then rebuild dist/cli.js — bin/crew runs the built output
   # when present, so a release that skips this step leaves every local
