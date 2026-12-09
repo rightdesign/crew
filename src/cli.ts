@@ -109,6 +109,7 @@ import { describeRun, liveRuns, settleRunEnd } from './live-runs.ts';
 import { lastRunsBySeat } from './run-snapshot.ts';
 import { lookupTicketTag } from './ticket-tags.ts';
 import { resolveRunTags } from './run-tags.ts';
+import { limitStatusReads } from './status-read.ts';
 
 /**
  * What `crew status --json --no-tracker` leaves out (CREW-4019): each needs a tracker request. The first
@@ -7989,6 +7990,8 @@ switch (command) {
     let openRead: ReturnType<Tracker['openTickets']> | undefined;
     const openTicketsOnce = (t: Tracker) => (openRead ??= t.openTickets());
     const trackerReadAt = new Date().toISOString();
+    // CREW-4538: bounds every request below; the variable is for tests.
+    const reads = limitStatusReads(Number(process.env.CREW_STATUS_TRACKER_TIMEOUT_MS) || undefined);
     // CREW-4483: a tracker that refuses the key (or cannot be reached) must not cost the document: it
     // holds the local items that say why. These two reads are the ones that report a failure (`shipRows`
     // and the rest answer empty), so they decide it; after a failure the run continues as the light read
@@ -7999,10 +8002,10 @@ switch (command) {
         await openTicketsOnce(statusTracker);
         if (Object.keys(route.resolved?.seats ?? {}).length) crewRows = await statusTracker.crewRows();
       } catch (e) {
-        trackerError = (e as Error).message;
+        trackerError = reads.timedOut(route.baseUrl) ?? (e as Error).message;
       }
     }
-    const noTracker = lightRead || trackerError !== undefined;
+    let noTracker = lightRead || trackerError !== undefined;
     // The tracker the blocks below may read from; undefined whenever they are left out.
     const board = noTracker ? undefined : statusTracker;
     const shipRows = board ? await board.shipRows() : [];
@@ -8075,6 +8078,16 @@ switch (command) {
       // CREW-3449: a stored seat id whose Crew row is gone (a definite 404, not a failed read).
       const seatProbes = !board ? [] : await probeSeats(route, (id) => board.crewRow(id));
       const seatProbeOf = (role: string): SeatProbe | undefined => seatProbes.find((p) => p.role === role);
+      // CREW-4538: the last tracker read is above. A later read that ran out of time answered empty,
+      // so the tracker's blocks are left out, as when the first read fails.
+      const stalled = noTracker ? undefined : reads.timedOut(route.baseUrl);
+      if (stalled) {
+        trackerError = stalled;
+        noTracker = true;
+        crewRows = [];
+        seatRestrictions.clear();
+        runTitles.clear();
+      }
       const crewRowById = new Map(crewRows.map((c) => [c.id, c]));
       const agentPersonas = route.resolved?.agentPersonas ?? {};
       // 'pair' never has a Crew-table seat (it's an interactive persona, not
@@ -8131,7 +8144,7 @@ switch (command) {
           // Additive (CREW-4038): what crew repaired by itself in the last seven days, newest first.
           repairs: recentRepairs(state),
           // Additive (CREW-2495): this ship's Ships-row name and whether it has drifted from `name`.
-          ...(nameSync ? { rowName: nameSync.rowName ?? null, nameDrift: nameSync.drift } : {}),
+          ...(nameSync && !noTracker ? { rowName: nameSync.rowName ?? null, nameDrift: nameSync.drift } : {}),
           // Additive (CREW-2803): the relay URL this route's tunnel is reachable at, or null.
           relayUrl: routeRelayUrl(route),
           // Additive (CREW-2887): when a `crew reload` request was written and not yet honored, else null.
@@ -8256,6 +8269,7 @@ switch (command) {
       });
     }
     const reloadWaitingAt = readReloadRequestedAt(cfg.ship.stateDir);
+    trackerError ??= reads.timedOut(route.baseUrl);
     const lastRunView: StatusLastRun[] = [...lastRuns.values()]
       .filter((l) => l.route === routeSlug(route.route))
       .map((l) => ({ role: l.role, ticket: tagOf(l.route, l.ticket), finishedAt: l.finishedAt, outcome: l.outcome }));
