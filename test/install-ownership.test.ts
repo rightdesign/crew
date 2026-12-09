@@ -7,12 +7,13 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { configInUnit, foreignHomeRefusal, planInstall, unitConfigMismatch } from '../src/install.ts';
+import { configInUnit, detectSystemd, foreignHomeRefusal, labelFor, planInstall, unitConfigMismatch } from '../src/install.ts';
 import type { Ship } from '../src/config.ts';
 
 const route = '  - route: a/one\n    apiKey: k\n    baseUrl: https://example.test\n    dir: /tmp/a-one\n    worktreePrefix: w-\n    enabled: true\n';
 
-function throwaway(args: string[]) {
+/** `asAccountHome` makes the child take the throwaway HOME for the account's, to reach the config check. */
+function throwaway(args: string[], o: { asAccountHome?: boolean; seed?: (dir: string) => void } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'crew-ownership-'));
   const stubs = join(dir, 'stubs');
   mkdirSync(stubs);
@@ -22,14 +23,21 @@ function throwaway(args: string[]) {
     chmodSync(join(stubs, bin), 0o755);
   }
   writeFileSync(join(dir, 'crew.yaml'), `routes:\n${route}`);
-  const r = spawnSync(process.execPath, ['--experimental-strip-types', join(import.meta.dirname, '..', 'src', 'cli.ts'), ...args], {
+  o.seed?.(dir);
+  const preload: string[] = [];
+  if (o.asAccountHome) {
+    const file = join(dir, 'account-home.mjs');
+    writeFileSync(file, `import os from 'node:os';\nimport { syncBuiltinESMExports } from 'node:module';\nconst real = os.userInfo;\nos.userInfo = (...a) => ({ ...real(...a), homedir: process.env.HOME });\nsyncBuiltinESMExports();\n`);
+    preload.push('--import', file);
+  }
+  const r = spawnSync(process.execPath, ['--experimental-strip-types', ...preload, join(import.meta.dirname, '..', 'src', 'cli.ts'), ...args], {
     env: { PATH: `${stubs}:${process.env.PATH ?? ''}`, HOME: dir, CREW_CONFIG: join(dir, 'crew.yaml'), DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent-crew-test-bus', NODE_NO_WARNINGS: '1' },
     encoding: 'utf8',
     timeout: 45000,
   });
   // Reads are harmless; anything that loads, unloads, removes or writes is not.
   const made = existsSync(calls) ? readFileSync(calls, 'utf8').split('\n') : [];
-  const writes = made.filter((c) => /^launchctl (load|unload|remove|bootout|bootstrap)|^systemctl .*(enable|disable|daemon-reload)|^crontab -$/.test(c));
+  const writes = made.filter((c) => /^launchctl (load|unload|remove|bootout|bootstrap|kickstart|start|stop)|^systemctl .*(enable|disable|daemon-reload| start | stop | restart )|^crontab -$/.test(c));
   return { dir, out: `${r.stdout}${r.stderr}`, code: r.status, writes };
 }
 
@@ -57,6 +65,51 @@ test('crew disconnect --reset under a throwaway HOME leaves the scheduler jobs a
   const r = throwaway(['disconnect', '--reset', '--json']);
   assert.deepEqual(r.writes, []);
   assert.match(r.out, /not this account's home/);
+});
+
+// CREW-4516: the commands that start, stop or bounce the installed daemon.
+const crewHome = join(import.meta.dirname, '..');
+const noService = process.platform === 'linux' && !detectSystemd();
+const controls = [['daemon', 'start'], ['daemon', 'stop'], ['daemon', 'restart'], ['reload'], ['reload', '--now']];
+
+/** Installs, under `dir`, a `run` unit of this checkout that reads the account's usual config. */
+function seedUsualUnit(dir: string) {
+  const label = labelFor(crewHome, 'run');
+  const [units, file] = process.platform === 'darwin'
+    ? [join(dir, 'Library', 'LaunchAgents'), `${label}.plist`]
+    : [join(dir, '.config', 'systemd', 'user'), `${label}.service`];
+  mkdirSync(units, { recursive: true });
+  writeFileSync(join(units, file), '');
+}
+
+for (const args of controls) {
+  const name = `crew ${args.join(' ')}`;
+  test(`${name} under a throwaway HOME refuses and leaves the daemon alone`, { timeout: 60000, skip: rootUser || noService }, () => {
+    const r = throwaway(args);
+    assert.deepEqual(r.writes, []);
+    assert.notEqual(r.code, 0);
+    assert.match(r.out, /not this account's home/);
+  });
+
+  test(`${name} under another config than the installed unit's refuses`, { timeout: 60000, skip: rootUser || noService }, () => {
+    const r = throwaway(args, { asAccountHome: true, seed: seedUsualUnit });
+    assert.deepEqual(r.writes, []);
+    assert.notEqual(r.code, 0);
+    assert.match(r.out, /installed scheduler units run .*but this command is using/);
+  });
+}
+
+for (const args of [['daemon', 'stop'], ['reload']]) {
+  test(`crew ${args.join(' ')} --dry-run says a real run would refuse`, { timeout: 60000, skip: rootUser || noService }, () => {
+    const r = throwaway([...args, '--dry-run']);
+    assert.match(r.out, /would refuse: .*not this account's home/);
+    assert.deepEqual(r.writes, []);
+  });
+}
+
+test('crew daemon status only reads, so it is not refused', { timeout: 60000, skip: rootUser || noService }, () => {
+  const r = throwaway(['daemon', 'status']);
+  assert.doesNotMatch(r.out, /not this account's home/);
 });
 
 test('foreignHomeRefusal is silent for the account\'s own home and for root', () => {

@@ -1786,13 +1786,22 @@ function schedulerConfigMismatch(host: 'macos' | 'linux'): { installed: string; 
   return unitConfigMismatch(installedUnitTexts(plans), { crewHome: CREW_HOME, current: cfg.configFile });
 }
 
-/** Why `uninstall` and `disconnect --reset` must leave the scheduler alone, or null when the jobs are this run's own. */
-function schedulerRemovalRefusal(host: 'macos' | 'linux'): string | null {
+/**
+ * Why a command (`uninstall`, `disconnect --reset`, `daemon start|stop|restart`, `reload`) must leave the
+ * scheduler alone, or null when the jobs are this run's own. `verb` completes "run it with CREW_CONFIG=… to".
+ */
+function schedulerRefusal(host: 'macos' | 'linux', verb: 'remove' | 'control'): string | null {
   const foreignHome = foreignHomeRefusal();
   if (foreignHome) return foreignHome;
   const other = schedulerConfigMismatch(host);
   return other && `the installed scheduler units run ${other.installed}, but this command is using ${other.current}. ` +
-    `Nothing in the scheduler was changed; run it with CREW_CONFIG=${other.installed} to remove them.`;
+    `Nothing in the scheduler was changed; run it with CREW_CONFIG=${other.installed} to ${verb} them.`;
+}
+
+/** Stops a command that `schedulerRefusal` turned down; a dry run only says so, and the caller then stops. */
+function refuseScheduler(command: string, refusal: string): void {
+  if (!dryRun) die(`crew ${command}`, refusal, '`crew doctor`');
+  emit.emit(`a real ${command} would refuse: ${refusal}`);
 }
 
 /**
@@ -4119,6 +4128,12 @@ switch (command) {
             ? `crew daemon ${daemonSub}: this host has no systemd, so the \`run\` job stays on the old periodic crontab invocation — there is no persistent process to ${daemonSub}.\n`
             : `crew daemon ${daemonSub}: nothing to control on this platform.\n`,
         );
+        break;
+      }
+      // CREW-4516: `status` only reads; the others act on the unit, found by checkout path alone.
+      const refusal = daemonSub === 'status' ? null : schedulerRefusal(host, 'control');
+      if (refusal) {
+        refuseScheduler(`daemon ${daemonSub}`, refusal);
         break;
       }
       // CREW-3237: launchd's start is planned from what the service manager reports
@@ -7437,7 +7452,7 @@ switch (command) {
     let resetStore: SessionStore | undefined;
     try { resetStore = getSessionStore(); } catch { resetStore = undefined; }
     const effects: ResetEffects = {
-      schedulerKept: () => (host === 'windows' ? null : schedulerRemovalRefusal(host)),
+      schedulerKept: () => (host === 'windows' ? null : schedulerRefusal(host, 'remove')),
       async uninstallUnits(dry) {
         const lines: string[] = [];
         if (host === 'windows') return lines;
@@ -7515,9 +7530,15 @@ switch (command) {
     // its next idle one; `--now` also bounces the unit for an operator who
     // does not want to wait (that interrupts an in-flight agent run).
     const sentinel = reloadSentinelFor(cfg.ship.stateDir);
-    if (dryRun) { process.stdout.write(`would write ${sentinel}\n`); break; }
     const host = hostPlatform();
     const control = host === 'windows' ? null : planDaemonControl(CREW_HOME, host, detectSystemd());
+    // CREW-4516: reload may start or restart the unit, so it refuses as `uninstall` does.
+    const refusal = host !== 'windows' && control?.statusCommand ? schedulerRefusal(host, 'control') : null;
+    if (refusal) {
+      refuseScheduler('reload', refusal);
+      break;
+    }
+    if (dryRun) { process.stdout.write(`would write ${sentinel}\n`); break; }
     const unitStatus = control?.statusCommand
       ? spawnSync(control.statusCommand[0]!, control.statusCommand.slice(1), { cwd: CREW_HOME, encoding: 'utf8', env: withUserBusEnv() })
       : null;
@@ -7566,10 +7587,9 @@ switch (command) {
     }
     // CREW-4438: never remove jobs that belong to another HOME or config. --all
     // asks for every crew job of this account, so only the HOME check applies to it.
-    const refusal = flag('all') ? foreignHomeRefusal() : schedulerRemovalRefusal(host);
+    const refusal = flag('all') ? foreignHomeRefusal() : schedulerRefusal(host, 'remove');
     if (refusal) {
-      if (!dryRun) die('crew uninstall', refusal, '`crew doctor`');
-      emit.emit(`a real uninstall would refuse: ${refusal}`);
+      refuseScheduler('uninstall', refusal);
       break;
     }
     // CREW-3284: same shape as `crew install` — per-step progress under --verbose, one line per job removed.
