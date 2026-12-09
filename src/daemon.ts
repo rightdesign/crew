@@ -82,7 +82,7 @@ import { fileCopyTicketsForRoute } from './style-guide-copy.ts';
 import { recordOverriddenSettings } from './repo-settings-overridden.ts';
 import { briefMapFor } from './map-brief.ts';
 import { decideCycle, rosterFor, writeDigest, type CycleDecision } from './poll.ts';
-import { claimStatuses, parkReplyAt, rankedCandidates, withHoldCheck } from './select.ts';
+import { claimStatuses, parkReplyAt, rankedCandidates, roleTopTicket, withHoldCheck } from './select.ts';
 import { applyHoldReleases, shipIdByName, noteReaccepted, noteTakeover, originBranchSha } from './ship-affinity.ts';
 import { liveRuns } from './live-runs.ts';
 import { claimStillHeld, namesOf, resolveTopCandidate } from './claim.ts';
@@ -1408,10 +1408,11 @@ async function runRoleAgentLocked(
     emit.emit(`${role} writes as its own agent principal`, { step: 'agent', role });
   }
   const tracker = new Tracker(route, ship, { apiKey: identity.apiKey });
-  let ticketHint = decision.actionable.top?.issue_id;
-  let ticketRepo = repoTargetFor(route, decision.actionable.top?.repo_id)?.name;
-  let ticketRepoId = decision.actionable.top?.repo_id;
-  let workingId = decision.actionable.top?.id ?? null;
+  const top = roleTopTicket(role, decision.selectionInput);
+  let ticketHint = top?.issue_id;
+  let ticketRepo = repoTargetFor(route, top?.repo_id)?.name;
+  let ticketRepoId = top?.repo_id;
+  let workingId = top?.id ?? null;
   let parkReply: string | undefined;
 
   if (role === 'dev' || role === 'design' || role === 'qa') {

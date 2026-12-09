@@ -455,6 +455,15 @@ export function rankedCandidates(role: RoleName, i: SelectionInput): Ticket[] {
   return [...roleCandidates(role, i)].sort((a, b) => compareRank(a, b, c));
 }
 
+/**
+ * The ticket a run of `role` starts from until a claim names another, and for
+ * triage, which claims none, the ticket whose repository picks its toolchain.
+ * Not `actionableSummary().top`, which may belong to a different role (CREW-4521).
+ */
+export function roleTopTicket(role: RoleName, i: SelectionInput): Ticket | undefined {
+  return rankedCandidates(role, i)[0];
+}
+
 export function roleTopRank(role: RoleName, i: SelectionInput): number {
   if (role !== 'qa' && role !== 'triage' && !i.seats[role]) return NOTHING_ACTIONABLE;
   const candidates = roleCandidates(role, i);

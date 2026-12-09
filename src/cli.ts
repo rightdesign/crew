@@ -57,7 +57,7 @@ import { realPoolMemberDeps } from './pool-member-host.ts';
 import { Emitter, eventFileFor, rotateEventsFile } from './events.ts';
 import { belowFloor, readCrewFloor, sentVersion } from './crew-floor.ts';
 import { decideCycle, rosterFor, writeDigest } from './poll.ts';
-import { claimStatuses, parkReplyAt, rankedCandidates, withHoldCheck } from './select.ts';
+import { claimStatuses, parkReplyAt, rankedCandidates, roleTopTicket, withHoldCheck } from './select.ts';
 import { DEFAULT_NOOP_REPEATS, settleParkRun } from './noop-runs.ts';
 import { applyHoldReleases, noteReaccepted, holdWarnings, noteTakeover, originBranchSha } from './ship-affinity.ts';
 import { namesOf, resolveTopCandidate } from './claim.ts';
@@ -3620,15 +3620,16 @@ switch (command) {
         break;
       }
       if (dryRun) {
+        const top = roleTopTicket(w.role, w.decision.selectionInput);
         const fleetPlan = planAgentRun({
-          repoContract: await planContractOf(w.route, repoTargetFor(w.route, w.decision.actionable.top?.repo_id)?.name),
+          repoContract: await planContractOf(w.route, repoTargetFor(w.route, top?.repo_id)?.name),
           role: w.role, route: w.route, ship: cfg.ship,
           stateDir: cfg.ship.stateDir, roster: rosterFor(w.decision, w.route, w.role),
-          environment: await environmentFor(w.route, w.decision.actionable.top?.issue_id),
+          environment: await environmentFor(w.route, top?.issue_id),
           apiKey: resolveApiKey(w.route),
-          cycle: wemit.cycle, ticket: w.decision.actionable.top?.issue_id,
-          repo: repoTargetFor(w.route, w.decision.actionable.top?.repo_id)?.name,
-          styleGuide: await styleGuideForRun({ route: w.route, stateDir: cfg.ship.stateDir, repoId: w.decision.actionable.top?.repo_id, source: () => undefined, build: false }),
+          cycle: wemit.cycle, ticket: top?.issue_id,
+          repo: repoTargetFor(w.route, top?.repo_id)?.name,
+          styleGuide: await styleGuideForRun({ route: w.route, stateDir: cfg.ship.stateDir, repoId: top?.repo_id, source: () => undefined, build: false }),
           ...personaPromptOptions(await fetchPersonaPrompt(w.route, w.role, { userAgent: cfg.ship.userAgent })),
           skillOverrides: await fetchSkillOverrides(w.route, { userAgent: cfg.ship.userAgent }),
           agentPersona: await fetchSeatPersona(w.route, w.role, { userAgent: cfg.ship.userAgent }),
@@ -3655,10 +3656,11 @@ switch (command) {
       // A fleet-wide runner-up is out of scope here: a contended claim just
       // ends this cycle for the whole fleet, same as "nothing to run" did
       // before this ticket, and the next poll re-ranks everything fresh.
-      let fleetTicketHint = w.decision.actionable.top?.issue_id;
-      let fleetTicketRepo = repoTargetFor(w.route, w.decision.actionable.top?.repo_id)?.name;
-      let fleetTicketRepoId = w.decision.actionable.top?.repo_id;
-      let fleetWorkingId = w.decision.actionable.top?.id ?? null;
+      const fleetTop = roleTopTicket(w.role, w.decision.selectionInput);
+      let fleetTicketHint = fleetTop?.issue_id;
+      let fleetTicketRepo = repoTargetFor(w.route, fleetTop?.repo_id)?.name;
+      let fleetTicketRepoId = fleetTop?.repo_id;
+      let fleetWorkingId = fleetTop?.id ?? null;
       let fleetPark: { ticket: Ticket; reply: string } | undefined;
       if (w.role === 'dev' || w.role === 'design' || w.role === 'qa') {
         const seat = w.route.resolved?.seats[w.role];
@@ -3912,10 +3914,11 @@ switch (command) {
       // write — a second ship's identical claim loses and this walks down to
       // the next candidate. A resumption ticket needs no claim and is handed
       // back as-is.
-      let ticketHint = decision.actionable.top?.issue_id;
-      let ticketRepo = repoTargetFor(route, decision.actionable.top?.repo_id)?.name;
-      let ticketRepoId = decision.actionable.top?.repo_id;
-      let workingId = decision.actionable.top?.id ?? null;
+      const top = roleTopTicket(current, decision.selectionInput);
+      let ticketHint = top?.issue_id;
+      let ticketRepo = repoTargetFor(route, top?.repo_id)?.name;
+      let ticketRepoId = top?.repo_id;
+      let workingId = top?.id ?? null;
       let park: { ticket: Ticket; reply: string } | undefined;
       if (!dryRun && (current === 'dev' || current === 'design' || current === 'qa')) {
         const seat = route.resolved?.seats[current];

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Route, Ship } from '../src/config.ts';
@@ -73,6 +73,75 @@ routes:
     const dev = t.row(MODELS.issues, 'i1')!;
     assert.equal(dev.status, 'accepted', out);
     assert.equal(dev.assignee_id ?? null, null, out);
+  } finally { await t.stop(); }
+});
+
+test('`crew run` falls through to triage on the toolchain of triage\'s own ticket (CREW-4521)', async () => {
+  const t = await new FakeTracker()
+    .table(MODELS.crew, crewRows())
+    .table(MODELS.comments, [])
+    .table(MODELS.issues, [
+      ticket({ id: 'i1', issue_id: 'ISSUE-1', status: 'fixed', repo_id: 'repo-app' }),
+      ticket({ id: 'i2', issue_id: 'ISSUE-2', status: 'new', repo_id: 'repo-api', assignee_id: SEATS.triage }),
+    ])
+    .start();
+  try {
+    const home = mkdtempSync(join(tmpdir(), 'crew-4521-'));
+    for (const name of ['app', 'api']) {
+      const repo = join(home, name);
+      mkdirSync(repo);
+      await exec('git', ['init', '-q', '-b', 'main', repo]);
+      await exec('git', ['-C', repo, '-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init']);
+    }
+    const fixture = new URL('./fixtures/signed-out-claude.jsonl', import.meta.url).pathname;
+    const stub = (name: string, body: string): string => {
+      const path = join(home, name);
+      writeFileSync(path, `#!${process.execPath}\n${body}`, { mode: 0o755 });
+      return path;
+    };
+    const signedOut = stub('claude.mjs', `import { readFileSync } from 'node:fs';
+process.stdout.write(readFileSync(${JSON.stringify(fixture)}));
+process.stdin.resume(); process.stdin.on('end', () => process.exit(1));
+`);
+    const started = join(home, 'other-started');
+    const other = stub('other.mjs', `import { writeFileSync } from 'node:fs';
+writeFileSync(${JSON.stringify(started)}, '');
+process.exit(0);
+`);
+    writeFileSync(join(home, '.env'), 'KEY=test-key\n');
+    const cfg = join(home, 'crew.yaml');
+    writeFileSync(cfg, `ship:
+  name: Test Ship
+  agent: { bin: ${signedOut} }
+  toolchains:
+    other: { harness: claude, bin: ${other} }
+  stateDir: state
+  logFile: ${join(home, 'crew.log')}
+routes:
+  - route: test/proj
+    enabled: true
+    baseUrl: ${t.baseUrl}
+    apiKeyFile: ${join(home, '.env')}
+    apiKeyVar: KEY
+    repos:
+      app: ${join(home, 'app')}
+      api: { dir: ${join(home, 'api')}, toolchain: other }
+    resolved:
+      workspaceId: ws-1
+      models: { issues: ${MODELS.issues}, comments: ${MODELS.comments}, crew: ${MODELS.crew} }
+      seats: { qa: ${SEATS.qa}, triage: ${SEATS.triage} }
+      operator: ${OPERATOR}
+      repoNames: { repo-app: app, repo-api: api }
+`);
+    const env: NodeJS.ProcessEnv = { ...process.env, ...CREW_ENV, CREW_CONFIG: cfg };
+    delete env.CREW_LANE_ROLE;
+    delete env.CREW_API_KEY;
+    const { stdout, stderr } = await exec(process.execPath, [CREW, 'run', 'test/proj', '--no-release'], { env, timeout: 60_000 });
+    const out = `${stdout}${stderr}`;
+
+    assert.match(out, /qa paused: toolchain claude is signed out/);
+    assert.ok(existsSync(started), out);
+    assert.doesNotMatch(out, /triage paused/);
   } finally { await t.stop(); }
 });
 
