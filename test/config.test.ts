@@ -1081,3 +1081,15 @@ test('ship.env parses to strings, and refuses PATH, bad names and multi-line val
     assert.throws(() => loadConfig(c.dir, c.file, { allowNoRoutes: true }), ConfigError, bad);
   }
 });
+
+test('a bare ship.agent.bin stays bare for PATH; a path-like one is expanded (CREW-4554)', () => {
+  const bin = (agent: string) => {
+    const { dir, file } = withConfig(ONE.replace('ship:\n  agent: { bin: /bin/true }\n', `ship:\n${agent}`));
+    return { dir, bin: loadConfig(dir, file).ship.agent.bin };
+  };
+  assert.equal(bin('  name: S\n').bin, 'claude');
+  assert.equal(bin('  agent: { bin: claude-next }\n').bin, 'claude-next');
+  assert.equal(bin('  agent: { bin: ~/bin/claude }\n').bin, join(homedir(), 'bin/claude'));
+  const relative = bin('  agent: { bin: ./claude }\n');
+  assert.equal(relative.bin, join(relative.dir, 'claude'));
+});

@@ -1348,7 +1348,7 @@ export function loadConfig(crewHome: string, configFile?: string, opts: LoadConf
       name: shipRaw.name ?? 'this ship',
       platform: (declaredPlatform as ShipPlatform) ?? hostPlatform(),
       agent: {
-        bin: expand(shipRaw.agent?.bin ?? 'claude', base),
+        bin: expandCommand(String(shipRaw.agent?.bin ?? 'claude'), base),
         model: shipRaw.agent?.model ?? 'claude-sonnet-5',
         maxThinkingTokens,
       },
