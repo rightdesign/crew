@@ -441,6 +441,8 @@ export interface OwnRun {
   inFlight: (ticketId: string) => boolean;
   /** The Map behind the ticket's epic, rendered for the brief (CREW-3444); absent when the section does not apply. */
   mapBrief?: string | null;
+  /** CREW-4682: the pull request feedback round the ticket is carrying, listed for a building seat; absent when it has none. */
+  feedbackBrief?: string | null;
 }
 
 /** Drops every ticket another live run on this ship holds; the run's own ticket stays. */
@@ -455,7 +457,8 @@ export function ownRunBanner(own: OwnRun): string {
   // CREW-2970: the hand-off guard wants every Acceptance line quoted; hand the seat the block to copy.
   const block = acceptanceChecklistBlock(acceptanceLines(own.ticket.description));
   const withBlock = block ? `${banner}\n\n\`\`\`\n${block}\n\`\`\`` : banner;
-  return own.mapBrief ? `${withBlock}\n\n${own.mapBrief}` : withBlock;
+  const withRound = own.feedbackBrief ? `${withBlock}\n\n${own.feedbackBrief}` : withBlock;
+  return own.mapBrief ? `${withRound}\n\n${own.mapBrief}` : withRound;
 }
 
 /**

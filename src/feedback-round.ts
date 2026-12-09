@@ -37,7 +37,25 @@ export const ROUND_MOVED_EVENT = 'feedback_round_moved';
 export const UNADDRESSED_EVENT = 'feedback_unaddressed';
 
 /** What a round recorded for one item: its id and the approving replies it already carried. */
-export interface TakenItem { id: string; replies: string[] }
+export interface TakenItem {
+  id: string;
+  replies: string[];
+  /** CREW-4682: what the dev lane's brief lists for the item. Absent on a round recorded before it existed. */
+  detail?: RoundItemDetail;
+}
+
+/** One taken item as the dev lane's brief shows it (Map §10). */
+export interface RoundItemDetail {
+  kind: FeedbackItem['kind'];
+  /** The link the item's ticket comment carries: the newest approving reply, else the item. */
+  url: string;
+  author: string | null;
+  approvedBy: string[];
+  path?: string;
+  line?: number;
+  body: string;
+  approvingReplies: Array<{ author: string; body: string }>;
+}
 
 export type RoundDecision =
   | { kind: 'none' }
@@ -218,7 +236,14 @@ export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Pr
       }
       await c.tracker.postEvent(t.id, `Pull request feedback round ${round} took ${d.items.length} item(s).`, c.seat, ROUND_EVENT, {
         round,
-        items: d.items.map((it): TakenItem => ({ id: it.id, replies: it.approvingReplies.map((r) => r.url) })),
+        items: d.items.map((it): TakenItem => ({
+          id: it.id, replies: it.approvingReplies.map((r) => r.url),
+          detail: {
+            kind: it.kind, url: it.url, author: it.author, approvedBy: it.approvedBy,
+            ...(it.path ? { path: it.path } : {}), ...(typeof it.line === 'number' ? { line: it.line } : {}),
+            body: it.body, approvingReplies: it.approvingReplies.map((r) => ({ author: r.author, body: r.body })),
+          },
+        })),
       });
       await moveToBuilding(c, t, mode, round);
       out.started.push(tag);

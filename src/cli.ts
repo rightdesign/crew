@@ -100,6 +100,7 @@ import { sweepPipelineRoute } from './pipeline-sweep.ts';
 import { planStamp, applyStamp, RELEASE_CLAIMED_EVENT, applyMergeStamp, applyExternalClosures } from './stamp.ts';
 import { applyReview, reviewApplies } from './review.ts';
 import { runFeedbackCycle } from './feedback-round.ts';
+import { postPendingAnswers } from './feedback-answer.ts';
 import { readFeedback, reportFeedbackAttention } from './pr-feedback.ts';
 import { verifiedShaFor } from './verified-tip.ts';
 import { sandboxEnv } from './sandbox-brief.ts';
@@ -3225,6 +3226,14 @@ async function releasePhase(
           }),
           report: (result) => reportFeedbackAttention({ state, emit: remit, route: c, ship: cfg.ship }, result),
         });
+        // CREW-4682: the answers the dev lane gave to feedback items go to GitHub, signed; a failed post is retried next cycle.
+        if (repo.feedback?.enabled !== false) {
+          await postPendingAnswers({
+            tracker, contract: tracker.contract, emit: remit, routeName: c.route, seat: releaseSeat(c), role: 'dev',
+            ticketIds: new Set(tickets.map((t) => t.id)), forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
+            attention: { state, emit: remit, route: c, ship: cfg.ship }, dryRun,
+          });
+        }
       } catch (e) {
         remit.warn(`pull request feedback skipped this cycle: ${(e as Error).message}`, { step: 'release' });
       }

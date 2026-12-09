@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { REMEDY_ACTIONS, remedyHint, withHint, splitHint, stripCommandHint } from '../src/remedy.ts';
 import { prFeedbackUnreadableItem } from '../src/pr-feedback.ts';
+import { replyFailedItem } from '../src/feedback-answer.ts';
 import * as sa from '../src/ship-attention.ts';
 import { signedOutItem } from '../src/signed-out.ts';
 import { seatMissingItem } from '../src/seat-missing.ts';
@@ -95,6 +96,7 @@ function allItems(): sa.ShipAttentionItem[] {
     connectIncompleteItem('w/p', { step: 'seat:qa', message: 'no Crew row', action: 'pick_seat', role: 'qa', blocks: 'seat' }, NOW),
     selfRepairItem('w/p', 'ship_key', 'the key could not be written', { action: 'reconnect', route: 'w/p' }),
     prFeedbackUnreadableItem('w/p', 'github.com', 'o/app', 'refused (401)', NOW),
+    replyFailedItem('w/p', 'o/app', 'refused (403)', NOW),
     ff.unplaceableItem('w/p', { noRepo: ['CREW-1'], unknownRepo: [], notServed: [] }, NOW)!,
   ];
 }

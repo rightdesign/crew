@@ -53,6 +53,7 @@ import { restoreVerifiedIfUnchanged } from './build-failure.ts';
 import { sandboxOriginFor } from './agent.ts';
 import { branchWebUrl } from './forges.ts';
 import { pushedEventExtra } from './footprint-run.ts';
+import { settleRound } from './feedback-answer.ts';
 
 /** A marker so a bounce is recognisable in the comment history. */
 export const HANDOFF_BOUNCED_MARKER = calloutHeader('WARNING', 'Hand-off Bounced');
@@ -457,6 +458,8 @@ export type HandoffOutcome =
   | { kind: 'bounced' }
   /** CREW-3774: a `build_failed` hand-back answered with no change; the ticket went back to `verified`. */
   | { kind: 'restored' }
+  /** CREW-4682: a pull request feedback round answered with no commit; the ticket went back to the review status. */
+  | { kind: 'answered' }
   | { kind: 'failed'; why: string };
 
 export interface HandoffGuardInput {
@@ -632,7 +635,30 @@ export async function enforceHandoff(i: HandoffGuardInput): Promise<HandoffOutco
       i.log.emit(`${displayKey(t)}: the build_failed hand-back was answered with no change (tip ${v.sha.slice(0, 7)} is what QA verified) — back at ${i.contract.statuses.verified}`, log);
       return { kind: 'restored' };
     }
+    // CREW-4682: a ticket carrying a pull request feedback round is judged by the lane's per-item outcome, not the acceptance checklist.
+    let roundRun = false;
     if (v.kind === 'pushed' && !claimed) {
+      const settled = await settleRound({ writer: i.writer, contract: i.contract, ticket: t, tip: v.sha, seatId: i.seatId, hold: i.hold, since: i.since });
+      if (settled.kind === 'answered') {
+        i.log.emit(`${displayKey(t)}: the feedback round was answered with no change (tip ${v.sha.slice(0, 7)} is what QA verified) — back at ${i.contract.statuses.reviewing}`, log);
+        return { kind: 'answered' };
+      }
+      if (settled.kind === 'missing') {
+        const heldNow = i.hold ? t[i.hold.column] : undefined;
+        if ((i.hold && heldNow && heldNow !== i.hold.shipId) || await takenOverSince(i, t.id)) {
+          i.log.warn(`${displayKey(t)} is held by another ship now — the feedback round check is stale, left alone`, log);
+          return { kind: 'unverified', why: 'ticket is held by another ship' };
+        }
+        if (!await deliverNote(i, t.id, settled.note, 'bounced', log)) return { kind: 'unverified', why: 'the feedback round bounce note could not be posted' };
+        await i.writer.updateTicket(t.id, {
+          status: i.contract.statuses.building, assignee_id: i.seatId, ...(i.hold && !heldNow ? { [i.hold.column]: i.hold.shipId } : {}),
+        });
+        i.log.warn(`${displayKey(t)} bounced back to ${i.contract.statuses.building}: no readable feedback round outcome`, log);
+        return { kind: 'bounced' };
+      }
+      roundRun = settled.kind === 'changed';
+    }
+    if (v.kind === 'pushed' && !claimed && !roundRun) {
       const gap = await missingAcceptance(i, t);
       if (gap) {
         const heldNow = i.hold ? t[i.hold.column] : undefined;
@@ -834,7 +860,7 @@ export async function guardRunHandoff(
     });
     if (origin) {
       // The run's worktree and branch were in the deleted sandbox: nothing here to retire or drop.
-    } else if (outcome.kind === 'pushed') await retireRunWorktree(tracker, target.dir, cfg, t, role, seatId, ship.name, log, dropIntel);
+    } else if (outcome.kind === 'pushed' || outcome.kind === 'answered') await retireRunWorktree(tracker, target.dir, cfg, t, role, seatId, ship.name, log, dropIntel);
     else {
       // CREW-2528: a run that cut a branch from the base and committed nothing leaves no branch behind.
       const branch = existingBranchForTicket(target.dir, cfg, t, role);

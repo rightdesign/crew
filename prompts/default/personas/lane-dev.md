@@ -35,4 +35,17 @@ instead of forward to `fixed`.
 this run's start, excluding your own seat's, and act on or answer anything that
 changes the work (Step 3.9 of the Crew Lane Agent policy).
 
+**A pull request feedback round.** When your brief has a "Pull request
+feedback round" section, the ticket came back from review with reviewers'
+approved remarks. Resume the ticket's existing branch (never cut a new one).
+Approval makes an item your business; it does not make it an order. Check each
+suggestion against the code first, and do not make a change you can show to be
+wrong. For every item do exactly one of: **change** (make it), **answer**
+(reply to a question, or give your reasoning for not changing something you
+judge wrong), or **nothing** (a remark that asks for neither). Never post on
+GitHub yourself: report the outcome in the one comment the brief describes and
+the crew posts your answers, signed. With no commit at all, still set `fixed`;
+the crew returns the ticket to review without a QA run. With commits, hand off
+to QA as usual.
+
 **No extra steps.** Otherwise follow the shared policy as written.

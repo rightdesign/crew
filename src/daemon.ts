@@ -81,6 +81,7 @@ import { discoverForRoute } from './pr-links.ts';
 import { fileCopyTicketsForRoute } from './style-guide-copy.ts';
 import { recordOverriddenSettings } from './repo-settings-overridden.ts';
 import { briefMapFor } from './map-brief.ts';
+import { openRoundFor, feedbackRoundBrief } from './feedback-answer.ts';
 import { decideCycle, rosterFor, writeDigest, type CycleDecision } from './poll.ts';
 import { claimStatuses, parkReplyAt, rankedCandidates, roleTopTicket, withHoldCheck } from './select.ts';
 import { applyHoldReleases, shipIdByName, noteReaccepted, noteTakeover, originBranchSha } from './ship-affinity.ts';
@@ -1480,10 +1481,16 @@ async function runRoleAgentLocked(
       // CREW-3444: the Map behind the ticket's epic, for every building and QA seat.
       const mapBrief = await briefMapFor(tracker, result.ticket, route.resolved?.mapsModelId, contract)
         .catch(() => null);
+      // CREW-4682: a building seat resuming a ticket that came back from review is told which feedback items it carries.
+      const runTicket = result.ticket;
+      const feedbackBrief = role !== 'qa' && runTicket.status === contract.statuses.building
+        ? await openRoundFor(tracker, runTicket).then((r) => (r ? feedbackRoundBrief(runTicket, r) : null)).catch(() => null)
+        : null;
       writeDigest({ route, ship, state: ctx.state, emit }, decision, role, ship.stateDir, runId, {
         ticket: result.ticket,
         inFlight: (id) => ctx.state.ticketInFlight(id),
         mapBrief,
+        feedbackBrief,
       });
       hooks?.ready(true);
       ticketHint = result.ticket.issue_id;
