@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.189.8] — 2026-12-09
+
+- `crew ports` and `crew reap` now see tickets numbered 1000 to 9999, and the symbol service listens on 10000 plus the ticket number so it keeps working past ticket 5535 (CREW-4515).
+
 ## [0.189.7] — 2026-12-08
 
 - `crew doctor` no longer says it will store a release seat that the next cycle would not take; it says which rows qualify, or that a person has to choose between them (CREW-4494).
