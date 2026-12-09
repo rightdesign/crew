@@ -67,20 +67,41 @@ export interface PortScheme {
   proxyBase?: number;
   /** A worktree's crew-managed symbol service (CREW-2914): the fourth band. */
   intelBase?: number;
+  /** Where symbol services listened before CREW-4515: recognized so they can still be stopped. */
+  oldIntelBase?: number;
   /** Ports at or above base+span belong to something else. */
   span: number;
 }
 
-export const DEFAULT_PORTS: PortScheme = { backendBase: 30000, frontendBase: 40000, proxyBase: 50000, intelBase: 60000, span: 1000 };
+/**
+ * The bands are 10000 apart and a ticket's ports are `base + number`, so each
+ * covers tickets up to 9999 (CREW-4515). Past that they overlap. The symbol
+ * service sits below the others because 60000 + number leaves the port range at
+ * ticket 5536 (10000, not 20000: passenger containers use 28765 and up).
+ */
+export const DEFAULT_PORTS: PortScheme = {
+  backendBase: 30000, frontendBase: 40000, proxyBase: 50000, intelBase: 10000, oldIntelBase: 60000, span: 10000,
+};
+
+/** The bands a scheme declares, each with what listens in it. */
+const bands = (s: PortScheme): { base: number; role: string }[] =>
+  ([[s.backendBase, 'backend'], [s.frontendBase, 'frontend'], [s.proxyBase, 'proxy'], [s.intelBase, 'intel'], [s.oldIntelBase, 'intel']] as const)
+    .flatMap(([base, role]) => (base === undefined ? [] : [{ base, role }]));
 
 /** Which ticket a port belongs to, or null if it is nothing of ours. */
 export function ticketForPort(port: number, s: PortScheme = DEFAULT_PORTS): { n: number; role: string } | null {
-  if (port >= s.backendBase && port < s.backendBase + s.span) return { n: port - s.backendBase, role: 'backend' };
-  if (port >= s.frontendBase && port < s.frontendBase + s.span) return { n: port - s.frontendBase, role: 'frontend' };
-  if (s.proxyBase !== undefined && port >= s.proxyBase && port < s.proxyBase + s.span) return { n: port - s.proxyBase, role: 'proxy' };
-  if (s.intelBase !== undefined && port >= s.intelBase && port < s.intelBase + s.span) return { n: port - s.intelBase, role: 'intel' };
+  for (const { base, role } of bands(s)) {
+    if (port >= base && port < base + s.span) return { n: port - base, role };
+  }
   return null;
 }
+
+/**
+ * Should `crew ports` print this listener? From 49152 up the OS hands ports to
+ * any program, and a band covers thousands of them, so there a port with neither
+ * a worktree nor an orphan says nothing about a ticket.
+ */
+export const worthListing = (port: number, live: boolean, orphaned: boolean): boolean => live || orphaned || port < 49152;
 
 /** The port a ticket's crew-managed symbol service listens on. */
 export const intelPortFor = (n: number, s: PortScheme = DEFAULT_PORTS): number => (s.intelBase ?? DEFAULT_PORTS.intelBase!) + n;
@@ -214,7 +235,7 @@ function tiedToWorktree(pid: number, path: string): boolean {
  */
 export function pidsInWorktree(path: string, n: number, s: PortScheme = DEFAULT_PORTS): number[] {
   const pids = new Set<number>();
-  const ports = new Set([s.backendBase, s.frontendBase, s.proxyBase, s.intelBase].flatMap((base) => (base === undefined ? [] : [base + n])));
+  const ports = new Set(bands(s).map((b) => b.base + n));
   for (const l of listeners()) {
     if (ports.has(l.port) && l.pid !== process.pid && tiedToWorktree(l.pid, path)) pids.add(l.pid);
   }

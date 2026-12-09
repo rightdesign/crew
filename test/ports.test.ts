@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { proxyPortFor, ticketForPort, worktreeExists, worktreeExistsIn, DEFAULT_PORTS, listeners, pidsInWorktree, findOrphansIn } from '../src/ports.ts';
+import { worthListing, intelPortFor, proxyPortFor, ticketForPort, worktreeExists, worktreeExistsIn, DEFAULT_PORTS, listeners, pidsInWorktree, findOrphansIn } from '../src/ports.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 
 test('a port maps back to its ticket and role', () => {
@@ -11,7 +11,28 @@ test('a port maps back to its ticket and role', () => {
   assert.deepEqual(ticketForPort(40042), { n: 42, role: 'frontend' });
   assert.equal(ticketForPort(3000), null);     // the operator's own stack
   assert.equal(ticketForPort(5173), null);
-  assert.equal(ticketForPort(31000), null);    // past the span
+  assert.equal(ticketForPort(5432), null);
+});
+
+// CREW-4515: ticket numbers are past 1000, and a ticket's ports are base + number.
+test('every band covers ticket numbers up to 9999, inside the valid port range', () => {
+  for (const n of [1000, 4515, 5536, 9999]) {
+    for (const [port, role] of [[30000 + n, 'backend'], [40000 + n, 'frontend'], [proxyPortFor(n), 'proxy'], [intelPortFor(n), 'intel']] as const) {
+      assert.ok(port <= 65535, `${role} port ${port} for ticket ${n}`);
+      assert.deepEqual(ticketForPort(port), { n, role });
+    }
+  }
+});
+
+test('a symbol service started on the old 60000 band is still recognized', () => {
+  assert.deepEqual(ticketForPort(64515), { n: 4515, role: 'intel' });
+});
+
+test('an OS-assigned port is listed only when it has a worktree or an orphan (CREW-4515)', () => {
+  assert.equal(worthListing(49152, false, false), false);
+  assert.equal(worthListing(49152, true, false), true);
+  assert.equal(worthListing(54515, false, true), true);
+  assert.equal(worthListing(34515, false, false), true);
 });
 
 test('a worktree is recognised with or without zero padding', () => {
@@ -68,7 +89,6 @@ test('a worktree counts as present when any of the route\'s repos has it', () =>
 
 test('a periscope proxy port maps back to its ticket and is part of the worktree\'s processes', () => {
   assert.deepEqual(ticketForPort(50900), { n: 900, role: 'proxy' });
-  assert.equal(ticketForPort(51000), null);
   assert.equal(proxyPortFor(900), 50900);
   // A scheme without a proxy band (a caller's own) has no proxy ports to claim.
   assert.equal(ticketForPort(50900, { backendBase: 30000, frontendBase: 40000, span: 1000 }), null);
@@ -120,6 +140,18 @@ for (const tie of TIES) {
     }
   });
 }
+
+test('a listener on the old symbol service port is still its worktree\'s', async () => {
+  const wt = join(mkdtempSync(join(tmpdir(), 'crew-wt-')), 'proj-issue-4515');
+  mkdirSync(wt);
+  const { child, port } = await listenerFrom(wt);
+  try {
+    const scheme = { backendBase: 0, frontendBase: 0, oldIntelBase: port - 4515, span: 10000 };
+    assert.ok(pidsInWorktree(wt, 4515, scheme).includes(child.pid!));
+  } finally {
+    child.kill('SIGKILL');
+  }
+});
 
 // CREW-4432. `reap` kills what this returns, so a derived port is not enough:
 // the process must point into a directory named like the repo's worktree.

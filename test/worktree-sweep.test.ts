@@ -37,13 +37,13 @@ const ticket = (over: Partial<Ticket>): Ticket => ({
 /**
  * One worktree, cut beside a fresh temp parent so nothing collides.
  *
- * CREW-4416: the sweep counts any listener on a ticket's derived ports (30000+n to
+ * CREW-4416: the sweep counts any listener on a ticket's derived ports (10000+n to
  * 60000+n) as inside its worktree, and two of those bands are in the ephemeral
  * range other tests are handed ports from. Every ticket number here that gets a
  * worktree is high enough that all four ports are past 65535.
  */
 function withWorktree(dir: string, g: (...a: string[]) => Buffer, n: number, branch = `issue-${n}`) {
-  assert.ok(n + DEFAULT_PORTS.backendBase > 65535, `ticket ${n} has a port something could be listening on`);
+  assert.ok(n + DEFAULT_PORTS.intelBase! > 65535, `ticket ${n} has a port something could be listening on`);
   const parent = mkdtempSync(join(tmpdir(), 'crew-sweep-parent-'));
   const wt = join(parent, `proj-issue-${n}`);
   g('worktree', 'add', '-q', '-b', branch, wt);

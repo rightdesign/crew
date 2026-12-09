@@ -151,7 +151,7 @@ import { validateContract, DEFAULT_CONTRACT, resolveContract, EVENT_LOG_STATUS_U
 import { OVERRIDE_IGNORED_MESSAGE, UNDECLARED_MESSAGE, readForRoute, interfaceReport } from './tracker-interface-read.ts';
 import { versionLabel } from './tracker-interface.ts';
 import { startWatch } from './watch.ts';
-import { findOrphansIn, listeners, ticketForPort, killGently, pidsInWorktree, worktreeExistsIn } from './ports.ts';
+import { findOrphansIn, listeners, ticketForPort, killGently, pidsInWorktree, worktreeExistsIn, worthListing } from './ports.ts';
 import { gatherInbox, renderInbox } from './inbox.ts';
 import { renderStatus, type StatusRepo, type StatusLastRun, type StatusWait } from './status-render.ts';
 import { askQuestion, validateAsk, MAX_ANSWERS, MIN_ANSWERS, type ProposedAnswer } from './questions.ts';
@@ -6265,7 +6265,6 @@ switch (command) {
       .map((l) => ({ ...l, t: ticketForPort(l.port) }))
       .filter((r) => r.t)
       .sort((a, b) => a.port - b.port);
-    if (!rows.length) { process.stdout.write('nothing of ours is listening\n'); break; }
     // Deliberately still `ISSUE-{n}` (ISSUE-969): `ticketForPort` derives
     // {n, role} from port arithmetic alone, with no route/tracker in hand to
     // look the ticket up in — and this route may not even be the one whose
@@ -6273,11 +6272,14 @@ switch (command) {
     // into one that can hang or fail on a flaky tracker, for a display-only
     // improvement. Not worth it; see the ticket's own tag with `crew inbox`.
     const orphaned = new Set(findOrphansIn(where).map((o) => `${o.pid}:${o.port}`));
-    for (const r of rows) {
-      const live = worktreeExistsIn(where, r.t!.n);
+    const shown = rows
+      .map((r) => ({ ...r, live: worktreeExistsIn(where, r.t!.n), orphan: orphaned.has(`${r.pid}:${r.port}`) }))
+      .filter((r) => worthListing(r.port, r.live, r.orphan));
+    if (!shown.length) { process.stdout.write('nothing of ours is listening\n'); break; }
+    for (const r of shown) {
       process.stdout.write(
         `${String(r.port).padEnd(6)} ${r.t!.role.padEnd(9)} ISSUE-${String(r.t!.n).padEnd(5)} ` +
-          `pid ${String(r.pid).padEnd(7)} ${live ? 'worktree present' : orphaned.has(`${r.pid}:${r.port}`) ? 'ORPHAN — worktree gone' : 'no worktree — not shown to be crew\'s'}\n`,
+          `pid ${String(r.pid).padEnd(7)} ${r.live ? 'worktree present' : r.orphan ? 'ORPHAN — worktree gone' : 'no worktree — not shown to be crew\'s'}\n`,
       );
     }
     break;

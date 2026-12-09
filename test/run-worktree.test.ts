@@ -34,7 +34,7 @@ function fixture() {
 
 const cfg = (dir: string, handoff?: string) =>
   resolveRepoConfig(null, handoff ? { hooks: { handoff } } : undefined, dir);
-// CREW-4416: high enough that none of the ticket's derived ports (30000+n and up) can exist,
+// CREW-4416: high enough that none of the ticket's derived ports (10000+n and up) can exist,
 // so `finishRunWorktree` never finds, or kills, another test's listener.
 const ticket = (): Ticket => ({
   id: 'row-90009', issue_id: 'ISSUE-90009', issue_tag: 'CREW-90009', project_issue_prefix: 'CREW',

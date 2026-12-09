@@ -40,8 +40,8 @@ test('a flavor name is recognized, anything else is a command', () => {
 });
 
 test('the intel port band keys on the ticket and is recognized by ticketForPort', () => {
-  assert.equal(intelPortFor(2914 % 1000), 60914);
-  assert.deepEqual(ticketForPort(60914, DEFAULT_PORTS), { n: 914, role: 'intel' });
+  assert.equal(intelPortFor(2914), 12914);
+  assert.deepEqual(ticketForPort(12914, DEFAULT_PORTS), { n: 2914, role: 'intel' });
 });
 
 test('start prints the URL, writes nothing in the worktree, and seeds the cache from main', () => {
@@ -50,7 +50,7 @@ test('start prints the URL, writes nothing in the worktree, and seeds the cache 
   dirs.add(`${p.mainProject}/cache`);
   const r = startSerena(deps, start);
   assert.equal(r.code, 0);
-  assert.match(r.output.trim(), /^http:\/\/127\.0\.0\.1:6\d{4}\/mcp$/);
+  assert.match(r.output.trim(), /^http:\/\/127\.0\.0\.1:12914\/mcp$/);
   assert.ok(log.includes(`copy ${p.mainProject}/cache -> ${p.project}/cache`));
   assert.ok(log.some((l) => l.startsWith('spawn serena start-mcp-server') && l.includes('--context ide') && l.includes('--project /w/crew-2914')));
   assert.match(files.get(`${p.home}/serena_config.yml`)!, /web_dashboard: False/);
