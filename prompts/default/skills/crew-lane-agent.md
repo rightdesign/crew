@@ -37,6 +37,14 @@ matters to you: it may be mid-edit, on any branch, with uncommitted changes
 belonging to the operator or an interactive session. `git worktree add` reads
 only committed history. Nothing you do writes to the primary checkout.
 
+## Naming a ticket
+
+Refer to a ticket by its **tag** (`issue_tag`, the digest's ticket column) and
+never by its `issue_id` (the `ISSUE-` form), and never by both. Write it as a
+wiki-link, `[[<tag>]]`, in every comment, description and note you write, so it is a
+clickable link to the Issues record. Use the `issue_id` only when a ticket has
+no tag.
+
 ## Board access
 
 The base URL, your key, the User-Agent to send, the table ids and the column

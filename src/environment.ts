@@ -467,8 +467,8 @@ export function renderEnvironment(i: EnvironmentInput): string {
       '',
       ...(i.sourceTicket
         ? [
-            `Name ${i.sourceTicket} — the ticket you were working when you noticed this — in the new`,
-            'ticket\'s description. Only put it in the new ticket\'s `blockedBy` if your own ticket',
+            `Name [[${i.sourceTicket}]] — the ticket you were working when you noticed this — in the new`,
+            'ticket\'s description, written exactly like that, as a wiki-link on its tag. Only put it in the new ticket\'s `blockedBy` if your own ticket',
             'genuinely cannot proceed without the new one being fixed first; merely having noticed it',
             'nearby is not a dependency.',
             '',

@@ -250,3 +250,11 @@ test('an area-derived worktree prefix still prints the <checkout>-<branch> patte
   };
   assert.match(render([explicit]), /`\.\.\/tabl-<number>`/);
 });
+
+test('the filing block names the source ticket as a wiki-link on its tag (CREW-4676)', () => {
+  const out = renderEnvironment({
+    route, userAgent: 'crew/1', repos: [{ ...repo('synthesis', '/w/synthesis', SYN), id: 'repo-1' }], contract: DEFAULT_CONTRACT,
+    sourceTicket: 'CREW-4663',
+  });
+  assert.match(out, /Name \[\[CREW-4663\]\] — the ticket you were working/);
+});

@@ -3633,7 +3633,7 @@ switch (command) {
           repoContract: await planContractOf(w.route, repoTargetFor(w.route, top?.repo_id)?.name),
           role: w.role, route: w.route, ship: cfg.ship,
           stateDir: cfg.ship.stateDir, roster: rosterFor(w.decision, w.route, w.role),
-          environment: await environmentFor(w.route, top?.issue_id),
+          environment: await environmentFor(w.route, top ? displayKey(top) : undefined),
           apiKey: resolveApiKey(w.route),
           cycle: wemit.cycle, ticket: top?.issue_id,
           repo: repoTargetFor(w.route, top?.repo_id)?.name,
@@ -3666,6 +3666,7 @@ switch (command) {
       // before this ticket, and the next poll re-ranks everything fresh.
       const fleetTop = roleTopTicket(w.role, w.decision.selectionInput);
       let fleetTicketHint = fleetTop?.issue_id;
+      let fleetTicketKey = fleetTop ? displayKey(fleetTop) : undefined;
       let fleetTicketRepo = repoTargetFor(w.route, fleetTop?.repo_id)?.name;
       let fleetTicketRepoId = fleetTop?.repo_id;
       let fleetWorkingId = fleetTop?.id ?? null;
@@ -3724,6 +3725,7 @@ switch (command) {
             writeDigest({ route: w.route, ship: cfg.ship, state, emit: wemit }, w.decision, w.role, cfg.ship.stateDir);
           }
           fleetTicketHint = result.ticket.issue_id;
+          fleetTicketKey = displayKey(result.ticket);
           fleetWorkingId = result.ticket.id;
           const fleetReply = parkReplyAt(w.role, w.decision.selectionInput).get(result.ticket.id);
           if (fleetReply) fleetPark = { ticket: result.ticket, reply: fleetReply };
@@ -3750,7 +3752,7 @@ switch (command) {
         repoContract: await planContractOf(w.route, fleetTicketRepo),
         role: w.role, route: w.route, ship: cfg.ship,
         stateDir: cfg.ship.stateDir, roster: rosterFor(w.decision, w.route, w.role),
-        environment: await environmentFor(w.route, fleetTicketHint),
+        environment: await environmentFor(w.route, fleetTicketKey),
         apiKey: resolveApiKey(w.route),
         cycle: wemit.cycle, ticket: fleetTicketHint, repo: fleetTicketRepo,
         ticketTag: w.decision.tickets.find((t) => t.id === fleetWorkingId)?.issue_tag,
@@ -3924,6 +3926,7 @@ switch (command) {
       // back as-is.
       const top = roleTopTicket(current, decision.selectionInput);
       let ticketHint = top?.issue_id;
+      let ticketKey = top ? displayKey(top) : undefined;
       let ticketRepo = repoTargetFor(route, top?.repo_id)?.name;
       let ticketRepoId = top?.repo_id;
       let workingId = top?.id ?? null;
@@ -3985,6 +3988,7 @@ switch (command) {
             writeDigest({ route, ship: cfg.ship, state, emit }, decision, current, cfg.ship.stateDir);
           }
           ticketHint = result.ticket.issue_id;
+          ticketKey = displayKey(result.ticket);
           workingId = result.ticket.id;
           const parkReply = parkReplyAt(current, decision.selectionInput).get(result.ticket.id);
           if (parkReply) park = { ticket: result.ticket, reply: parkReply };
@@ -4015,7 +4019,7 @@ switch (command) {
         repoContract: await planContractOf(route, ticketRepo),
         role: seatRole, route, ship: cfg.ship,
         stateDir: cfg.ship.stateDir, roster: rosterFor(decision, route, seatRole),
-        environment: await environmentFor(route, ticketHint),
+        environment: await environmentFor(route, ticketKey),
         apiKey: resolveApiKey(route),
         cycle: emit.cycle, ticket: ticketHint, repo: ticketRepo,
         ticketTag: decision.tickets.find((t) => t.id === workingId)?.issue_tag,

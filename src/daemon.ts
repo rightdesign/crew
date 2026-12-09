@@ -1410,6 +1410,7 @@ async function runRoleAgentLocked(
   const tracker = new Tracker(route, ship, { apiKey: identity.apiKey });
   const top = roleTopTicket(role, decision.selectionInput);
   let ticketHint = top?.issue_id;
+  let ticketKey = top ? displayKey(top) : undefined;
   let ticketRepo = repoTargetFor(route, top?.repo_id)?.name;
   let ticketRepoId = top?.repo_id;
   let workingId = top?.id ?? null;
@@ -1486,6 +1487,7 @@ async function runRoleAgentLocked(
       });
       hooks?.ready(true);
       ticketHint = result.ticket.issue_id;
+      ticketKey = displayKey(result.ticket);
       workingId = result.ticket.id;
       parkReply = parkReplies.get(result.ticket.id);
 
@@ -1508,7 +1510,7 @@ async function runRoleAgentLocked(
   const plan = planAgentRun({
     repoContract: ticketTarget ? await repoContractFor(ship, route, ticketTarget) : undefined,
     role, route, ship, stateDir: ship.stateDir, roster: rosterFor(decision, route, role),
-    environment: await buildEnvironment(route, ship, ticketHint),
+    environment: await buildEnvironment(route, ship, ticketKey),
     apiKey: identity.apiKey, seatKind: identity.kind,
     cycle: emit.cycle, runId, ticket: ticketHint, repo: ticketRepo,
     styleGuide: await styleGuideForRun({
