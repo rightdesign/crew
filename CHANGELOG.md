@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.191.0] — 2026-12-09
+
+- CREW-4680 The crew can read a GitHub pull request's feedback and work out which items a person assigned to the project has approved, declined or disagreed on; nothing acts on it yet.
+
 ## [0.190.0] — 2026-12-09
 
 - CREW-4678 Added the optional GitHub username column (github_login) to the Crew table contract and a lookup naming the person who may approve pull request feedback on a ticket; without the column nothing changes.
