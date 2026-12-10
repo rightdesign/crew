@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.193.3] — 2026-12-10
+
+- CREW-4721 A repository whose base branch is master (and has no main) is now detected as such when no base is configured, instead of assuming main.
+
 ## [0.193.2] — 2026-12-09
 
 - CREW-4684 The docs now describe pull request feedback: who can approve an item, how a round runs, the `feedback.enabled` and `feedback.quietMinutes` settings, the GitHub username column on the Crew table and how a team adopts it.
