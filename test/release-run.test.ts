@@ -644,6 +644,49 @@ test('a release commit from another ship does not lift the failed-deploy guard (
   assert.notEqual(third.stopped, 'previous deploy failed on this commit');
 });
 
+/** A second verified branch, cut from the base the first release left behind. */
+function addBranch(p: ReturnType<typeof project>, name: string) {
+  p.g('checkout', '-qb', name);
+  writeFileSync(join(p.dir, `${name}.txt`), 'x'); p.g('add', '.');
+  p.g('commit', '-qm', `fix\n\nChangelog: Fixed the check\nBump: patch`);
+  p.g('checkout', '-q', 'main');
+}
+
+test('a failed deploy does not hold a newly verified branch, and the attention item follows the guard (CREW-4727)', async () => {
+  const ok = join(mkdtempSync(join(tmpdir(), 'crew-ok-')), 'deploy-ok');
+  const p = project(LOCAL.replace('deploy: exit 0', `deploy: test -f ${ok}`));
+  const state = memory();
+  const active = new Map<string, string>();
+  const attention = {
+    raise: (i: { key: string; message: string }) => { active.set(i.key, i.message); },
+    clear: (k: string) => { active.delete(k); },
+  };
+  const run = (tickets: ReturnType<typeof T>[]) => runRelease({
+    cwd: p.dir, repo: p.repo, contract: DEFAULT_CONTRACT, tickets, emit: emitter(), dryRun: false, state, attention,
+  });
+
+  assert.equal((await run([T('ISSUE-7')])).stopped, 'deploy failed');
+
+  // Only the already-merged ticket is waiting: still guarded, and the item says so.
+  const held = await run([T('ISSUE-7')]);
+  assert.equal(held.stopped, 'previous deploy failed on this commit');
+  assert.ok(lines.some((l) => /not retrying until a new commit lands/.test(l)));
+  assert.deepEqual([...active.keys()], ['deploy_guarded:release']);
+  assert.match(active.get('deploy_guarded:release')!, /last deploy failed/);
+
+  // Another ship's release commit alone does not lift it.
+  writeFileSync(join(p.dir, 'other.txt'), 'v'); p.g('add', '.'); p.g('commit', '-qm', 'Release v9.9.9');
+  assert.equal((await run([T('ISSUE-7')])).stopped, 'previous deploy failed on this commit');
+
+  // A fix branch is verified: the pass proceeds with no forced release, whether or not it deploys.
+  addBranch(p, 'issue-8');
+  const fix = await run([T('ISSUE-7'), T('ISSUE-8')]);
+  assert.equal(fix.merged.length, 1);
+  assert.notEqual(fix.stopped, 'previous deploy failed on this commit');
+  assert.ok(lines.some((l) => /deploy guard passed: 1 verified branch\(es\).*issue-8/.test(l)));
+  assert.equal(active.size, 0, 'the item is gone once a pass gets past the guard');
+});
+
 test('`crew deploy` forces past a remembered failure', async () => {
   const { dir, repo } = project(LOCAL);
   const state = memory();

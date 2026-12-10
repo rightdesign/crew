@@ -9,7 +9,7 @@
  * Single-repo. The multi-repo DAG (ISSUE-331) is a follow-up.
  */
 
-import { hookMissingItem, releaseMergeFailedItem, ciRunFailedItem } from './ship-attention.ts';
+import { hookMissingItem, releaseMergeFailedItem, deployGuardedItem, ciRunFailedItem } from './ship-attention.ts';
 import { baseAttention, baseStaleKey, type ShipAttentionItem } from './ship-attention.ts';
 import { describeCiFailure, type CiProvider, type CiQuery, type CiRunFailure } from './ci-provider.ts';
 import { readFileSync, writeFileSync, existsSync, copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
@@ -1481,21 +1481,36 @@ async function runReleaseCycle(
   // the other ship's guard, every few minutes (CREW-2349). Only a commit that
   // is not a release commit lifts it.
   const failedAt = o.state?.deployFailedSha();
+  const guardKey = `deploy_guarded:${o.scope ?? 'release'}`;
   if (!o.force && failedAt) {
     const since = failedAt === decision.head ? [] : subjectsSince(o.cwd, failedAt, inPlace ? 'HEAD' : remoteRef);
     const real = since?.filter((l) => !isReleaseCommitLine(l)) ?? null;
-    if (real && real.length === 0) {
+    // CREW-4727: a verified branch not yet on the base is the new commit the guard waits for. Where
+    // the release is what puts commits on the base, nothing else can produce one, so without this a
+    // route whose every ship failed a deploy is deadlocked. Verified tickets already merged are not new.
+    const fresh = decision.merges.filter(isMergeable);
+    if (real && real.length === 0 && fresh.length > 0) {
+      o.emit.emit(`deploy guard passed: ${fresh.length} verified branch(es) not yet on the base since the deploy failed on ${failedAt.slice(0, 8)}: ${fresh.map((c) => c.branch).join(', ')}`);
+    } else if (real && real.length === 0) {
       o.emit.warn(
         `a deploy already failed on ${failedAt.slice(0, 8)} — not retrying until a new commit lands ` +
           (since!.length > 0 ? `(${since!.length} release commit(s) from elsewhere since do not count: ${since!.join('; ')}) ` : '') +
           '(force it with `crew deploy`)',
       );
+      if (o.attention && !o.dryRun && decision.merges.length > 0) {
+        const waiting = decision.merges.map((c) => displayKey(c.ticket)).join(', ');
+        void o.attention.raise(deployGuardedItem(
+          o.scope ?? 'release', o.repoName,
+          `${o.scope ?? 'release'}: the last deploy failed on ${failedAt.slice(0, 8)} and releases are held until a new commit or verified branch lands; waiting: ${waiting}`,
+        ));
+      }
       return { merged: [], deployed: false, stopped: 'previous deploy failed on this commit', decision };
     }
-    if (real) {
+    if (real && real.length > 0) {
       o.emit.emit(`deploy guard lifted by ${real.length} new commit(s) since ${failedAt.slice(0, 8)}: ${real.join('; ')}`);
     }
   }
+  o.attention?.clear(guardKey);
 
   // CREW-2290: one pipeline run at a time. A second release commit pushed while
   // the first is still being built would put two runs on the same QA environment.

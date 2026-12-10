@@ -52,6 +52,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `crew_outdated` | `none` | `ship` |
 | `daemon_start_failed` | when no route can run a pass: `reconnect` for a route that has a key but no resolved ids, else `sign_in` for a route with no readable key; any other start failure `none` | `ship` |
 | `disk_full` | `none` | `ship` |
+| `deploy_guarded` | `none` | `release` |
 | `disk_low` | `none` | `route` (repo) |
 | `disk_pressure` | `none` | |
 | `docker_missing` | `locate_tool` off the scheduler path; `none` when the daemon does not answer | `ship` |

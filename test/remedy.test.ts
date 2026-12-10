@@ -66,6 +66,7 @@ function allItems(): sa.ShipAttentionItem[] {
     sa.hookMissingItem({ key: 'hook_missing:w/p/app/setup', message: 'm', hook: 'setup', route: 'w/p', repo: 'app', command: 'pnpm' }, NOW),
     sa.sandboxCacheItem('sandbox_cache:v:h/p', 'sandbox cache: h/p did not refresh', NOW),
     sa.releaseMergeFailedItem('w/p/app', 'app', 'w/p/app: could not merge x', NOW),
+    sa.deployGuardedItem('w/p/app', 'app', 'w/p/app: the last deploy failed', NOW),
     sa.ciRunFailedItem('ci_run_failed:app:1', 'app: CI failed', { blocking: true, repo: 'app', version: '1' }, NOW),
     signedOutItem('claude', 'login', NOW),
     seatMissingItem('w-p', 'dev', NOW, 'w/p'),
