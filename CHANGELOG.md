@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.193.4] — 2026-12-10
+
+- CREW-4727 Covers the new deploy guard attention kind in the remedy test.
+
 ## [0.193.3] — 2026-12-10
 
 - CREW-4721 A repository whose base branch is master (and has no main) is now detected as such when no base is configured, instead of assuming main.
