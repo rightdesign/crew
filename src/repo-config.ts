@@ -16,6 +16,7 @@ import { readFileSync, existsSync as hostExists } from 'node:fs';
 import { existsAt, readTextAt } from './remote-dir.ts';
 import { join, basename, dirname } from 'node:path';
 import { parse } from 'yaml';
+import { gitOk } from './git.ts';
 import { parseSandboxNetwork } from './sandbox-policy.ts';
 import { compareVersions, parseVersion } from './version-compare.ts';
 import { isPlatformRequirement, type PlatformRequirement } from './platform.ts';
@@ -1359,6 +1360,19 @@ const DEFAULTS = {
 };
 
 /**
+ * The base branch of a checkout whose contract, ship and row state none
+ * (CREW-4721): `main` unless the checkout has no `main` but does have `master`.
+ * `main` wins whenever it exists (remote-tracking or local), and anything
+ * undeterminable (no repository, no remote yet) is `main`, the old default.
+ */
+export function detectBaseBranch(dir: string, remote = 'origin'): string {
+  const has = (ref: string) => gitOk(dir, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]) !== null;
+  if (has(`refs/remotes/${remote}/main`) || has('refs/heads/main')) return 'main';
+  if (has(`refs/remotes/${remote}/master`) || has('refs/heads/master')) return 'master';
+  return 'main';
+}
+
+/**
  * Merge a repo's own contract with the ship's fallback settings for it and the
  * cells of its tracker `Repos` row.
  *
@@ -1450,7 +1464,8 @@ export function resolveRepoConfig(
     },
     docs: repo?.docs ?? {},
     branch: {
-      base: pick('branch.base', stated('branch.base', repo?.branch.base), ship?.branch?.base, 'main'),
+      base: pick('branch.base', stated('branch.base', repo?.branch.base), ship?.branch?.base,
+        detectBaseBranch(dir, stated('branch.remote', repo?.branch.remote) ?? ship?.branch?.remote ?? 'origin')),
       name: pick('branch.name', stated('branch.name', repo?.branch.name), ship?.branch?.name, 'issue-{number}'),
       push: pick('branch.push', stated('branch.push', repo?.branch.push),
         ship?.branch?.push, repo?.branch.name ?? 'issue-{number}'),
