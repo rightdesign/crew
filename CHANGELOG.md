@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.193.5] — 2026-12-11
+
+- CREW-4763 The design lane's allowlist and skill describe only tools it has; an interactive comp is attached as one self-contained HTML file beside the PNG.
+
 ## [0.193.4] — 2026-12-10
 
 - CREW-4727 Covers the new deploy guard attention kind in the remedy test.
