@@ -44,8 +44,9 @@ reach them. After Step 3.4's opening comment, do this instead:
   as the fix; this ticket never reaches `fixed` because of it.
 - **3.4b — Show the design on the ticket.** Post a comment with the design
   and the reasoning, with the mockup **attached as a PNG** via the Comments
-  table's `attachments` field — a described mockup is not a shown one, and a
-  canvas link alone does not satisfy this step. If the upload fails, post the
+  table's `attachments` field — a described mockup is not a shown one. For a
+  comp whose point is an interaction, also attach it as one self-contained HTML
+  file (see the `Design Pass` skill). If the upload fails, post the
   HTTP status and response body rather than a sentence saying uploads are
   impossible.
 - **3.4c — Hand it to the operator, always, one of two ways.** Every design

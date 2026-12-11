@@ -11,6 +11,7 @@ import {
   allowedTools, DISALLOWED_TOOLS, scrubbedEnv, BILLING_VARS_TO_UNSET, assemblePrompt,
   planAgentRun, readRunSidecar, describePlan, spawnAgent, deliverNotes, withOperatorNotes, AgentError, AgentSpawnError, DIGEST_MAX_AGE_SECONDS,
 } from '../src/agent.ts';
+import { CLAUDE_PROVIDED_TOOLS } from '../src/adapters/claude.ts';
 import { Emitter } from '../src/events.ts';
 import { State } from '../src/state.ts';
 import { PROMPT_ADDITIONS_SEPARATOR } from '../src/prompt-additions.ts';
@@ -52,11 +53,15 @@ test('every lane gets the tablation MCP tools', () => {
   }
 });
 
-test('only the design role gets Skill and Artifact', () => {
+test('only the design role gets Skill, and no role names a tool a headless run cannot provide', () => {
   assert.ok(allowedTools('design').includes('Skill'));
-  assert.ok(allowedTools('design').includes('Artifact'));
-  for (const r of ['dev', 'qa'] as const) {
-    assert.ok(!allowedTools(r).includes('Artifact'), `${r} should not publish canvases`);
+  for (const r of ['dev', 'qa', 'triage', 'pair'] as const) {
+    assert.ok(!allowedTools(r).includes('Skill'), `${r} should not load skills`);
+  }
+  for (const r of ['dev', 'qa', 'triage', 'design', 'pair'] as const) {
+    for (const t of allowedTools(r)) {
+      assert.ok(CLAUDE_PROVIDED_TOOLS.includes(t), `${r} allowlist names ${t}, which the adapter cannot provide (CREW-4763)`);
+    }
   }
 });
 

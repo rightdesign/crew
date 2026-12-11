@@ -77,9 +77,18 @@ export function claudeToolsFor(p: CapabilityProfile): string[] {
   // for throwaway verification scripts.
   if (p.level === 'write') return ['Bash', 'Read', 'Write', 'Grep', 'Glob', tablation];
   const base = ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', tablation];
-  // The design role additionally loads skills and publishes a design canvas.
-  return p.designTools ? [...base, 'Skill', 'Artifact'] : base;
+  // The design role additionally loads skills. There is deliberately no `Artifact`
+  // entry (CREW-4763): a headless `claude -p` run is never offered the claude.ai
+  // artifacts tool, so naming it only made the allowlist and the skill promise a
+  // canvas that cannot exist. Every name here must be in CLAUDE_PROVIDED_TOOLS.
+  return p.designTools ? [...base, 'Skill'] : base;
 }
+
+/**
+ * Every tool name `claudeToolsFor` may grant, and so every tool a headless run's init message
+ * can list. A test fails when the allowlist names anything else (CREW-4763).
+ */
+export const CLAUDE_PROVIDED_TOOLS: readonly string[] = ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', 'Skill', 'mcp__tablation__*'];
 
 export function allowedTools(role: RoleName): string[] {
   return claudeToolsFor(profileFor(role));
@@ -280,6 +289,7 @@ export const claudeAdapter: HarnessAdapter = {
     'Bash is not sandboxed: the deny list refuses known destructive patterns, but a one-liner reaching the same end another way is not caught',
     'the write profile (QA) withholds the Edit tool, not file writes — Bash can still write files',
     'git push is not blocked, only forced pushes',
+    'the design lane cannot publish a hosted claude.ai artifact: Claude Code documents artifacts as off by default for `-p` runs and as unavailable under API-key, gateway-token or cloud-provider auth, so an interactive comp is attached as a self-contained HTML file beside the PNG',
   ],
 
   // CREW-3118: with `--input-format stream-json` stdin is NDJSON user messages, so a note can follow the prompt.

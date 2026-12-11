@@ -319,7 +319,7 @@ permission mechanism.
 | `read` | triage | read, run commands, call the tracker; no editing tools |
 | `write` | QA | also writes throwaway files, but no editing tool |
 | `edit` | dev, pair | full editing |
-| `edit` + design tools | design | adds skills and the design canvas |
+| `edit` + design tools | design | adds skills (no hosted canvas: interactive comps are attached as self-contained HTML) |
 
 Each adapter also declares what it **cannot** enforce; `crew doctor` prints that
 for every configured toolchain, next to its binary check and MCP registration.

@@ -48,7 +48,7 @@ test('the Claude adapter maps profiles back onto the exact pre-toolchain tool li
   assert.deepEqual(claudeToolsFor(profileFor('triage')), ['Bash', 'Read', t]);
   assert.deepEqual(claudeToolsFor(profileFor('qa')), ['Bash', 'Read', 'Write', 'Grep', 'Glob', t]);
   assert.deepEqual(claudeToolsFor(profileFor('dev')), ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', t]);
-  assert.deepEqual(claudeToolsFor(profileFor('design')), ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', t, 'Skill', 'Artifact']);
+  assert.deepEqual(claudeToolsFor(profileFor('design')), ['Bash', 'Read', 'Edit', 'Write', 'Grep', 'Glob', t, 'Skill']);
 });
 
 test('a legacy agent: block defines the implicit claude toolchain and behaves as before', () => {

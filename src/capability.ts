@@ -14,7 +14,9 @@ import type { RoleName } from './config.ts';
  * - `write` — QA: also writes throwaway files, but not the editing tool, so
  *   "bounce it back" is the path of least resistance rather than a rule.
  * - `edit`  — dev/pair: full editing.
- * - `designTools` — design only: skills and a design canvas on top of `edit`.
+ * - `designTools` — design only: skills on top of `edit`. There is no hosted canvas: a headless run is
+ *   never given the artifacts server (CREW-4763), so an interactive comp ships as a
+ *   self-contained HTML attachment beside the PNG.
  */
 export type CapabilityLevel = 'read' | 'write' | 'edit';
 export interface CapabilityProfile {

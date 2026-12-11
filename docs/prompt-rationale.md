@@ -175,7 +175,9 @@ tracker.
   for agents so that "still waiting on a person" can never be undone by a
   later run.
 - **A PNG upload is required.** A described mockup is not a shown one, and
-  a canvas link alone is unavailable to harnesses without one (CREW-1526).
+  a canvas link alone is unavailable to harnesses without one (CREW-1526). A headless
+  run is never given the claude.ai artifacts tool (CREW-4763), so an
+  interaction-heavy comp is attached as one self-contained HTML file beside the PNG.
 
 ## The lane policy is a skill the briefs include (CREW-1534)
 
