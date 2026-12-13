@@ -239,7 +239,7 @@ test('role ids are unique and every field role names a table role', () => {
   assert.equal(new Set(ids).size, ids.length);
   const tables = new Set(TABLE_ENTRIES.map((t) => t.role));
   for (const e of FIELD_ENTRIES) assert.ok(tables.has(e.table), e.role);
-  assert.deepEqual(def.version, { major: 1, minor: 9 });
+  assert.deepEqual(def.version, { major: 1, minor: 10 });
 });
 
 test('docs/WORK_TRACKER.md matches the definition (regenerate with `node --experimental-strip-types scripts/gen-tracker-reference.ts`)', () => {
@@ -286,8 +286,10 @@ test('the default mapping conforms to the published definition on a snapshot of 
     if (why) problems.push(`${e.role} (${e.defaultColumn}): ${why}`);
   }
   assert.deepEqual(problems, []);
-  // The Issues app has no pull request reference column; nothing else on Issues is missing.
-  assert.deepEqual(unmapped, ['issues.prRef']);
+  // The Issues app has no pull request reference column, and its template does not
+  // carry `pattern_step_id` until the Issues app definition ticket for patterns lands
+  // (EPIC-129); nothing else on Issues is missing.
+  assert.deepEqual(unmapped, ['issues.prRef', 'issues.patternStep']);
 });
 
 test('only the roles crew reads accept a computed field; the key roles do', () => {
@@ -322,4 +324,20 @@ test('issues.operator is an optional link, so an app without the column still co
   assert.equal(r.fieldKind, 'link');
   assert.equal(r.label, 'Operator');
   assert.equal(DEFAULT_CONTRACT.columns.operator, 'operator_id');
+});
+
+test('the 1.10 pattern roles are optional, mapped in the contract, and an unmapped app keeps its defaults (CREW-4851)', () => {
+  const def = trackerInterfaceDefinition();
+  for (const id of ['patterns', 'patternSteps', 'patternInputs', 'epics.pattern', 'epics.patternSnapshot', 'issues.patternStep']) {
+    const r = def.roles.find((x) => x.id === id);
+    assert.ok(r, id);
+    assert.equal(r.optional, true, id);
+    assert.ok(r.whatBreaks.length > 0, id);
+  }
+  assert.equal(DEFAULT_CONTRACT.epics.patternColumn, 'pattern_id');
+  assert.equal(DEFAULT_CONTRACT.epics.patternSnapshotColumn, 'pattern_snapshot');
+  assert.equal(DEFAULT_CONTRACT.columns.patternStep, 'pattern_step_id');
+  const mapped = contractFromMapping(DEFAULT_CONTRACT, { tables: {}, fields: { 'issues.patternStep': 'step_link' }, values: {} });
+  assert.equal(mapped.columns.patternStep, 'step_link');
+  assert.equal(mapped.epics.patternColumn, 'pattern_id');
 });

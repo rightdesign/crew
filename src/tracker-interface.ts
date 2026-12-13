@@ -103,6 +103,13 @@ export const TABLE_ENTRIES: readonly TableEntry[] = [
     ['styleGuideEntries', 'Style Guide Entries', 'Style guide entries table', 'Without it a style guide has no components, surfaces or patterns.'],
     ['styleGuideExamples', 'Style Guide Examples', 'Style guide examples table', 'Without it a style guide entry has no examples.'],
   ] as const).map(([role, defaultName, label, whatBreaks]) => ({ role, defaultName, label, optional: true, whatBreaks })),
+  // Patterns (interface 1.10, CREW-4851): reusable multi-repository work. A
+  // workspace without these tables is unchanged.
+  ...([
+    ['patterns', 'Patterns', 'Patterns table', 'Without it a project has no reusable multi-repository work to run, and no brief carries a pattern.'],
+    ['patternSteps', 'Pattern Steps', 'Pattern steps table', 'Without it a pattern has no steps, so a run files no tickets.'],
+    ['patternInputs', 'Pattern Inputs', 'Pattern inputs table', 'Without it a pattern cannot ask for the values a run needs, so a brief cannot carry them.'],
+  ] as const).map(([role, defaultName, label, whatBreaks]) => ({ role, defaultName, label, optional: true, whatBreaks })),
 ];
 
 export interface FieldEntry {
@@ -292,6 +299,10 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
   f('maps', 'content', 'maps.contentColumn', 'content', 'text', 'Map content', 'Without it a brief cannot carry the Map.', opt),
   f('maps', 'conversation', 'maps.conversationColumn', 'conversation', 'text', 'Map conversation', 'Without it the interview record cannot be pointed at.', opt),
   f('maps', 'status', 'maps.statusColumn', 'status', 'choice', 'Map status', 'Without it the active Map cannot be told from a draft.', opt),
+  // Patterns (interface 1.10, CREW-4851): where a run of a pattern leaves its mark.
+  f('epics', 'pattern', 'epics.patternColumn', 'pattern_id', 'link', 'Epic pattern', 'Without it an epic cannot say which pattern it is a run of, so a brief carries no pattern.', { ...opt, linkTo: 'patterns' }),
+  f('epics', 'patternSnapshot', 'epics.patternSnapshotColumn', 'pattern_snapshot', 'text', 'Epic pattern snapshot', 'Without it a brief cannot carry the frozen copy of the pattern the run was approved with, so editing the pattern would change work in flight.', opt),
+  f('issues', 'patternStep', 'columns.patternStep', 'pattern_step_id', 'link', 'Pattern step', 'Without it a ticket cannot say which step of the pattern it is, so a brief cannot mark it in the step order.', { ...opt, linkTo: 'patternSteps' }),
   f('maps', 'version', 'maps.versionColumn', 'version', 'any', 'Map version', 'Without it a brief cannot name the Map’s version.', { ...opt, ...readOnly }),
 ];
 
@@ -346,7 +357,7 @@ export const QUESTION_STATUS_MEANINGS: readonly { id: string; label: string; def
 ];
 
 /** The version this crew publishes; `ACCEPTED_INTERFACE_VERSIONS` is what it reads. */
-export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 9 };
+export const PUBLISHED_INTERFACE_VERSION: InterfaceVersion = { major: 1, minor: 10 };
 
 /** The definition as the platform stores it. */
 export function trackerInterfaceDefinition(): InterfaceDefinition {
@@ -547,6 +558,10 @@ export function renderReferencePage(): string {
     }
     lines.push('');
   }
+  lines.push('## Changes in version 1.10');
+  lines.push('');
+  lines.push('Adds the optional pattern tables (`patterns`, `patternSteps`, `patternInputs`) and three optional field roles: `epics.pattern` (a link to the pattern an epic is a run of), `epics.patternSnapshot` (long text, the frozen copy of the pattern as the run was approved) and `issues.patternStep` (a link to the pattern step a ticket carries out). A workspace without them, including every app at an earlier 1.x, behaves as before.');
+  lines.push('');
   lines.push('## Changes in version 1.9');
   lines.push('');
   lines.push('Adds the optional role `styleGuideTokens.value` (default column `value`, a text field): the value of a measure or an icon rule, since `light_value` and `dark_value` may be color fields that hold only a color. The style guide document shows it, and shows `light_value` when it is empty, so an app without the column, including every app at an earlier 1.x, behaves as before. Colors still use the light and dark values.');

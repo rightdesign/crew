@@ -214,6 +214,14 @@ The status lives in the epic's `status` column, and `epic_id` is what it is
 called in the log; both are overridable as `epics.statusColumn` /
 `epics.keyColumn`, the values as `epics.statuses`.
 
+Patterns (interface 1.10, optional; nothing reads them yet). The optional
+tables `patterns`, `patternSteps` and `patternInputs` are declared in the tracker
+interface, and three columns are mapped: `epics.patternColumn` (`pattern_id`, the
+pattern an epic is a run of), `epics.patternSnapshotColumn` (`pattern_snapshot`,
+the frozen copy of the pattern as the run was approved) and `columns.patternStep`
+(`pattern_step_id` on a ticket, the step it carries out; roles `epics.pattern`,
+`epics.patternSnapshot`, `issues.patternStep`). A workspace without them is unchanged.
+
 **The runner keeps an epic's status in step with its tickets**,
 every poll, across the whole epic rather than one route's area:
 

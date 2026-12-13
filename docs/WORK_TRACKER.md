@@ -2,7 +2,7 @@
 
 <!-- Generated from src/tracker-interface.ts by `node --experimental-strip-types scripts/gen-tracker-reference.ts`. Do not edit by hand. -->
 
-Interface `work-tracker`, owner `crew`, version 1.9. This crew reads versions 1.0 or a later 1.x.
+Interface `work-tracker`, owner `crew`, version 1.10. This crew reads versions 1.0 or a later 1.x.
 
 An app that implements this interface declares a mapping from each role below to its own table, field or status value, and crew reads the app through that mapping. A table or column keeps working under any name as long as the mapping says so. An app that declares nothing is read from the defaults in the last column, found by table display name, and crew raises a non-blocking attention item asking the operator to update the app’s template.
 
@@ -26,6 +26,9 @@ An app that implements this interface declares a mapping from each role below to
 | `styleGuideTokens` | Style Guide Tokens | no | Without it a style guide has no colors, text styles, measures or icon rules. |
 | `styleGuideEntries` | Style Guide Entries | no | Without it a style guide has no components, surfaces or patterns. |
 | `styleGuideExamples` | Style Guide Examples | no | Without it a style guide entry has no examples. |
+| `patterns` | Patterns | no | Without it a project has no reusable multi-repository work to run, and no brief carries a pattern. |
+| `patternSteps` | Pattern Steps | no | Without it a pattern has no steps, so a run files no tickets. |
+| `patternInputs` | Pattern Inputs | no | Without it a pattern cannot ask for the values a run needs, so a brief cannot carry them. |
 
 ## Issues fields
 
@@ -67,6 +70,7 @@ An app that implements this interface declares a mapping from each role below to
 | `issues.crewAssisted` | `crew_assisted` | a boolean field | no | Without it tickets the crew worked are not marked. |
 | `issues.description` | `description` | a text field | no | Without it the platform cannot tell its own setup tickets from a first ticket, and cannot write one. |
 | `issues.needsPlanning` | `needs_planning` | a boolean field | no | Without it the platform counts every ticket in a demand status as plannable, including ones a person still owes scoping. |
+| `issues.patternStep` | `pattern_step_id` | a link field | no | Without it a ticket cannot say which step of the pattern it is, so a brief cannot mark it in the step order. |
 
 ## Comments fields
 
@@ -133,6 +137,8 @@ An app that implements this interface declares a mapping from each role below to
 | --- | --- | --- | --- | --- |
 | `epics.status` | `status` | a choice field | no | Without it crew cannot keep an epic’s status from its tickets. |
 | `epics.key` | `epic_id` | any column, plain or computed | no | Without it an epic has no name in the log. |
+| `epics.pattern` | `pattern_id` | a link field | no | Without it an epic cannot say which pattern it is a run of, so a brief carries no pattern. |
+| `epics.patternSnapshot` | `pattern_snapshot` | a text field | no | Without it a brief cannot carry the frozen copy of the pattern the run was approved with, so editing the pattern would change work in flight. |
 
 ## Maps fields
 
@@ -220,6 +226,10 @@ An app that implements this interface declares a mapping from each role below to
 | `styleGuideExamples.snippet` | `snippet` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideExamples.caption` | `caption` | a text field | no | Without it that part is missing from the style guide document crew gives a seat. |
 | `styleGuideExamples.position` | `position` | a number field | no | Without it that part is missing from the style guide document crew gives a seat. |
+
+## Changes in version 1.10
+
+Adds the optional pattern tables (`patterns`, `patternSteps`, `patternInputs`) and three optional field roles: `epics.pattern` (a link to the pattern an epic is a run of), `epics.patternSnapshot` (long text, the frozen copy of the pattern as the run was approved) and `issues.patternStep` (a link to the pattern step a ticket carries out). A workspace without them, including every app at an earlier 1.x, behaves as before.
 
 ## Changes in version 1.9
 

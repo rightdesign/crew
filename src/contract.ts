@@ -93,6 +93,11 @@ export interface ContractColumns {
    */
   operator: string;
   /**
+   * The Pattern Steps row a ticket carries out (interface 1.10, `pattern_step_id`).
+   * Optional like `operator`; a table without the column is never written to for it.
+   */
+  patternStep: string;
+  /**
    * The Ships row a ticket was filed from (CREW-1371's `ship_id`, "Filed
    * from"). Optional, like `author` — absent on a workspace that has not
    * taken the column.
@@ -274,6 +279,10 @@ export interface ContractEpics {
   statusColumn: string;
   /** What a person calls the epic (`EPIC-024`) — for the log, never a lookup. */
   keyColumn: string;
+  /** The Patterns row an epic is a run of (interface 1.10); optional, a table without it has no pattern runs. */
+  patternColumn: string;
+  /** The frozen copy of the pattern as the run was approved (interface 1.10); optional. */
+  patternSnapshotColumn: string;
   statuses: {
     planned: string;
     /** Work on it is under way. Also what the ISSUE-385 tiebreaker reads. */
@@ -435,7 +444,7 @@ export interface Contract {
 // Built from the work tracker interface (tracker-interface.ts), the single
 // source for these defaults; docs/WORK_TRACKER.md is generated from the same data.
 const STATUS_DEFAULTS = defaultStatusValues();
-const EPIC_DEFAULTS = defaultGroup<{ statusColumn: string; keyColumn: string }>('epics');
+const EPIC_DEFAULTS = defaultGroup<{ statusColumn: string; keyColumn: string; patternColumn: string; patternSnapshotColumn: string }>('epics');
 const MAP_DEFAULTS = defaultGroup<Omit<ContractMaps, 'activeStatus'>>('maps');
 const single = (k: string): string => STATUS_DEFAULTS.single[k]!;
 
@@ -464,6 +473,8 @@ export const DEFAULT_CONTRACT: Contract = {
   epics: {
     statusColumn: EPIC_DEFAULTS.statusColumn,
     keyColumn: EPIC_DEFAULTS.keyColumn,
+    patternColumn: EPIC_DEFAULTS.patternColumn,
+    patternSnapshotColumn: EPIC_DEFAULTS.patternSnapshotColumn,
     statuses: { planned: 'planned', building: 'in_progress', done: 'done', cancelled: 'cancelled' },
   },
   maps: { ...MAP_DEFAULTS, activeStatus: 'active' },
