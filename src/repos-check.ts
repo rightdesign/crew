@@ -155,6 +155,7 @@ export function renderRepoCheck(r: RepoCheckReport): string {
     `  branch.name        ${e.branch.name}`,
     `  branch.push        ${e.branch.push}`,
     `  feedback           ${e.feedback?.enabled === false ? 'off' : `on, quiet period ${e.feedback?.quietMinutes ?? DEFAULT_FEEDBACK_QUIET_MINUTES} minutes`}`,
+    `  feedback.autoReviewers ${e.feedback?.autoReviewers?.length ? e.feedback.autoReviewers.join(', ') : 'none'}`,
   ];
   if (e.newerContract) lines.push(`  newer contract: ${newerContractSummary(e.newerContract)}`);
   for (const s of r.samples) lines.push(`  ${s.case}: branch ${s.branch}, worktree ../${s.worktree}`);

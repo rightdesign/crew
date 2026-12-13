@@ -265,6 +265,7 @@ release:
 | `release.changelog` | no | `CHANGELOG.md` | `false` for a repo that keeps none. |
 | `feedback.enabled` | no | `true` | `false` opts the repository out of pull request feedback rounds: no request is made to GitHub for its tickets and no round starts. Applies to `release.mode: external` repositories with a `reviewing` status, hosted on GitHub. |
 | `feedback.quietMinutes` | no | `10` | Whole minutes the pull request must go without a new comment, reply, review or reaction before approved feedback on it becomes a round: the ticket is given the approved items as comments and moves from `reviewing` back to in progress. `0` starts a round on the next cycle. |
+| `feedback.autoReviewers` | no | `[]` | GitHub account names of automated reviewers (for example GitHub Copilot's pull request reviewer) whose feedback the crew takes up without waiting for a person's approval. Matching ignores letter case, a leading `@` and a trailing `[bot]`. An item written by a listed account has the standing `automated` unless a qualifying person's thumbs-up, thumbs-down or reply settles it first; a thumbs-up from an outside author counts for nothing. With a list, a pull request is read even when nobody qualifies for the ticket's project. Empty or absent: every item needs a qualifying person, as before. Not a list of non-empty strings: refused at load. |
 | `sandbox.hosts` | no | `[]` | Extra hosts (`host` or `host:port`) a sandboxed run may reach, for a test that calls a public API. Everything else, package registries included, is denied. Loopback, private and cloud-metadata addresses are refused. Recorded in the run's event stream. |
 | `sandbox.toolchains` | no | `[]` | Toolchains whose run-time downloads the policy must allow: `corepack`, `pnpm`, `yarn`, `npm`, `prisma`, `playwright`, `pip`, `cargo`, `go`, `swift`. |
 
@@ -771,7 +772,7 @@ ticket listing what was left unaddressed.
 reference): `feedback.enabled` (default `true`; `false` opts the repository out,
 and then no request is made to GitHub for its tickets) and
 `feedback.quietMinutes` (default `10`; `0` starts a round on the next cycle).
-Anything else under `feedback:` is refused. There is no switch to turn on: the
+`feedback.autoReviewers` (default empty) names automated reviewers whose items are `automated` instead of `waiting`; reading them is this setting's whole effect so far, and no round acts on them yet. Anything else under `feedback:` is refused. There is no switch to turn on: the
 feature is live for a ticket when its repository hands work off for review
 (`release.mode: external` with a `reviewing` status), is hosted on GitHub, the
 workspace's Crew table has the `github_login` column, and at least one person

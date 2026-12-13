@@ -692,3 +692,22 @@ test('an unstated branch.push still follows a branch.name the file states', () =
   assert.equal(resolveRepoConfig(repo, undefined, '/tmp/x').branch.push, 'feature/{number}');
   assert.equal(resolveRepoConfig(repo, CI_SHIP, '/tmp/x').branch.push, 'ship-push/{number}');
 });
+
+// --- feedback.autoReviewers (CREW-4845) ---------------------------------------
+
+import { parseFeedback as parseFeedbackSetting } from '../src/repo-config.ts';
+
+test('feedback.autoReviewers: a list of non-empty names is kept; anything else is refused naming the key', () => {
+  const fail = (m: string) => new Error(m);
+  assert.deepEqual(parseFeedbackSetting({ autoReviewers: [' @Copilot[bot] ', 'x'] }, fail), { autoReviewers: ['@Copilot[bot]', 'x'] });
+  assert.equal(parseFeedbackSetting({ autoReviewers: [] }, fail), undefined);
+  for (const bad of ['copilot', 5, { a: 1 }, [''], ['  '], [3], [null]]) {
+    assert.throws(() => parseFeedbackSetting({ autoReviewers: bad }, fail), /feedback\.autoReviewers/, JSON.stringify(bad));
+  }
+});
+
+test('feedback.autoReviewers is accepted in .crew.yaml and a bad value is refused at load', () => {
+  const ok = parseRepoConfig(`${MIN}feedback:\n  autoReviewers: [copilot-pull-request-reviewer]\n`, 'x/.crew.yaml');
+  assert.deepEqual(ok.feedback?.autoReviewers, ['copilot-pull-request-reviewer']);
+  assert.throws(() => parseRepoConfig(`${MIN}feedback:\n  autoReviewers: copilot\n`, 'x/.crew.yaml'), /feedback\.autoReviewers/);
+});

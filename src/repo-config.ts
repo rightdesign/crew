@@ -425,6 +425,11 @@ export interface RepoFeedback {
   enabled?: boolean;
   /** Minutes without any activity on the pull request before a round starts. Absent means `DEFAULT_FEEDBACK_QUIET_MINUTES`. */
   quietMinutes?: number;
+  /**
+   * GitHub accounts of automated reviewers whose feedback needs no approver (CREW-4845, Map v2 §5). Each entry is
+   * kept as written; `automatedReviewerMatches` compares them. Absent or empty means none.
+   */
+  autoReviewers?: string[];
 }
 
 /** Map v1 §8: ten minutes. */
@@ -646,7 +651,7 @@ export const DEFAULT_ISOLATE_MAX_CANDIDATES = 8;
 /** Minutes a conflict hand-back keeps right of way over its paths (CREW-3386). */
 export const DEFAULT_RIGHT_OF_WAY_MINUTES = 60;
 
-/** `feedback.enabled` and `feedback.quietMinutes` (CREW-4681); undefined when neither is given. */
+/** `feedback.enabled`, `feedback.quietMinutes` (CREW-4681) and `feedback.autoReviewers` (CREW-4845); undefined when none is given. */
 export function parseFeedback(raw: unknown, fail: (m: string) => Error): RepoFeedback | undefined {
   if (raw === undefined || raw === null) return undefined;
   const r = raw as Record<string, unknown>;
@@ -659,6 +664,15 @@ export function parseFeedback(raw: unknown, fail: (m: string) => Error): RepoFee
     const n = Number(r.quietMinutes);
     if (!Number.isInteger(n) || n < 0) throw fail(`feedback.quietMinutes must be a non-negative integer (got "${String(r.quietMinutes)}")`);
     out.quietMinutes = n;
+  }
+  if (r.autoReviewers !== undefined && r.autoReviewers !== null) {
+    if (!Array.isArray(r.autoReviewers)) throw fail('feedback.autoReviewers must be a list of GitHub account names');
+    const names: string[] = [];
+    for (const v of r.autoReviewers) {
+      if (typeof v !== 'string' || v.trim() === '') throw fail(`feedback.autoReviewers must hold only non-empty account names (got "${String(v)}")`);
+      names.push(v.trim());
+    }
+    if (names.length) out.autoReviewers = names;
   }
   return Object.keys(out).length ? out : undefined;
 }
@@ -820,7 +834,7 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
   rejectUnknown(raw.branch, BRANCH_KEYS, 'branch', file, newer);
   rejectUnknown(raw.worktrees, new Set(['copy', 'prefix', 'name']), 'worktrees', file, newer);
   rejectUnknown(raw.periscope, new Set(['inspector']), 'periscope', file, newer);
-  rejectUnknown(raw.feedback, new Set(['enabled', 'quietMinutes']), 'feedback', file, newer);
+  rejectUnknown(raw.feedback, new Set(['enabled', 'quietMinutes', 'autoReviewers']), 'feedback', file, newer);
   rejectUnknown(raw.docs, new Set(['triagePolicy', 'designGuide', 'styleGuideCopy']), 'docs', file, newer);
   rejectUnknown(raw.sandbox, SANDBOX_KEYS, 'sandbox', file, newer);
 

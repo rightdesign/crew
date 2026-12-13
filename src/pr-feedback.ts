@@ -20,6 +20,11 @@
  *   declined  a qualifying person gave it a thumbs-down or replied refusing
  *   held      qualifying people disagree; the objection wins until withdrawn
  *   waiting   no signal from a qualifying person
+ *   automated like waiting, but the item's author is a named automated
+ *             reviewer (`feedback.autoReviewers`, CREW-4845, Map v2 §5, §7):
+ *             the crew judges it without an approver. A qualifying person's
+ *             signal still outranks it, either way. An outside author's
+ *             thumbs-up counts for nothing, so it stays automated.
  *
  * Each qualifying person has one stance: the newest of their signals on the
  * item, an objection winning a tie. An item's author who qualifies agrees from
@@ -233,7 +238,7 @@ export async function fetchPullFeedback(
 
 // --- standing ---------------------------------------------------------------
 
-export type Standing = 'approved' | 'declined' | 'held' | 'waiting';
+export type Standing = 'approved' | 'declined' | 'held' | 'waiting' | 'automated';
 
 export interface ApprovingReply { author: string; body: string; url: string }
 
@@ -264,10 +269,21 @@ const ms = (iso: string | null | undefined): number => {
   const n = iso ? Date.parse(iso) : NaN;
   return Number.isFinite(n) ? n : 0;
 };
+/** A GitHub account name for comparison: no `@`, no `[bot]`, no spaces, any letter case. */
+export function normalizeReviewerName(v: unknown): string {
+  return typeof v === 'string' ? v.trim().replace(/^@/, '').trim().replace(/\[bot\]$/i, '').trim().toLowerCase() : '';
+}
+
+/** True when `login` is one of the named automated reviewers. An empty name matches nothing. */
+export function isAutomatedReviewer(login: string | null | undefined, names: readonly string[] | undefined): boolean {
+  const who = normalizeReviewerName(login);
+  return !!who && (names ?? []).some((n) => normalizeReviewerName(n) === who);
+}
+
 const lower = (v: string | null | undefined): string => (v ?? '').toLowerCase();
 
 async function standingOf(
-  root: RawComment, replies: RawComment[], qualifies: (login: string) => boolean, classify: Classify,
+  root: RawComment, replies: RawComment[], qualifies: (login: string) => boolean, classify: Classify, automated = false,
 ): Promise<Pick<FeedbackItem, 'standing' | 'approvedBy' | 'approvingReplies'>> {
   const signals: Signal[] = [];
   if (root.login && qualifies(root.login)) signals.push({ login: root.login, at: ms(root.createdAt), stance: 'agree' });
@@ -296,7 +312,7 @@ async function standingOf(
   const stances = [...latest.values()].sort((a, b) => a.at - b.at);
   const agree = stances.filter((s) => s.stance === 'agree');
   const refuse = stances.filter((s) => s.stance === 'refuse');
-  const standing: Standing = refuse.length > 0 ? (agree.length > 0 ? 'held' : 'declined') : agree.length > 0 ? 'approved' : 'waiting';
+  const standing: Standing = refuse.length > 0 ? (agree.length > 0 ? 'held' : 'declined') : agree.length > 0 ? 'approved' : automated ? 'automated' : 'waiting';
   const approved = standing === 'approved';
   return {
     standing,
@@ -315,7 +331,7 @@ export interface Assessment {
 
 /** Pure: the items and standings in what GitHub said. */
 export async function assessFeedback(
-  raw: RawPull, qualifies: (login: string) => boolean, classify: Classify = readReply,
+  raw: RawPull, qualifies: (login: string) => boolean, classify: Classify = readReply, autoReviewers: readonly string[] = [],
 ): Promise<Assessment> {
   const pull = raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : 'open';
   let last = 0;
@@ -331,7 +347,7 @@ export async function assessFeedback(
       id: root.id, kind, url: root.url, author: root.login, body: root.body,
       ...(root.path ? { path: root.path } : {}), ...(typeof root.line === 'number' ? { line: root.line } : {}),
       createdAt: root.createdAt,
-      ...(await standingOf(root, replies, qualifies, classify)),
+      ...(await standingOf(root, replies, qualifies, classify, isAutomatedReviewer(root.login, autoReviewers))),
     });
   };
 
@@ -382,6 +398,8 @@ export interface FeedbackInput {
   stateDir: string;
   fetcher?: Fetcher;
   classify?: Classify;
+  /** The repository's `feedback.autoReviewers`: their items have the `automated` standing, and the pull request is read even when nobody qualifies for the ticket. */
+  autoReviewers?: readonly string[];
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   /** A pull request read less than this long ago is not asked for again. Default one minute. */
@@ -411,7 +429,8 @@ function anyoneQualifies(rows: GithubCrewRow[], columns: GithubColumns, projectI
  * One cycle's read. A ticket is read only when it is at the review status, has
  * a pull request address on GitHub, and the workspace's Crew table has the
  * GitHub username column with at least one person who qualifies for the
- * ticket's project; otherwise no request is made for it. Never throws.
+ * ticket's project, or the repository names an automated reviewer
+ * (`autoReviewers`), whose items need no approver; otherwise no request is made for it. Never throws.
  */
 export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
   const out: FeedbackResult = { read: [], attention: [], clear: [], requests: 0 };
@@ -442,7 +461,9 @@ export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
 
   for (const { ticket, pr } of candidates) {
     const projectId = ticket.project_id;
-    if (!projectId || !anyoneQualifies(rows, columns, projectId)) continue;
+    const autoNamed = (i.autoReviewers ?? []).some((n) => normalizeReviewerName(n) !== '');
+    if (!projectId && !autoNamed) continue;
+    if (!autoNamed && !anyoneQualifies(rows, columns, projectId!)) continue;
     const key = prFeedbackKey(i.routeName, pr.remote);
     if (failed.has(key)) continue;
     const cacheKey = `${pr.host}/${pr.remote}#${pr.number}`;
@@ -472,7 +493,7 @@ export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
       }
     }
     const qualifies = (login: string): boolean => findQualifyingPerson(rows!, columns, login, projectId, i.log) !== null;
-    const assessment = await assessFeedback(raw, qualifies, i.classify ?? readReply);
+    const assessment = await assessFeedback(raw, qualifies, i.classify ?? readReply, i.autoReviewers ?? []);
     out.read.push({ ...assessment, ticket, prUrl: ticket[prCol] as string });
     ok.add(key);
   }

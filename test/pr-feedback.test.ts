@@ -231,3 +231,63 @@ test('fetchPullFeedback drops pending comments and flags truncation', async () =
   assert.equal(raw.truncated, true);
   assert.equal(parsePullUrl('https://github.com/o/r/pull/7')!.number, 7);
 });
+
+// --- named automated reviewers (CREW-4845) -----------------------------------
+
+const AUTO = ['Copilot-Reviewer'];
+const autoAssess = (raw: RawPull, names: string[] = AUTO) => assessFeedback(raw, qualifies, readReply, names).then((r) => r.items);
+
+test('autoReviewers absent or empty leaves every standing as it was', async () => {
+  const raw = pull({ conversation: [c('copilot-reviewer', 'x')] });
+  assert.equal((await autoAssess(raw, []))[0]!.standing, 'waiting');
+  assert.equal((await one(raw))[0]!.standing, 'waiting');
+});
+
+test('a listed account\'s thread, review summary and conversation comment are automated; an unlisted bot waits', async () => {
+  const items = await autoAssess(pull({
+    threads: [{ resolved: false, comments: [c('copilot-reviewer', 't')] }, { resolved: false, comments: [c('other-bot', 't2')] }],
+    reviews: [c('copilot-reviewer', 'r'), c('other-bot', 'r2')],
+    conversation: [c('copilot-reviewer', 'c'), c('other-bot', 'c2')],
+  }));
+  assert.deepEqual(items.map((i) => i.standing), ['automated', 'waiting', 'automated', 'waiting', 'automated', 'waiting']);
+});
+
+test('a listed name matches with @, another letter case, [bot] and spaces on either side', async () => {
+  for (const [name, login] of [['@Copilot-Reviewer', 'copilot-reviewer'], [' copilot-reviewer[bot] ', 'COPILOT-REVIEWER'], ['copilot-reviewer', 'Copilot-Reviewer[bot]']]) {
+    assert.equal((await autoAssess(pull({ conversation: [c(login!, 'x')] }), [name!]))[0]!.standing, 'automated', `${name} vs ${login}`);
+  }
+});
+
+test('a qualifying person outranks the automated standing; an outsider does not', async () => {
+  const mk = (...r: Array<[string, string, number]>) => autoAssess(pull({ conversation: [c('copilot-reviewer', 'x', 0, r)] }));
+  assert.equal((await mk(['THUMBS_DOWN', 'pat', 1]))[0]!.standing, 'declined');
+  const [up] = await mk(['THUMBS_UP', 'sam', 1]);
+  assert.equal(up!.standing, 'approved');
+  assert.deepEqual(up!.approvedBy, ['sam']);
+  assert.equal((await mk(['THUMBS_UP', 'pat', 1], ['THUMBS_DOWN', 'sam', 2]))[0]!.standing, 'held');
+  assert.equal((await mk(['THUMBS_UP', 'outsider', 1]))[0]!.standing, 'automated');
+});
+
+test('a crew-marked reply on a listed account\'s thread is not a signal', async () => {
+  const sig = crewSignature({ seat: 'dev', ticket: 'CREW-1' });
+  const [i] = await autoAssess(pull({ threads: [{ resolved: false, comments: [c('copilot-reviewer', 'x', 0), c('pat', `Yes, please${sig}`, 5)] }] }));
+  assert.equal(i!.standing, 'automated');
+});
+
+test('a ticket nobody qualifies for is read when a reviewer is listed, and not otherwise', async () => {
+  const s = stub(gql([{ ...gqlComment, author: { login: 'copilot-reviewer' }, reactions: { totalCount: 0, nodes: [] } }]));
+  const nobody = async () => [{ id: 'p1', user_id: 'u1', github_login: 'Pat', projects: ['other'] }];
+  const withList = await readFeedback(base({ ...token, fetcher: s.fetcher, crewRows: nobody, autoReviewers: AUTO }));
+  assert.equal(withList.requests, 1);
+  assert.equal(withList.read[0]!.items[0]!.standing, 'automated');
+  const s2 = stub(gql([gqlComment]));
+  const without = await readFeedback(base({ ...token, fetcher: s2.fetcher, crewRows: nobody }));
+  assert.equal(without.requests, 0);
+  assert.equal(s2.calls.length, 0);
+});
+
+test('a workspace without the GitHub username column reads nothing even with a listed reviewer', async () => {
+  const s = stub(gql([gqlComment]));
+  const r = await readFeedback(base({ ...token, fetcher: s.fetcher, crewRows: async () => null, autoReviewers: AUTO }));
+  assert.equal(r.requests, 0);
+});

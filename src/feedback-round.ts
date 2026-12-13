@@ -263,8 +263,8 @@ export interface FeedbackCycle {
   devSeat?: string;
   /** The repository's open tickets. */
   tickets: Ticket[];
-  repo: { feedback?: { enabled?: boolean; quietMinutes?: number } };
-  read: (input: Pick<FeedbackInput, 'tickets' | 'crewRows'>) => Promise<FeedbackResult>;
+  repo: { feedback?: { enabled?: boolean; quietMinutes?: number; autoReviewers?: string[] } };
+  read: (input: Pick<FeedbackInput, 'tickets' | 'crewRows' | 'autoReviewers'>) => Promise<FeedbackResult>;
   report: (result: FeedbackResult) => Promise<void>;
   dryRun?: boolean;
   now?: () => number;
@@ -284,6 +284,7 @@ export async function runFeedbackCycle(i: FeedbackCycle): Promise<RoundSummary |
   if (tickets.length === 0) return undefined;
   const result = await i.read({
     tickets,
+    autoReviewers: i.repo.feedback?.autoReviewers ?? [],
     crewRows: async () => ((await i.tracker.crewHasGithubLogin()) ? ((await i.tracker.crewRows()) as GithubCrewRow[]) : null),
   });
   await i.report(result);
