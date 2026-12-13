@@ -100,7 +100,7 @@ import { sweepPipelineRoute } from './pipeline-sweep.ts';
 import { planStamp, applyStamp, RELEASE_CLAIMED_EVENT, applyMergeStamp, applyExternalClosures } from './stamp.ts';
 import { applyReview, reviewApplies } from './review.ts';
 import { runFeedbackCycle } from './feedback-round.ts';
-import { postPendingAnswers } from './feedback-answer.ts';
+import { postPendingAnswers, reconcileQuestions } from './feedback-answer.ts';
 import { postChangeReplies } from './feedback-reply.ts';
 import { readFeedback, reportFeedbackAttention } from './pr-feedback.ts';
 import { verifiedShaFor } from './verified-tip.ts';
@@ -3226,6 +3226,10 @@ async function releasePhase(
             log: (m) => remit.emit(m, { step: 'release' }),
           }),
           report: (result) => reportFeedbackAttention({ state, emit: remit, route: c, ship: cfg.ship }, result),
+          // CREW-4847: a question the crew asked a person closes its attention item once it is settled or the pull request is over.
+          settleQuestions: (read, questions) => reconcileQuestions({
+            questions, read, openTicketIds: new Set(tickets.map((t) => t.id)), routeName: c.route, attention: { state, emit: remit, route: c, ship: cfg.ship },
+          }),
         });
         // CREW-4682: the answers the dev lane gave to feedback items go to GitHub, signed; a failed post is retried next cycle.
         if (repo.feedback?.enabled !== false) {

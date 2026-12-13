@@ -36,7 +36,9 @@
  *
  * A reply is read by `readReply`: a deliberately conservative keyword reading,
  * replaceable through `classify` (a model may do it). A reading that is unsure
- * is no signal at all, never an approval.
+ * is no signal at all, never an approval. The one exception (CREW-4847, Map v2
+ * §12): an item the crew asked a person about (`asked`) takes a qualifying
+ * person's unsure reply posted after the question as direction.
  *
  * The crew's own voice (§7): everything the crew posts on GitHub carries
  * `crewSignature`, which holds a visible line naming the seat and the ticket
@@ -283,7 +285,7 @@ export function isAutomatedReviewer(login: string | null | undefined, names: rea
 const lower = (v: string | null | undefined): string => (v ?? '').toLowerCase();
 
 async function standingOf(
-  root: RawComment, replies: RawComment[], qualifies: (login: string) => boolean, classify: Classify, automated = false,
+  root: RawComment, replies: RawComment[], qualifies: (login: string) => boolean, classify: Classify, automated = false, askedAt = 0,
 ): Promise<Pick<FeedbackItem, 'standing' | 'approvedBy' | 'approvingReplies'>> {
   const signals: Signal[] = [];
   if (root.login && qualifies(root.login)) signals.push({ login: root.login, at: ms(root.createdAt), stance: 'agree' });
@@ -295,10 +297,14 @@ async function standingOf(
   for (const reply of replies) {
     if (!reply.login || !qualifies(reply.login) || isCrewPosted(reply.body)) continue;
     const reading = await classify(reply.body);
-    if (reading === 'unsure') continue;
+    // CREW-4847 (Map v2 §12): on an item the crew asked about, a qualifying person's reply posted after
+    // the question that reads as neither yes nor no is still the answer: it is direction, taken with its text.
+    const direction = reading === 'unsure' && askedAt > 0 && ms(reply.createdAt) > askedAt;
+    if (reading === 'unsure' && !direction) continue;
+    const stance: 'agree' | 'refuse' = direction ? 'agree' : (reading as 'agree' | 'refuse');
     signals.push({
-      login: reply.login, at: ms(reply.createdAt), stance: reading,
-      ...(reading === 'agree' ? { reply: { author: reply.login, body: reply.body, url: reply.url } } : {}),
+      login: reply.login, at: ms(reply.createdAt), stance,
+      ...(stance === 'agree' ? { reply: { author: reply.login, body: reply.body, url: reply.url } } : {}),
     });
   }
 
@@ -332,6 +338,8 @@ export interface Assessment {
 /** Pure: the items and standings in what GitHub said. */
 export async function assessFeedback(
   raw: RawPull, qualifies: (login: string) => boolean, classify: Classify = readReply, autoReviewers: readonly string[] = [],
+  /** CREW-4847: item id -> ISO time the crew posted its question about it. */
+  asked: ReadonlyMap<string, string> = new Map(),
 ): Promise<Assessment> {
   const pull = raw.state === 'MERGED' ? 'merged' : raw.state === 'CLOSED' ? 'closed' : 'open';
   let last = 0;
@@ -347,7 +355,7 @@ export async function assessFeedback(
       id: root.id, kind, url: root.url, author: root.login, body: root.body,
       ...(root.path ? { path: root.path } : {}), ...(typeof root.line === 'number' ? { line: root.line } : {}),
       createdAt: root.createdAt,
-      ...(await standingOf(root, replies, qualifies, classify, isAutomatedReviewer(root.login, autoReviewers))),
+      ...(await standingOf(root, replies, qualifies, classify, isAutomatedReviewer(root.login, autoReviewers), ms(asked.get(root.id)))),
     });
   };
 
@@ -400,6 +408,8 @@ export interface FeedbackInput {
   classify?: Classify;
   /** The repository's `feedback.autoReviewers`: their items have the `automated` standing, and the pull request is read even when nobody qualifies for the ticket. */
   autoReviewers?: readonly string[];
+  /** CREW-4847: items the crew asked a person about (item id -> when it asked); a free-form reply after the question is direction on them alone. */
+  asked?: ReadonlyMap<string, string>;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   /** A pull request read less than this long ago is not asked for again. Default one minute. */
@@ -421,7 +431,7 @@ export function prFeedbackUnreadableItem(route: string, host: string, remote: st
 }
 
 /** Which Crew rows could ever approve something on this project. */
-function anyoneQualifies(rows: GithubCrewRow[], columns: GithubColumns, projectId: string): boolean {
+export function anyoneQualifies(rows: GithubCrewRow[], columns: GithubColumns, projectId: string): boolean {
   return rows.some((r) => !!r.user_id && typeof r[columns.githubLogin] === 'string' && (r[columns.githubLogin] as string).trim() !== '' && linkIds(r[columns.projects]).includes(projectId));
 }
 
@@ -493,7 +503,7 @@ export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
       }
     }
     const qualifies = (login: string): boolean => findQualifyingPerson(rows!, columns, login, projectId, i.log) !== null;
-    const assessment = await assessFeedback(raw, qualifies, i.classify ?? readReply, i.autoReviewers ?? []);
+    const assessment = await assessFeedback(raw, qualifies, i.classify ?? readReply, i.autoReviewers ?? [], i.asked);
     out.read.push({ ...assessment, ticket, prUrl: ticket[prCol] as string });
     ok.add(key);
   }

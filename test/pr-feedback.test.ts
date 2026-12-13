@@ -291,3 +291,41 @@ test('a workspace without the GitHub username column reads nothing even with a l
   const r = await readFeedback(base({ ...token, fetcher: s.fetcher, crewRows: async () => null, autoReviewers: AUTO }));
   assert.equal(r.requests, 0);
 });
+
+
+// --- CREW-4847: a question the crew asked ------------------------------------
+
+test('after a question: a qualifying thumbs-up approves, a thumbs-down declines, a free-form reply is direction with its text', async () => {
+  const sig = crewSignature({ seat: 'dev', ticket: 'CREW-1' });
+  const root = c('copilot-reviewer', 'suggestion', 0);
+  const asked = new Map([[root.id, at(10)]]);
+  const run = (raw: RawPull) => assessFeedback(raw, qualifies, readReply, AUTO, asked).then((r) => r.items[0]!);
+  const q = c('crew-account', `Which?${sig}`, 10);
+  const up = await run(pull({ threads: [{ resolved: false, comments: [{ ...root, reactions: [{ content: 'THUMBS_UP', login: 'pat', createdAt: at(12) }] }, q] }] }));
+  assert.equal(up.standing, 'approved');
+  const down = await run(pull({ threads: [{ resolved: false, comments: [{ ...root, reactions: [{ content: 'THUMBS_DOWN', login: 'pat', createdAt: at(12) }] }, q] }] }));
+  assert.equal(down.standing, 'declined');
+  const free = await run(pull({ threads: [{ resolved: false, comments: [root, q, c('pat', 'use the second option', 15)] }] }));
+  assert.equal(free.standing, 'approved');
+  assert.deepEqual(free.approvedBy, ['pat']);
+  assert.equal(free.approvingReplies[0]!.body, 'use the second option');
+  // The crew's own question starts nothing and is no signal; with no answer the item stays automated.
+  assert.equal((await run(pull({ threads: [{ resolved: false, comments: [root, q] }] }))).standing, 'automated');
+});
+
+test('the same free-form reply is no signal on an item the crew did not ask about, before the question, or from an outsider', async () => {
+  const root = c('copilot-reviewer', 'suggestion', 0);
+  const reply = (login: string, min: number) => pull({ threads: [{ resolved: false, comments: [root, c(login, 'use the second option', min)] }] });
+  const notAsked = await assessFeedback(reply('pat', 15), qualifies, readReply, AUTO, new Map());
+  assert.equal(notAsked.items[0]!.standing, 'automated');
+  const asked = new Map([[root.id, at(10)]]);
+  assert.equal((await assessFeedback(reply('pat', 5), qualifies, readReply, AUTO, asked)).items[0]!.standing, 'automated');
+  assert.equal((await assessFeedback(reply('outsider', 15), qualifies, readReply, AUTO, asked)).items[0]!.standing, 'automated');
+  assert.equal((await assessFeedback(reply('pat', 15), qualifies, readReply, AUTO, asked)).items[0]!.standing, 'approved');
+});
+
+test('a free-form reply does not outrank a later refusal by the same person', async () => {
+  const root = c('copilot-reviewer', 'suggestion', 0);
+  const raw = pull({ threads: [{ resolved: false, comments: [root, c('pat', 'use the second option', 15), c('pat', 'no, leave it', 20)] }] });
+  assert.equal((await assessFeedback(raw, qualifies, readReply, AUTO, new Map([[root.id, at(10)]]))).items[0]!.standing, 'declined');
+});

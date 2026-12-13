@@ -45,6 +45,8 @@ export const ROUND_EVENT = 'feedback_round';
 export const ROUND_MOVED_EVENT = 'feedback_round_moved';
 export const UNADDRESSED_EVENT = 'feedback_unaddressed';
 export const LIMIT_EVENT = 'feedback_limit';
+/** CREW-4847: the crew asked a person about an item (`feedback-answer.ts` posts it). */
+export const QUESTION_EVENT = 'feedback_question_posted';
 /** Rounds that took an automated item, at most, per pull request (Map v2 §9). */
 export const MAX_AUTOMATED_ROUNDS = 3;
 
@@ -95,6 +97,8 @@ export interface RoundHistory {
   /** Rounds on record that took at least one automated item. */
   automatedRounds: number;
   limitPosted: boolean;
+  /** CREW-4847: item ids the crew asked a person about. */
+  asked: Set<string>;
 }
 
 const at = (e: RunnerEvent): string => e.occurred_at ?? e.created_at ?? '';
@@ -116,7 +120,7 @@ function takenFrom(e: RunnerEvent): TakenItem[] {
  * has changed since; a log that does not track status passes none.
  */
 export function roundHistory(
-  ticketId: string, rounds: RunnerEvent[], moved: RunnerEvent[], unaddressed: RunnerEvent[], statusChanges: StatusChange[] = [], limit: RunnerEvent[] = [],
+  ticketId: string, rounds: RunnerEvent[], moved: RunnerEvent[], unaddressed: RunnerEvent[], statusChanges: StatusChange[] = [], limit: RunnerEvent[] = [], questions: RunnerEvent[] = [],
 ): RoundHistory {
   const mine = rounds.filter((e) => e.record_id === ticketId).sort((a, b) => Date.parse(at(a)) - Date.parse(at(b)));
   const taken: TakenMap = new Map();
@@ -142,6 +146,7 @@ export function roundHistory(
     unaddressedPosted: unaddressed.some((e) => e.record_id === ticketId),
     automatedOnly, automatedRounds,
     limitPosted: limit.some((e) => e.record_id === ticketId),
+    asked: new Set(questions.filter((e) => e.record_id === ticketId).map((e) => String(e.metadata?.item ?? '')).filter(Boolean)),
   };
 }
 
@@ -169,10 +174,11 @@ export function decideRound(
   fb: Pick<TicketFeedback, 'pull' | 'items' | 'lastActivityAt'>, history: RoundHistory, nowMs: number, quietMinutes: number,
 ): RoundDecision {
   // A pull request no longer open lists only approved items: nobody asked for an automated one (Map v2 §15).
+  // A question the crew asked and nobody answered is listed too (CREW-4847, Map v2 §15).
   const items = eligibleItems(fb.items, history.taken, history);
   if (fb.pull !== 'open') {
-    const approved = items.filter((it) => it.standing === 'approved');
-    return approved.length && !history.unaddressedPosted ? { kind: 'unaddressed', items: approved } : { kind: 'none' };
+    const left = [...items.filter((it) => it.standing === 'approved'), ...fb.items.filter((it) => it.standing === 'automated' && history.asked.has(it.id))];
+    return left.length && !history.unaddressedPosted ? { kind: 'unaddressed', items: left } : { kind: 'none' };
   }
   const limited = history.limitPosted ? [] : limitedItems(fb.items, history);
   if (items.length === 0 && limited.length === 0) return { kind: 'none' };
@@ -239,6 +245,8 @@ export interface RoundContext {
   statusChanges: StatusChange[];
   /** CREW-4846: `feedback_limit` events. */
   limit?: RunnerEvent[];
+  /** CREW-4847: `feedback_question_posted` events. */
+  questions?: RunnerEvent[];
 }
 
 export interface RoundSummary { started: string[]; completed: string[]; unaddressed: string[]; waiting: string[] }
@@ -269,7 +277,7 @@ export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Pr
     if (mode === 'manual') continue;
     const tag = displayKey(t);
     try {
-      const history = roundHistory(t.id, c.rounds, c.moved, c.unaddressed, c.statusChanges, c.limit ?? []);
+      const history = roundHistory(t.id, c.rounds, c.moved, c.unaddressed, c.statusChanges, c.limit ?? [], c.questions ?? []);
       // A round recorded but never moved: finish it, post nothing.
       if (history.unmoved && fb.pull === 'open') {
         if (c.dryRun) { c.emit.emit(`would finish moving ${tag} for feedback round ${history.unmoved.round}`, { ticket: t.issue_id }); continue; }
@@ -284,10 +292,14 @@ export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Pr
       if (c.dryRun) { c.emit.emit(`would ${d.kind === 'start' ? 'start a feedback round' : d.kind === 'limit' ? 'post the automated feedback limit' : 'list unaddressed feedback'} on ${tag} (${d.items.length} item(s))`, { ticket: t.issue_id }); continue; }
 
       if (d.kind === 'unaddressed') {
-        const lines = d.items.map((it) => `- ${it.author ? `@${it.author}` : 'a deleted account'}${it.path ? ` on \`${it.path}\`` : ''}: ${it.url}`);
+        const line = (it: FeedbackItem) => `- ${it.author ? `@${it.author}` : 'a deleted account'}${it.path ? ` on \`${it.path}\`` : ''}: ${it.url}`;
+        const questions = d.items.filter((it) => history.asked.has(it.id) && it.standing === 'automated');
+        const approved = d.items.filter((it) => !questions.includes(it));
         const word = fb.pull === 'merged' ? 'merged' : 'closed';
-        await c.tracker.postComment(t.id,
-          `The pull request was ${word} with approved feedback that nobody acted on:\n\n${lines.join('\n')}`, c.seat);
+        await c.tracker.postComment(t.id, [
+          ...(approved.length ? [`The pull request was ${word} with approved feedback that nobody acted on:\n\n${approved.map(line).join('\n')}`] : []),
+          ...(questions.length ? [`The pull request was ${word} with ${approved.length ? 'a ' : 'the '}question${questions.length > 1 ? 's' : ''} the crew asked that nobody answered:\n\n${questions.map(line).join('\n')}`] : []),
+        ].join('\n\n'), c.seat);
         await c.tracker.postEvent(t.id, `Listed ${d.items.length} unaddressed feedback item(s) on ${tag}.`, c.seat, UNADDRESSED_EVENT, { items: d.items.map((i) => i.id) });
         out.unaddressed.push(tag);
         continue;
@@ -332,8 +344,10 @@ export interface FeedbackCycle {
   /** The repository's open tickets. */
   tickets: Ticket[];
   repo: { feedback?: { enabled?: boolean; quietMinutes?: number; autoReviewers?: string[] } };
-  read: (input: Pick<FeedbackInput, 'tickets' | 'crewRows' | 'autoReviewers'>) => Promise<FeedbackResult>;
+  read: (input: Pick<FeedbackInput, 'tickets' | 'crewRows' | 'autoReviewers' | 'asked'>) => Promise<FeedbackResult>;
   report: (result: FeedbackResult) => Promise<void>;
+  /** CREW-4847: called with what was read and every question event, to close the attention item of one that is settled. */
+  settleQuestions?: (read: TicketFeedback[], questions: RunnerEvent[]) => void;
   dryRun?: boolean;
   now?: () => number;
 }
@@ -350,12 +364,21 @@ export async function runFeedbackCycle(i: FeedbackCycle): Promise<RoundSummary |
   const workModes: WorkModes = { modes: await i.tracker.projectWorkModes(), agentAssignees: new Set<string>() };
   const tickets = i.tickets.filter((t) => t.status === reviewing && modeOf(t, workModes) !== 'manual');
   if (tickets.length === 0) return undefined;
+  const questions = await i.tracker.events(QUESTION_EVENT);
+  const ticketIds = new Set(tickets.map((t) => t.id));
+  const asked = new Map<string, string>();
+  for (const e of questions) {
+    const item = String(e.metadata?.item ?? '');
+    const when = String(e.metadata?.askedAt ?? at(e));
+    if (ticketIds.has(e.record_id) && item && !asked.has(item)) asked.set(item, when);
+  }
   const result = await i.read({
-    tickets,
+    tickets, asked,
     autoReviewers: i.repo.feedback?.autoReviewers ?? [],
     crewRows: async () => ((await i.tracker.crewHasGithubLogin()) ? ((await i.tracker.crewRows()) as GithubCrewRow[]) : null),
   });
   await i.report(result);
+  if (!i.dryRun) i.settleQuestions?.(result.read, questions);
   if (result.read.length === 0) return undefined;
   const [rounds, moved, unaddressed, statusChanges, limit] = await Promise.all([
     i.tracker.events(ROUND_EVENT), i.tracker.events(ROUND_MOVED_EVENT), i.tracker.events(UNADDRESSED_EVENT), i.tracker.statusChanges(), i.tracker.events(LIMIT_EVENT),
@@ -364,6 +387,6 @@ export async function runFeedbackCycle(i: FeedbackCycle): Promise<RoundSummary |
     tracker: i.tracker, contract: i.contract, emit: i.emit, seat: i.seat, ...(i.devSeat ? { devSeat: i.devSeat } : {}),
     workModes, ...(i.dryRun ? { dryRun: true } : {}), nowMs: (i.now ?? Date.now)(),
     quietMinutes: i.repo.feedback?.quietMinutes ?? DEFAULT_FEEDBACK_QUIET_MINUTES,
-    rounds, moved, unaddressed, statusChanges, limit,
+    rounds, moved, unaddressed, statusChanges, limit, questions,
   }, result.read);
 }

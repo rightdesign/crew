@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_CONTRACT } from '../src/contract.ts';
-import { decideRound, eligibleItems, itemComment, roundHistory, runFeedbackCycle, runRounds, ROUND_EVENT, ROUND_MOVED_EVENT, type RoundContext } from '../src/feedback-round.ts';
+import { decideRound, eligibleItems, itemComment, roundHistory, runFeedbackCycle, runRounds, ROUND_EVENT, ROUND_MOVED_EVENT, QUESTION_EVENT, type RoundContext } from '../src/feedback-round.ts';
 import { parseRepoConfig, DEFAULT_FEEDBACK_QUIET_MINUTES } from '../src/repo-config.ts';
 import type { FeedbackItem, TicketFeedback } from '../src/pr-feedback.ts';
 import type { RunnerEvent, Ticket } from '../src/tracker.ts';
@@ -139,7 +139,7 @@ test('a status change after the round also reads as moved', () => {
 test('opted out, no review tickets, or no GitHub username column: nothing is read', async () => {
   let reads = 0;
   const base = {
-    tracker: { projectWorkModes: async () => new Map([['p1', 'automatic' as const]]), crewHasGithubLogin: async () => true } as never,
+    tracker: { projectWorkModes: async () => new Map([['p1', 'automatic' as const]]), crewHasGithubLogin: async () => true, events: async () => [] } as never,
     contract, emit: { emit: () => {}, warn: () => {}, error: () => {}, info: () => {} } as never, seat: 's',
     read: async () => { reads++; return { read: [], attention: [], clear: [], requests: 0 }; }, report: async () => {},
   };
@@ -266,4 +266,54 @@ test('a repository with no automated items behaves as before: waiting items star
   assert.equal(comments.length, 0);
   const m = ctx({}, 'manual');
   assert.deepEqual((await runRounds(m.c, [fb([auto('a')])])).started, []);
+});
+
+
+// --- CREW-4847: asked items ---------------------------------------------------
+
+const askedEvent: RunnerEvent = { record_id: 't1', event_type: QUESTION_EVENT, occurred_at: ago(40), metadata: { round: 'r', item: 'q', askedAt: ago(40) } };
+const movedAfter: RunnerEvent = { record_id: 't1', event_type: ROUND_MOVED_EVENT, occurred_at: ago(49), metadata: { round: 'r' } };
+const takenAsAutomated: RunnerEvent = { record_id: 't1', event_type: ROUND_EVENT, occurred_at: ago(50), metadata: { round: 'r', items: [{ id: 'q', replies: [], automated: true }] } };
+
+test('an asked item waits: nothing starts until a qualifying person answers, then it is taken once more as approved', async () => {
+  const h = roundHistory('t1', [takenAsAutomated], [], [], [], [], [askedEvent]);
+  assert.ok(h.asked.has('q'));
+  const waiting = { pull: 'open' as const, items: [auto('q')], lastActivityAt: ago(20) };
+  assert.equal(decideRound(waiting, h, NOW, 10).kind, 'none');
+  const answered = decideRound({ ...waiting, items: [item('q', { author: 'copilot-pull-request-reviewer', approvingReplies: [{ author: 'pat', body: 'use the second option', url: 'https://github.com/o/r/pull/1#r9' }] })] }, h, NOW, 10);
+  assert.equal(answered.kind, 'start');
+  const { c, comments } = ctx({ rounds: [takenAsAutomated], moved: [movedAfter], questions: [askedEvent] });
+  await runRounds(c, [fb([item('q', { author: 'copilot-pull-request-reviewer', approvingReplies: [{ author: 'pat', body: 'use the second option', url: 'https://github.com/o/r/pull/1#r9' }] })])]);
+  assert.equal(comments.length, 1);
+  assert.match(comments[0]!.body!, /use the second option/);
+  // A thumbs-down declines it for good.
+  assert.equal(decideRound({ ...waiting, items: [auto('q', { standing: 'declined' })] }, h, NOW, 10).kind, 'none');
+});
+
+test('a merged pull request lists the unanswered question as unaddressed, once', async () => {
+  const { c, comments, events } = ctx({ rounds: [takenAsAutomated], moved: [movedAfter], questions: [askedEvent] });
+  const out = await runRounds(c, [fb([auto('q')], { pull: 'merged' })]);
+  assert.deepEqual(out.unaddressed, ['CREW-1']);
+  assert.match(comments[0]!.body!, /merged with the question the crew asked that nobody answered/);
+  assert.match(comments[0]!.body!, /#q/);
+  const again = ctx({ rounds: [takenAsAutomated], moved: [movedAfter], questions: [askedEvent], unaddressed: events.filter((e) => e.event_type === 'feedback_unaddressed') });
+  await runRounds(again.c, [fb([auto('q')], { pull: 'merged' })]);
+  assert.equal(again.comments.length, 0);
+  // An automated item nobody asked about is still not listed.
+  const none = ctx({ rounds: [], moved: [movedAfter] });
+  await runRounds(none.c, [fb([auto('z')], { pull: 'merged' })]);
+  assert.equal(none.comments.length, 0);
+});
+
+test('the cycle hands the read the items the crew asked about, and the settle hook the read', async () => {
+  let seen: ReadonlyMap<string, string> | undefined;
+  let settled = 0;
+  await runFeedbackCycle({
+    tracker: { projectWorkModes: async () => new Map([['p1', 'automatic' as const]]), crewHasGithubLogin: async () => true, events: async (t: string) => (t === QUESTION_EVENT ? [askedEvent] : []), statusChanges: async () => [] } as never,
+    contract, emit: { emit: () => {}, warn: () => {}, error: () => {}, info: () => {} } as never, seat: 's', tickets: [ticket()], repo: {},
+    read: async (i) => { seen = i.asked; return { read: [], attention: [], clear: [], requests: 0 }; }, report: async () => {},
+    settleQuestions: () => { settled++; },
+  });
+  assert.equal(seen!.get('q'), ago(40));
+  assert.equal(settled, 1);
 });
