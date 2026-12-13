@@ -283,7 +283,9 @@ test('a ship name with a typographic apostrophe round-trips through the real mac
   const stub = join(dir, 'security');
   writeFileSync(stub, `#!/usr/bin/env node
 const fs = require('fs'), path = require('path');
-const args = process.argv.slice(2);
+let args = process.argv.slice(2);
+// 'security -i' takes the command as one line of double-quoted arguments on stdin.
+if (args[0] === '-i') args = [...fs.readFileSync(0, 'utf8').matchAll(/"((?:[^"\\\\]|\\\\.)*)"/g)].map((m) => m[1].replace(/\\\\(.)/g, '$1'));
 const val = (f) => args[args.indexOf(f) + 1];
 const file = path.join(${JSON.stringify(dir)}, Buffer.from(val('-a')).toString('hex'));
 if (args[0] === 'add-generic-password') {
