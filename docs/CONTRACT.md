@@ -214,7 +214,7 @@ The status lives in the epic's `status` column, and `epic_id` is what it is
 called in the log; both are overridable as `epics.statusColumn` /
 `epics.keyColumn`, the values as `epics.statuses`.
 
-Patterns (interface 1.10, optional; nothing reads them yet). The optional
+Patterns (interface 1.10, optional). The optional
 tables `patterns`, `patternSteps` and `patternInputs` are declared in the tracker
 interface, and three columns are mapped: `epics.patternColumn` (`pattern_id`, the
 pattern an epic is a run of), `epics.patternSnapshotColumn` (`pattern_snapshot`,
@@ -259,6 +259,20 @@ told it has no active Map, and a seat the tracker refuses (403) is told it may
 not read it. A document over 20,000 characters is cut to the sections the
 ticket cites (headings numbered `## 11.` or `## §11`), an outline, and the
 `records_controller_find_one` call that reads the rest. See `src/map-brief.ts`.
+
+### The pattern section of a brief
+
+A ticket whose epic has a non-empty `epics.patternSnapshotColumn` gets a
+`Pattern for <epic>` section in its brief: the snapshot's background and inputs,
+the whole step order with the ticket's own step (`columns.patternStep`) marked,
+and that step's instructions. Only the frozen snapshot is read, never the live
+pattern, so editing or retiring a pattern does not change work in flight. No
+epic, or no snapshot, adds nothing; a seat the tracker refuses (403) is told it
+may not read the epic. The snapshot is JSON, `{name, version, background,
+inputs: [{key, question, answer}], steps: [{id, position, title, repo,
+instructions, waitsOn}]}`, with `steps[].id` the Pattern Steps row id a ticket's
+`patternStep` holds; a snapshot that is not JSON is shown as written. See
+`src/pattern-brief.ts`.
 
 ### The optional Periscopes table
 

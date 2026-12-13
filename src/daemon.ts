@@ -81,6 +81,7 @@ import { discoverForRoute } from './pr-links.ts';
 import { fileCopyTicketsForRoute } from './style-guide-copy.ts';
 import { recordOverriddenSettings } from './repo-settings-overridden.ts';
 import { briefMapFor } from './map-brief.ts';
+import { briefPatternFor } from './pattern-brief.ts';
 import { openRoundFor, feedbackRoundBrief } from './feedback-answer.ts';
 import { decideCycle, rosterFor, writeDigest, type CycleDecision } from './poll.ts';
 import { claimStatuses, parkReplyAt, rankedCandidates, roleTopTicket, withHoldCheck } from './select.ts';
@@ -1481,6 +1482,8 @@ async function runRoleAgentLocked(
       // CREW-3444: the Map behind the ticket's epic, for every building and QA seat.
       const mapBrief = await briefMapFor(tracker, result.ticket, route.resolved?.mapsModelId, contract)
         .catch(() => null);
+      // CREW-4855: the pattern behind the ticket's epic, from its frozen snapshot.
+      const patternBrief = await briefPatternFor(tracker, result.ticket, contract).catch(() => null);
       // CREW-4682: a building seat resuming a ticket that came back from review is told which feedback items it carries.
       const runTicket = result.ticket;
       const feedbackBrief = role !== 'qa' && runTicket.status === contract.statuses.building
@@ -1490,6 +1493,7 @@ async function runRoleAgentLocked(
         ticket: result.ticket,
         inFlight: (id) => ctx.state.ticketInFlight(id),
         mapBrief,
+        patternBrief,
         feedbackBrief,
       });
       hooks?.ready(true);

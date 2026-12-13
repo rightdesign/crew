@@ -441,6 +441,8 @@ export interface OwnRun {
   inFlight: (ticketId: string) => boolean;
   /** The Map behind the ticket's epic, rendered for the brief (CREW-3444); absent when the section does not apply. */
   mapBrief?: string | null;
+  /** The pattern behind the ticket's epic, from its frozen snapshot (CREW-4855); absent when the section does not apply. */
+  patternBrief?: string | null;
   /** CREW-4682: the pull request feedback round the ticket is carrying, listed for a building seat; absent when it has none. */
   feedbackBrief?: string | null;
 }
@@ -458,7 +460,8 @@ export function ownRunBanner(own: OwnRun): string {
   const block = acceptanceChecklistBlock(acceptanceLines(own.ticket.description));
   const withBlock = block ? `${banner}\n\n\`\`\`\n${block}\n\`\`\`` : banner;
   const withRound = own.feedbackBrief ? `${withBlock}\n\n${own.feedbackBrief}` : withBlock;
-  return own.mapBrief ? `${withRound}\n\n${own.mapBrief}` : withRound;
+  const withMap = own.mapBrief ? `${withRound}\n\n${own.mapBrief}` : withRound;
+  return own.patternBrief ? `${withMap}\n\n${own.patternBrief}` : withMap;
 }
 
 /**

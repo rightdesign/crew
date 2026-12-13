@@ -1185,6 +1185,13 @@ export class Tracker {
     }
   }
 
+  /** One Epics row like `epicRow`, but a refusal or failed read **throws**, so the pattern brief can tell it from "no row" (CREW-4855). */
+  async epicRowStrict(id: string): Promise<EpicRow | undefined> {
+    const model = this.route.resolved?.epicsModelId;
+    if (!model) return undefined;
+    return this.client.records.get<EpicRow>(model, id);
+  }
+
   /** One Epics row, or `undefined` when the workspace has no Epics table or the row is gone (CREW-3444). */
   async epicRow(id: string): Promise<EpicRow | undefined> {
     const model = this.route.resolved?.epicsModelId;
