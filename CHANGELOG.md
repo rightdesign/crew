@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.195.0] — 2026-12-13
+
+- CREW-4851 The work tracker interface (now 1.10) declares optional Patterns, Pattern Steps and Pattern Inputs tables and the epic and ticket columns a pattern run uses; a workspace without them behaves as before.
+
 ## [0.194.0] — 2026-12-13
 
 - CREW-4845 A repository can list automated reviewers under feedback.autoReviewers in .crew.yaml; their pull request feedback gets its own automated standing
