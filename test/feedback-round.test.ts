@@ -158,3 +158,112 @@ test('feedback settings: defaults, values and refusals', () => {
   assert.throws(() => file('feedback:\n  enabled: maybe\n'), /enabled/);
   assert.equal(DEFAULT_FEEDBACK_QUIET_MINUTES, 10);
 });
+
+// --- CREW-4846: automated reviewers ---------------------------------------
+
+const auto = (id: string, over: Partial<FeedbackItem> = {}): FeedbackItem => item(id, { author: 'copilot-pull-request-reviewer', standing: 'automated', approvedBy: [], ...over });
+const roundsOf = (events: RunnerEvent[]) => events.filter((e) => e.event_type === ROUND_EVENT);
+const movedOf = (events: RunnerEvent[]) => events.filter((e) => e.event_type === ROUND_MOVED_EVENT);
+
+test('a quiet pull request with four automated items starts one round, each comment saying it is unapproved and marked automated', async () => {
+  const { c, comments, events } = ctx();
+  const out = await runRounds(c, [fb([auto('s', { kind: 'review', path: undefined, line: undefined }), auto('a'), auto('b'), auto('c')])]);
+  assert.deepEqual(out.started, ['CREW-1']);
+  assert.equal(comments.length, 4);
+  for (const x of comments) assert.match(x.body!, /an automated reviewer's suggestion that no person has approved/);
+  const r = roundsOf(events);
+  assert.equal(r.length, 1);
+  const items = r[0]!.metadata!.items as Array<{ automated?: boolean; detail: { automated?: boolean } }>;
+  assert.equal(items.length, 4);
+  assert.ok(items.every((i) => i.automated === true && i.detail.automated === true));
+});
+
+test('an approved item and an automated item form one round', async () => {
+  const { c, comments, events } = ctx();
+  await runRounds(c, [fb([item('a'), auto('b')])]);
+  assert.equal(roundsOf(events).length, 1);
+  assert.equal(comments.length, 2);
+  assert.match(comments[0]!.body!, /approved as written/);
+  assert.match(comments[1]!.body!, /no person has approved/);
+});
+
+test('a second cycle posts nothing; an edited automated item is not taken again', async () => {
+  const first = ctx();
+  await runRounds(first.c, [fb([auto('a')])]);
+  const second = ctx({ rounds: roundsOf(first.events), moved: movedOf(first.events) });
+  const out = await runRounds(second.c, [fb([auto('a', { body: 'edited' })])]);
+  assert.deepEqual(out.started, []);
+  assert.equal(second.comments.length, 0);
+});
+
+function threeAutomatedRounds(): RunnerEvent[] {
+  return [1, 2, 3].map((n) => ({
+    record_id: 't1', event_type: ROUND_EVENT, occurred_at: new Date(NOW - (10 - n) * 3_600_000).toISOString(),
+    metadata: { round: String(n), items: [{ id: `old${n}`, replies: [], automated: true }] },
+  }) as RunnerEvent);
+}
+
+test('three automated rounds on record: no round, one limit comment, never repeated; a person approving then starts one as approved', async () => {
+  const rounds = threeAutomatedRounds();
+  const moved = rounds.map((r) => ({ record_id: 't1', event_type: ROUND_MOVED_EVENT, occurred_at: r.occurred_at, metadata: { round: r.metadata!.round } }) as RunnerEvent);
+  const a = ctx({ rounds, moved });
+  const out = await runRounds(a.c, [fb([auto('n1'), auto('n2')])]);
+  assert.deepEqual(out.started, []);
+  assert.equal(a.comments.length, 1);
+  assert.match(a.comments[0]!.body!, /limit of 3/);
+  assert.ok(!a.log.some((l) => l[0] === 'update'));
+  const limit = a.events.filter((e) => e.event_type === 'feedback_limit');
+  assert.equal(limit.length, 1);
+  const b = ctx({ rounds, moved, limit });
+  await runRounds(b.c, [fb([auto('n1'), auto('n2')])]);
+  assert.equal(b.comments.length, 0);
+  // A person's approval of one of them starts a round with it as approved.
+  const c2 = ctx({ rounds, moved, limit });
+  const o2 = await runRounds(c2.c, [fb([item('n1', { author: 'copilot-pull-request-reviewer', approvedBy: ['pat'] }), auto('n2')])]);
+  assert.deepEqual(o2.started, ['CREW-1']);
+  assert.equal(c2.comments.length, 1);
+  assert.match(c2.comments[0]!.body!, /approved by @pat/);
+});
+
+test('three rounds of approved items only, then an automated item: a round starts', async () => {
+  const rounds = threeAutomatedRounds().map((r, n) => ({ ...r, metadata: { round: String(n), items: [{ id: `o${n}`, replies: [] }] } }) as RunnerEvent);
+  const { c } = ctx({ rounds, moved: rounds.map((r) => ({ record_id: 't1', event_type: ROUND_MOVED_EVENT, metadata: { round: r.metadata!.round } }) as RunnerEvent) });
+  const out = await runRounds(c, [fb([auto('z')])]);
+  assert.deepEqual(out.started, ['CREW-1']);
+});
+
+test('an item taken as automated and later approved is taken again, as approved', async () => {
+  const first = ctx();
+  await runRounds(first.c, [fb([auto('a')])]);
+  const second = ctx({ rounds: roundsOf(first.events), moved: movedOf(first.events) });
+  // The comment the automated taking posted is on the ticket and carries the same link.
+  second.comments.push({ body: first.comments[0]!.body });
+  const out = await runRounds(second.c, [fb([item('a', { author: 'copilot-pull-request-reviewer', approvedBy: ['sam'] })])]);
+  assert.deepEqual(out.started, ['CREW-1']);
+  assert.equal(second.comments.length, 2);
+  assert.match(second.comments[1]!.body!, /approved by @sam/);
+  // And once taken as approved it is not taken again.
+  const third = ctx({ rounds: [...roundsOf(first.events), ...roundsOf(second.events)], moved: [...movedOf(first.events), ...movedOf(second.events)] });
+  const o3 = await runRounds(third.c, [fb([item('a', { approvedBy: ['sam'] })])]);
+  assert.deepEqual(o3.started, []);
+});
+
+test('a merged pull request does not list an untaken automated item, and lists an approved one', async () => {
+  const a = ctx();
+  const none = await runRounds(a.c, [fb([auto('a')], { pull: 'merged' })]);
+  assert.deepEqual(none.unaddressed, []);
+  assert.equal(a.comments.length, 0);
+  const b = ctx();
+  await runRounds(b.c, [fb([auto('a'), item('b')], { pull: 'merged' })]);
+  assert.equal(b.comments.length, 1);
+  assert.ok(!b.comments[0]!.body!.includes('copilot'));
+});
+
+test('a repository with no automated items behaves as before: waiting items start nothing', async () => {
+  const { c, comments } = ctx();
+  const out = await runRounds(c, [fb([item('w', { standing: 'waiting', approvedBy: [] })])]);
+  assert.deepEqual(out.started, []);
+  assert.equal(comments.length, 0);
+  const m = ctx({}, 'manual');
+  assert.deepEqual((await runRounds(m.c, [fb([auto('a')])])).started, []);
+});

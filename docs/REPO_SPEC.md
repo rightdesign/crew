@@ -732,10 +732,14 @@ while a round is with a lane wait for the next one.
 
 1. Each approved item is posted on the ticket as a comment naming its author,
    who approved it, where in the change it sits and a link to it on GitHub.
-   Items that are not approved are never copied to the ticket.
+   An `automated` item (below) is posted the same way, with a comment that says
+   it is an automated reviewer's suggestion that no person has approved. Items
+   that are waiting, declined or held are never copied to the ticket.
 2. The items taken are recorded as a `feedback_round` event on the ticket, so
-   every ship reads the same answer and no item is taken twice. An item is
-   taken again only when a qualifying person later replies approvingly.
+   every ship reads the same answer and no item is taken twice. The record marks
+   each item taken as `automated`. An item is taken again only when a
+   qualifying person later approves it (a reply or a thumbs-up the record does
+   not hold); an item taken as automated is then taken as approved.
 3. The ticket moves from `reviewing` to `building`: unassigned in an
    `automatic` project, assigned to the dev seat in a `hybrid` one. A `manual`
    project gets no rounds.
@@ -772,7 +776,7 @@ ticket listing what was left unaddressed.
 reference): `feedback.enabled` (default `true`; `false` opts the repository out,
 and then no request is made to GitHub for its tickets) and
 `feedback.quietMinutes` (default `10`; `0` starts a round on the next cycle).
-`feedback.autoReviewers` (default empty) names automated reviewers whose items are `automated` instead of `waiting`; reading them is this setting's whole effect so far, and no round acts on them yet. Anything else under `feedback:` is refused. There is no switch to turn on: the
+`feedback.autoReviewers` (default empty) names automated reviewers whose items are `automated` instead of `waiting`. A round takes automated and approved items together, and needs no qualifying person. A pull request gets at most three rounds that took an automated item, counted from the ticket's `feedback_round` events; after the third, automated items are treated as `waiting`, and the ticket gets one comment (a `feedback_limit` event) saying so. Rounds of approved items only are never counted or limited. A merged or closed pull request lists only approved items nobody acted on, never untaken automated ones. Anything else under `feedback:` is refused. There is no switch to turn on: the
 feature is live for a ticket when its repository hands work off for review
 (`release.mode: external` with a `reviewing` status), is hosted on GitHub, the
 workspace's Crew table has the `github_login` column, and at least one person

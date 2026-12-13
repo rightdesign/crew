@@ -22,6 +22,15 @@
  * A taken item is not taken again when it is edited on GitHub. It is taken
  * again only when a qualifying person has since replied approvingly (a reply
  * whose link the record does not hold).
+ *
+ * CREW-4846 (Map v2 §9, §10, §15): an item the repository's named automated
+ * reviewer wrote (standing `automated`) is taken like an approved one, with a
+ * ticket comment that says no person has approved it, and the round's record
+ * marks it `automated`. A pull request gets at most `MAX_AUTOMATED_ROUNDS`
+ * rounds that took an automated item, counted from the ticket's own events;
+ * past that, automated items are as good as `waiting` and the ticket gets one
+ * comment saying so. An item taken as automated and later approved by a
+ * qualifying person is taken once more, as approved.
  */
 
 import type { Contract } from './contract.ts';
@@ -35,11 +44,16 @@ import { displayKey, type Comment, type RunnerEvent, type Ticket, type Tracker, 
 export const ROUND_EVENT = 'feedback_round';
 export const ROUND_MOVED_EVENT = 'feedback_round_moved';
 export const UNADDRESSED_EVENT = 'feedback_unaddressed';
+export const LIMIT_EVENT = 'feedback_limit';
+/** Rounds that took an automated item, at most, per pull request (Map v2 §9). */
+export const MAX_AUTOMATED_ROUNDS = 3;
 
 /** What a round recorded for one item: its id and the approving replies it already carried. */
 export interface TakenItem {
   id: string;
   replies: string[];
+  /** CREW-4846: the item was taken on the strength of an automated reviewer's remark alone, with no person's approval. */
+  automated?: boolean;
   /** CREW-4682: what the dev lane's brief lists for the item. Absent on a round recorded before it existed. */
   detail?: RoundItemDetail;
 }
@@ -47,6 +61,8 @@ export interface TakenItem {
 /** One taken item as the dev lane's brief shows it (Map §10). */
 export interface RoundItemDetail {
   kind: FeedbackItem['kind'];
+  /** CREW-4846: an automated reviewer's suggestion that no person approved. */
+  automated?: boolean;
   /** The link the item's ticket comment carries: the newest approving reply, else the item. */
   url: string;
   author: string | null;
@@ -61,7 +77,9 @@ export type RoundDecision =
   | { kind: 'none' }
   | { kind: 'wait'; until: string }
   | { kind: 'start'; items: FeedbackItem[] }
-  | { kind: 'unaddressed'; items: FeedbackItem[] };
+  | { kind: 'unaddressed'; items: FeedbackItem[] }
+  /** Untaken automated items past the limit of rounds, and the notice has not been posted. */
+  | { kind: 'limit'; items: FeedbackItem[] };
 
 /** Item id -> the approving-reply links already taken. */
 export type TakenMap = Map<string, Set<string>>;
@@ -72,6 +90,11 @@ export interface RoundHistory {
   /** A round recorded whose move out of the review status is not on record, if any. */
   unmoved?: { round: string; at: string };
   unaddressedPosted: boolean;
+  /** Item ids every taking of which was automated: a later approval takes them again, as approved. */
+  automatedOnly: Set<string>;
+  /** Rounds on record that took at least one automated item. */
+  automatedRounds: number;
+  limitPosted: boolean;
 }
 
 const at = (e: RunnerEvent): string => e.occurred_at ?? e.created_at ?? '';
@@ -82,7 +105,8 @@ function takenFrom(e: RunnerEvent): TakenItem[] {
   return raw.flatMap((x): TakenItem[] => {
     const r = x as { id?: unknown; replies?: unknown };
     if (typeof r?.id !== 'string') return [];
-    return [{ id: r.id, replies: Array.isArray(r.replies) ? r.replies.filter((u): u is string => typeof u === 'string') : [] }];
+    const automated = (x as { automated?: unknown }).automated === true;
+    return [{ id: r.id, replies: Array.isArray(r.replies) ? r.replies.filter((u): u is string => typeof u === 'string') : [], ...(automated ? { automated } : {}) }];
   });
 }
 
@@ -92,15 +116,20 @@ function takenFrom(e: RunnerEvent): TakenItem[] {
  * has changed since; a log that does not track status passes none.
  */
 export function roundHistory(
-  ticketId: string, rounds: RunnerEvent[], moved: RunnerEvent[], unaddressed: RunnerEvent[], statusChanges: StatusChange[] = [],
+  ticketId: string, rounds: RunnerEvent[], moved: RunnerEvent[], unaddressed: RunnerEvent[], statusChanges: StatusChange[] = [], limit: RunnerEvent[] = [],
 ): RoundHistory {
   const mine = rounds.filter((e) => e.record_id === ticketId).sort((a, b) => Date.parse(at(a)) - Date.parse(at(b)));
   const taken: TakenMap = new Map();
+  const automatedOnly = new Set<string>();
+  let automatedRounds = 0;
   for (const e of mine) {
-    for (const it of takenFrom(e)) {
+    const items = takenFrom(e);
+    if (items.some((it) => it.automated)) automatedRounds++;
+    for (const it of items) {
       const set = taken.get(it.id) ?? new Set<string>();
       it.replies.forEach((u) => set.add(u));
       taken.set(it.id, set);
+      if (it.automated) automatedOnly.add(it.id); else automatedOnly.delete(it.id);
     }
   }
   const movedRounds = new Set(moved.filter((e) => e.record_id === ticketId).map((e) => String(e.metadata?.round ?? '')));
@@ -111,28 +140,46 @@ export function roundHistory(
     taken,
     ...(newest && round && !movedRounds.has(round) && !changedSince ? { unmoved: { round, at: at(newest) } } : {}),
     unaddressedPosted: unaddressed.some((e) => e.record_id === ticketId),
+    automatedOnly, automatedRounds,
+    limitPosted: limit.some((e) => e.record_id === ticketId),
   };
 }
 
-/** The approved items the ticket has not yet taken: new ones, and taken ones with a new approving reply. */
-export function eligibleItems(items: FeedbackItem[], taken: TakenMap): FeedbackItem[] {
+/**
+ * The items the ticket has not yet taken. An approved one is new, or taken with
+ * a new approving reply, or was taken only as automated. An automated one is
+ * new and within the limit of rounds; once taken it is never taken again.
+ */
+export function eligibleItems(items: FeedbackItem[], taken: TakenMap, history?: Pick<RoundHistory, 'automatedOnly' | 'automatedRounds'>): FeedbackItem[] {
   return items.filter((it) => {
-    if (it.standing !== 'approved') return false;
     const seen = taken.get(it.id);
-    return !seen || it.approvingReplies.some((r) => !seen.has(r.url));
+    if (it.standing === 'approved') return !seen || history?.automatedOnly.has(it.id) === true || it.approvingReplies.some((r) => !seen.has(r.url));
+    if (it.standing === 'automated') return !seen && (history?.automatedRounds ?? 0) < MAX_AUTOMATED_ROUNDS;
+    return false;
   });
+}
+
+/** Automated items not yet taken that the limit of rounds keeps out. */
+export function limitedItems(items: FeedbackItem[], history: RoundHistory): FeedbackItem[] {
+  if (history.automatedRounds < MAX_AUTOMATED_ROUNDS) return [];
+  return items.filter((it) => it.standing === 'automated' && !history.taken.has(it.id));
 }
 
 export function decideRound(
   fb: Pick<TicketFeedback, 'pull' | 'items' | 'lastActivityAt'>, history: RoundHistory, nowMs: number, quietMinutes: number,
 ): RoundDecision {
-  const items = eligibleItems(fb.items, history.taken);
-  if (fb.pull !== 'open') return items.length && !history.unaddressedPosted ? { kind: 'unaddressed', items } : { kind: 'none' };
-  if (items.length === 0) return { kind: 'none' };
+  // A pull request no longer open lists only approved items: nobody asked for an automated one (Map v2 §15).
+  const items = eligibleItems(fb.items, history.taken, history);
+  if (fb.pull !== 'open') {
+    const approved = items.filter((it) => it.standing === 'approved');
+    return approved.length && !history.unaddressedPosted ? { kind: 'unaddressed', items: approved } : { kind: 'none' };
+  }
+  const limited = history.limitPosted ? [] : limitedItems(fb.items, history);
+  if (items.length === 0 && limited.length === 0) return { kind: 'none' };
   const last = fb.lastActivityAt ? Date.parse(fb.lastActivityAt) : 0;
   const ready = last + quietMinutes * 60_000;
   if (Number.isFinite(ready) && nowMs < ready) return { kind: 'wait', until: new Date(ready).toISOString() };
-  return { kind: 'start', items };
+  return items.length ? { kind: 'start', items } : { kind: 'limit', items: limited };
 }
 
 /** The link that identifies what a comment is about: the newest reply not yet taken, else the item itself. */
@@ -143,15 +190,19 @@ export function itemLinkKey(it: FeedbackItem, taken: TakenMap): string {
 }
 
 const KIND_LABEL: Record<FeedbackItem['kind'], string> = { thread: 'a comment thread', review: 'a review summary', conversation: 'a comment in the conversation' };
+const AUTOMATED_PHRASE = `an automated reviewer's suggestion that no person has approved`;
 const quote = (text: string): string => text.trim().split('\n').map((l) => `> ${l}`).join('\n');
 
 /** The ticket comment for one approved item (Map §9). Carries a `Link:` line the next cycle checks. */
 export function itemComment(ticket: Ticket, it: FeedbackItem, taken: TakenMap): string {
+  const automated = it.standing === 'automated';
   const where = it.path ? ` on \`${it.path}${typeof it.line === 'number' ? `:${it.line}` : ''}\`` : '';
   const seen = taken.get(it.id);
   const fresh = it.approvingReplies.filter((r) => !seen || !seen.has(r.url));
   const author = it.author ? `@${it.author}` : 'a deleted account';
-  const approver = it.approvedBy.some((a) => a.toLowerCase() === (it.author ?? '').toLowerCase())
+  const approver = automated
+    ? AUTOMATED_PHRASE
+    : it.approvedBy.some((a) => a.toLowerCase() === (it.author ?? '').toLowerCase())
     ? `${author} is a person assigned to the project, so this is approved as written`
     : `approved by ${it.approvedBy.map((a) => `@${a}`).join(', ')}`;
   const lines = [
@@ -164,7 +215,12 @@ export function itemComment(ticket: Ticket, it: FeedbackItem, taken: TakenMap): 
   return lines.join('\n');
 }
 
-const hasLink = (comments: Comment[], url: string): boolean => comments.some((c) => (c.body ?? '').split('\n').some((l) => l.trim() === `Link: ${url}`));
+const hasLink = (comments: Comment[], url: string, approvedAfterAutomated = false): boolean => comments.some((c) => {
+  const body = c.body ?? '';
+  // The comment an item got as automated carries the same link as its approved one; only an approved comment counts.
+  if (approvedAfterAutomated && body.includes(AUTOMATED_PHRASE)) return false;
+  return body.split('\n').some((l) => l.trim() === `Link: ${url}`);
+});
 
 export interface RoundContext {
   tracker: Pick<Tracker, 'postComment' | 'postEvent' | 'updateTicket' | 'commentsForTickets'>;
@@ -181,6 +237,8 @@ export interface RoundContext {
   moved: RunnerEvent[];
   unaddressed: RunnerEvent[];
   statusChanges: StatusChange[];
+  /** CREW-4846: `feedback_limit` events. */
+  limit?: RunnerEvent[];
 }
 
 export interface RoundSummary { started: string[]; completed: string[]; unaddressed: string[]; waiting: string[] }
@@ -190,6 +248,13 @@ async function moveToBuilding(c: RoundContext, ticket: Ticket, mode: WorkMode, r
   patch[c.contract.columns.assignee] = mode === 'hybrid' ? (c.devSeat ?? null) : null;
   await c.tracker.updateTicket(ticket.id, patch, ticket.updated_at);
   await c.tracker.postEvent(ticket.id, `Pull request feedback round ${round} moved ${displayKey(ticket)} back to ${c.contract.statuses.building} for the dev lane.`, c.seat, ROUND_MOVED_EVENT, { round });
+}
+
+/** The once-per-ticket comment saying automated remarks now need a person's approval (Map v2 §9). */
+async function postLimitNotice(c: RoundContext, ticket: Ticket, tag: string): Promise<void> {
+  await c.tracker.postComment(ticket.id,
+    `The limit of ${MAX_AUTOMATED_ROUNDS} feedback rounds taken from an automated reviewer's remarks was reached on the pull request for ${tag}. The remarks still waiting need a qualifying person's approval on the pull request (a thumbs-up or an agreeing reply) before a round takes them.`, c.seat);
+  await c.tracker.postEvent(ticket.id, `Posted the automated feedback round limit on ${tag}.`, c.seat, LIMIT_EVENT, { limit: MAX_AUTOMATED_ROUNDS });
 }
 
 /**
@@ -204,7 +269,7 @@ export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Pr
     if (mode === 'manual') continue;
     const tag = displayKey(t);
     try {
-      const history = roundHistory(t.id, c.rounds, c.moved, c.unaddressed, c.statusChanges);
+      const history = roundHistory(t.id, c.rounds, c.moved, c.unaddressed, c.statusChanges, c.limit ?? []);
       // A round recorded but never moved: finish it, post nothing.
       if (history.unmoved && fb.pull === 'open') {
         if (c.dryRun) { c.emit.emit(`would finish moving ${tag} for feedback round ${history.unmoved.round}`, { ticket: t.issue_id }); continue; }
@@ -216,7 +281,7 @@ export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Pr
       const d = decideRound(fb, history, c.nowMs, c.quietMinutes);
       if (d.kind === 'none') continue;
       if (d.kind === 'wait') { out.waiting.push(tag); continue; }
-      if (c.dryRun) { c.emit.emit(`would ${d.kind === 'start' ? 'start a feedback round' : 'list unaddressed feedback'} on ${tag} (${d.items.length} item(s))`, { ticket: t.issue_id }); continue; }
+      if (c.dryRun) { c.emit.emit(`would ${d.kind === 'start' ? 'start a feedback round' : d.kind === 'limit' ? 'post the automated feedback limit' : 'list unaddressed feedback'} on ${tag} (${d.items.length} item(s))`, { ticket: t.issue_id }); continue; }
 
       if (d.kind === 'unaddressed') {
         const lines = d.items.map((it) => `- ${it.author ? `@${it.author}` : 'a deleted account'}${it.path ? ` on \`${it.path}\`` : ''}: ${it.url}`);
@@ -227,19 +292,20 @@ export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Pr
         out.unaddressed.push(tag);
         continue;
       }
+      if (d.kind === 'limit') { await postLimitNotice(c, t, tag); continue; }
 
       const round = String(c.nowMs);
       const existing = await c.tracker.commentsForTickets([t.id]);
       for (const it of d.items) {
-        if (hasLink(existing, itemLinkKey(it, history.taken))) continue;
+        if (hasLink(existing, itemLinkKey(it, history.taken), history.automatedOnly.has(it.id) && it.standing === 'approved')) continue;
         await c.tracker.postComment(t.id, itemComment(t, it, history.taken), c.seat);
       }
       await c.tracker.postEvent(t.id, `Pull request feedback round ${round} took ${d.items.length} item(s).`, c.seat, ROUND_EVENT, {
         round,
         items: d.items.map((it): TakenItem => ({
-          id: it.id, replies: it.approvingReplies.map((r) => r.url),
+          id: it.id, replies: it.approvingReplies.map((r) => r.url), ...(it.standing === 'automated' ? { automated: true } : {}),
           detail: {
-            kind: it.kind, url: it.url, author: it.author, approvedBy: it.approvedBy,
+            kind: it.kind, ...(it.standing === 'automated' ? { automated: true } : {}), url: it.url, author: it.author, approvedBy: it.approvedBy,
             ...(it.path ? { path: it.path } : {}), ...(typeof it.line === 'number' ? { line: it.line } : {}),
             body: it.body, approvingReplies: it.approvingReplies.map((r) => ({ author: r.author, body: r.body })),
           },
@@ -247,6 +313,8 @@ export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Pr
       });
       await moveToBuilding(c, t, mode, round);
       out.started.push(tag);
+      // The limit may have kept some automated items out of this same round.
+      if (!history.limitPosted && limitedItems(fb.items, history).length > 0) await postLimitNotice(c, t, tag);
       c.emit.emit(`started a pull request feedback round (${d.items.length} item(s)); moved to ${c.contract.statuses.building}`, { ticket: t.issue_id });
     } catch (e) {
       c.emit.warn(`pull request feedback round for ${tag} did not finish: ${(e as Error).message}; the next cycle completes it`, { ticket: t.issue_id });
@@ -289,13 +357,13 @@ export async function runFeedbackCycle(i: FeedbackCycle): Promise<RoundSummary |
   });
   await i.report(result);
   if (result.read.length === 0) return undefined;
-  const [rounds, moved, unaddressed, statusChanges] = await Promise.all([
-    i.tracker.events(ROUND_EVENT), i.tracker.events(ROUND_MOVED_EVENT), i.tracker.events(UNADDRESSED_EVENT), i.tracker.statusChanges(),
+  const [rounds, moved, unaddressed, statusChanges, limit] = await Promise.all([
+    i.tracker.events(ROUND_EVENT), i.tracker.events(ROUND_MOVED_EVENT), i.tracker.events(UNADDRESSED_EVENT), i.tracker.statusChanges(), i.tracker.events(LIMIT_EVENT),
   ]);
   return runRounds({
     tracker: i.tracker, contract: i.contract, emit: i.emit, seat: i.seat, ...(i.devSeat ? { devSeat: i.devSeat } : {}),
     workModes, ...(i.dryRun ? { dryRun: true } : {}), nowMs: (i.now ?? Date.now)(),
     quietMinutes: i.repo.feedback?.quietMinutes ?? DEFAULT_FEEDBACK_QUIET_MINUTES,
-    rounds, moved, unaddressed, statusChanges,
+    rounds, moved, unaddressed, statusChanges, limit,
   }, result.read);
 }
