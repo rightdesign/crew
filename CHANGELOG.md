@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.198.0] — 2026-12-13
+
+- CREW-4847 The dev lane judges an automated reviewer's feedback items itself, declining with a posted reason or asking a person when it cannot decide, and the crew tells the ticket's Operator about each question.
+
 ## [0.197.0] — 2026-12-13
 
 - CREW-4853 A "Running a Pattern" skill (trigger `pattern`) runs a project's pattern as an epic and tickets after one approval, and can draft a new pattern from a description.
