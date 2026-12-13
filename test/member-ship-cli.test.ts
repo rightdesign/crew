@@ -7,6 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
+import { SECURITY_STDIN_ARGS } from './helpers/security-stub.ts';
 
 type Row = Record<string, any>;
 interface Tracker {
@@ -96,6 +97,7 @@ async function mockTracker(o: Tracker) {
 
 /** A file-backed stand-in for macOS `security`; on Linux, with no session bus, crew keeps keys in files itself. */
 const SECURITY = `#!/bin/sh
+${SECURITY_STDIN_ARGS}
 cmd="$1"; shift
 account=; service=; value=
 while [ $# -gt 0 ]; do

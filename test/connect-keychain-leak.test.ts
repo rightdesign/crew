@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { keysDir } from '../src/secret-store.ts';
+import { SECURITY_STDIN_ARGS } from './helpers/security-stub.ts';
 import { connectArgs, mockTracker, runConnect, tempShip, type Run, type Ship } from './helpers/connect-cli.ts';
 
 const KEY = 'sk_secret4505';
@@ -45,7 +46,7 @@ test('a refused second write, under another spelling of the address, reports a f
     const ship = osShip(m.url);
     // The first write succeeds, every later one is refused.
     const mark = join(ship.dir, 'stored');
-    const security = `[ "$1" = add-generic-password ] || exit 44\n[ -e "${mark}" ] && exit 1\n: > "${mark}"`;
+    const security = `${SECURITY_STDIN_ARGS}\n[ "$1" = add-generic-password ] || exit 44\n[ -e "${mark}" ] && exit 1\n: > "${mark}"`;
     const r = await runConnect(connectArgs('ws/issues', m.url, ['--sign-in']), ship, security);
     assertNoKey(r);
     assert.match(r.stderr + r.stdout, /could not replace the key stored for \S+\/ws — keychain unavailable/);

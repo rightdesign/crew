@@ -10,6 +10,7 @@ import {
   CHOICE_EXIT_CODE, CONNECT_EVENTS, choiceData, createEmitter, flagWizardAnswers, parseChoices, usesFlagAnswers,
 } from '../src/connect-json.ts';
 import type { WizardEnv } from '../src/connect-wizard.ts';
+import { SECURITY_STDIN_ARGS } from './helpers/security-stub.ts';
 
 const env = (over: Partial<WizardEnv> = {}): WizardEnv => ({
   hostname: 'brads-box', platform: 'macos', pathEnv: '/opt/bin:/usr/bin', nodePath: '/opt/node/bin/node',
@@ -181,6 +182,7 @@ function writeStoreStubs(stubs: string, dir: string, store: KeyStore): void {
     }
     : {
       security: `#!/bin/sh
+${SECURITY_STDIN_ARGS}
 case "$1" in
   find-generic-password) [ -f "${stash}" ] || exit 44; cat "${stash}" ;;
   add-generic-password) while [ $# -gt 0 ]; do [ "$1" = -w ] && { printf '%s' "$2" > "${stash}"; exit 0; }; shift; done; exit 1 ;;
