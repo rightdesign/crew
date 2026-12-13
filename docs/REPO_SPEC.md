@@ -718,14 +718,20 @@ neither way or both is no signal at all, never an approval. For a review
 summary or a general comment, which have no thread, a qualifying person
 approves with a reaction, or writes their own comment, which is an item of its
 own. **An item with no signal from a qualifying person is left alone for good:
-the crew sends no reminder and has no timeout, so an automated reviewer's
-remarks are never acted on until a person approves them.**
+the crew sends no reminder and has no timeout.** The one exception is an item
+written by an automated reviewer the repository has named in
+`feedback.autoReviewers` (see "Automated reviewers" below): that item has the
+standing `automated` and is taken into a round without anyone's approval. An
+automated reviewer the repository has not named is handled exactly as above, and
+its remarks are never acted on until a qualifying person approves them.
 
 **When a round starts.** Each cycle the crew checks the pull request of every
 `reviewing` ticket in a project that is not `manual`. A *round* starts when at
-least one approved item has not been handled and the pull request has had no new
+least one approved or automated item has not been handled and the pull request has had no new
 comment, reply, review or reaction for `feedback.quietMinutes` (default `10`),
-so several comments, or several approvals, become one round. Items approved
+so several comments, or several approvals, become one round. An `automated` item
+counts as approved for this purpose, so a reviewer's summary and its line
+comments, posted within seconds of each other, become one round. Items approved
 while a round is with a lane wait for the next one.
 
 **What a round does to the ticket.**
@@ -748,7 +754,8 @@ while a round is with a lane wait for the next one.
 item it reports one of: *change* (make it), *answer* (reply on the thread with an
 answer, or with its reasons for not changing something it judges wrong) or
 *nothing* (a remark that asks for nothing gets neither a change nor a reply).
-Approval makes an item the lane's business, not an order. Answers are posted to
+Approval makes an item the lane's business, not an order. For an `automated`
+item it may also report *ask* (see "Automated reviewers"). Answers are posted to
 GitHub when the lane finishes.
 
 **Changes go through QA before reaching the pull request.** If the round made
@@ -772,16 +779,98 @@ resolving stays with the reviewer.
 items outstanding, the crew acts on none of them and posts one comment on the
 ticket listing what was left unaddressed.
 
-**Settings.** Both live under `feedback:` in `.crew.yaml` (see the field
+**Settings.** All three live under `feedback:` in `.crew.yaml` (see the field
 reference): `feedback.enabled` (default `true`; `false` opts the repository out,
-and then no request is made to GitHub for its tickets) and
-`feedback.quietMinutes` (default `10`; `0` starts a round on the next cycle).
-`feedback.autoReviewers` (default empty) names automated reviewers whose items are `automated` instead of `waiting`. A round takes automated and approved items together, and needs no qualifying person. A pull request gets at most three rounds that took an automated item, counted from the ticket's `feedback_round` events; after the third, automated items are treated as `waiting`, and the ticket gets one comment (a `feedback_limit` event) saying so. Rounds of approved items only are never counted or limited. A merged or closed pull request lists only approved items nobody acted on, never untaken automated ones. For each automated item the dev lane does one of `change`, `answer` (a decline: a one-line reason the crew posts on the item's thread), `nothing` or `ask` (a question for a person, only for an item taken as automated; reported for an approved item it is refused like an unknown action). The crew posts the question signed and marked, records a `feedback_question_posted` event, comments on the ticket for its Operator with a link to the question (saying that somebody must be given a GitHub username and the project when nobody qualifies) and raises a `pr_feedback_question` ship-attention item. The rest of the round goes ahead; nothing is chased. A qualifying person answers on GitHub: a thumbs-up or agreeing reply approves the item for the next round, a thumbs-down or refusing reply declines it, and any other reply posted after the question is direction taken into the next round with its text (a reply of that kind on an item the crew did not ask about is no signal). The attention item closes when the item is settled or the pull request is merged or closed, and a merged or closed pull request lists a question nobody answered in the unaddressed comment. Anything else under `feedback:` is refused. There is no switch to turn on: the
+and then no request is made to GitHub for its tickets),
+`feedback.quietMinutes` (default `10`; `0` starts a round on the next cycle) and
+`feedback.autoReviewers` (default empty; see below). Anything else under
+`feedback:` is refused. There is no switch to turn on: the
 feature is live for a ticket when its repository hands work off for review
 (`release.mode: external` with a `reviewing` status), is hosted on GitHub, the
-workspace's Crew table has the `github_login` column, and at least one person
-qualifies for the ticket's project. GitHub is the only host covered; a GitLab
-merge request's feedback is not read.
+workspace's Crew table has the `github_login` column, and either at least one
+person qualifies for the ticket's project or the repository names an automated
+reviewer. GitHub is the only host covered; a GitLab merge request's feedback is
+not read.
+
+### Automated reviewers
+
+A repository can name the automated reviewers whose feedback the crew handles
+without a person approving each remark:
+
+```yaml
+feedback:
+  autoReviewers: [copilot-pull-request-reviewer]
+```
+
+The value is a list of GitHub account names, empty by default. Names are
+compared without regard to letter case, ignoring a leading `@` and a trailing
+`[bot]`. It is per repository because the trust is: another repository can leave
+the list empty and keep every remark behind a person's approval. Any automated
+reviewer that posts as its own account can be listed; Copilot's pull request
+reviewer is the example, and its account name is not confirmed against a live
+pull request, so check the author of its first review and list that name.
+
+**Standing.** An item written by a listed account (the first comment of a
+thread, a review summary or a conversation comment) has the standing
+`automated` when no qualifying person has signaled on it. Naming an account does
+not let it approve anything: it is still an outside author. A qualifying person
+outranks it either way:
+
+- a thumbs-down or refusing reply makes the item `declined`, and it is never
+  acted on;
+- a thumbs-up or agreeing reply makes it `approved`, as for any outside
+  author's item, and the reply's text is direction;
+- qualifying people who disagree hold it, the objection winning.
+
+**What the round does.** An `automated` item is posted on the ticket with a
+comment that says it is an automated reviewer's suggestion that no person has
+approved, and the `feedback_round` event marks it `automated`. The dev lane's
+brief says the same: the remark is a suggestion to weigh against the code and
+the project's own rules, not an instruction. For each one the lane reports:
+
+- `change`: the suggestion is right; it makes the change.
+- `answer`, used as a decline: the suggestion is wrong, does not apply or
+  conflicts with how the project does things. It makes no change and gives a
+  one-line reason, which the crew posts on the item's thread, so a person
+  reading the pull request later can see it was considered.
+- `nothing`: a remark that asks for nothing (a summary, praise) gets neither.
+- `ask`: the suggestion turns on something the lane cannot determine from the
+  code, the ticket or the project's documents, such as intended behavior or a
+  product choice. A suggestion it merely dislikes is declined, not asked about.
+
+**Asking.** The crew posts the lane's question on the item's thread, signed and
+marked, comments on the ticket for its Operator with a link to it, records a
+`feedback_question_posted` event and raises a `pr_feedback_question`
+ship-attention item. The item stands as waiting and the rest of the round goes
+ahead. The crew asks once and never chases. Any qualifying person (the
+Operator is told because someone must be, and is not the only one who may
+answer) answers on GitHub: a thumbs-up or agreeing reply approves the item for
+the next round, a thumbs-down or refusing reply declines it for good, and any
+other reply posted after the question is direction, taken into the next round
+with its text. That last case is the only one where a reply the keyword reading
+cannot classify counts, and only on an item the crew asked about. The attention
+item closes when the item is settled or the pull request is merged or closed.
+When nobody qualifies for the project the question has nobody to answer it, and
+the comment to the Operator says that somebody must be given a GitHub username
+and the project.
+
+**Limit.** A reviewer can review again after each push, so a pull request gets
+at most three rounds that took an `automated` item, counted from the ticket's
+`feedback_round` events. After the third, its automated items are treated as
+`waiting`: they need a qualifying person's approval, as for an unlisted
+reviewer. The crew says so once, in a comment on the ticket (a `feedback_limit`
+event). Rounds of approved items only are never counted or limited.
+
+**QA and the push.** An unattended round is no exception to the rule above: if
+it made commits they go through QA, and the branch the reviewer sees is what QA
+verified. After the push the crew replies on each item it changed something for,
+naming the commit, and does not resolve the thread.
+
+**Merged or closed.** Only approved items nobody acted on are listed as
+unaddressed; an `automated` item that was never taken is not, since nobody asked
+for it. A question nobody answered is listed.
+
+### Adopting pull request feedback
 
 **Adopting it.** For each person whose approval should count:
 
@@ -793,6 +882,26 @@ merge request's feedback is not read.
 Nothing else is switched on, and until someone is set up nobody qualifies and
 the crew does nothing. A person whose GitHub account is renamed needs their row
 edited. Two rows with the same username qualify neither, and the crew logs both.
+
+**Adopting unattended handling.** If you already run feedback rounds as above,
+turning it on for Copilot takes one line and one precaution:
+
+1. Add the reviewer's account to `feedback.autoReviewers` in the repository's
+   `.crew.yaml` (the example above). That is the whole switch; an empty or absent
+   list changes nothing.
+2. Give at least one person a GitHub username and the project (the two steps
+   above), so that a question the lane asks can be answered. Without that
+   the lane can still change or decline automated items, but nobody can answer
+   an `ask`.
+3. Set `minCrewVersion` to `0.194.0`, the release that added the key, in the same
+   change. A ship on an older crew refuses a file with a key it does not know;
+   `feedback` is not one of the groups an older crew may ignore (see "A contract
+   written for a newer crew"), so with `minCrewVersion` set that ship skips the
+   repository with a message that it needs a newer crew, instead of calling the
+   key a typo. Upgrade the ships before the repository adopts the key, since
+   crews older than `minCrewVersion` itself still refuse the file.
+   Rounds that take automated items need `0.196.0` and the lane's judgment
+   `0.198.0`, so a ship older than `0.196.0` reads the list but acts on nothing in it.
 
 The credential the ship holds for GitHub (the same one used to push and find
 pull requests) must also be able to read and comment on the repository's pull
