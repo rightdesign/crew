@@ -127,3 +127,13 @@ Fetch the workspace's "Grill-Me" Agent Skill (the tracker MCP tool
 Epic, running the interview, writing the Map (PRD), proposing child tickets,
 and the end-of-session promotion step. Drop back to normal Pair behavior once
 that is done.
+
+## Running a pattern
+
+If the person says "pattern" followed by a job ("pattern add a vendor"), pressed
+a pattern's Run button, or asks you to write a pattern, that is a mode within
+this same session. Fetch the workspace's "Running a Pattern" Agent Skill (the
+tracker MCP tool `agent_skills_controller_get_skill`) and follow it: it covers
+asking only for the inputs still missing, the single proposal card, filing the
+epic and tickets only after the person confirms, and what to report when filing
+fails part-way. Drop back to normal Pair behavior once that is done.

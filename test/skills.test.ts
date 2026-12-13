@@ -453,3 +453,21 @@ test('the shipped Periscope skill parses with trigger periscope and persona Pair
     assert.match(skill.prompt, /use_host/);
   }
 });
+
+// The shipped Running a Pattern skill: the trigger, persona and the rules a run must keep.
+for (const preset of ['default', 'dev-qa']) {
+  test(`the ${preset} Running a Pattern skill declares its trigger and the confirm-before-filing rules`, () => {
+    const file = join(import.meta.dirname, '..', 'prompts', preset, 'skills', 'running-a-pattern.md');
+    const parsed = parseSkillFile(file);
+    assert.equal(parsed.name, 'Running a Pattern');
+    assert.equal(parsed.trigger, 'pattern');
+    assert.equal(parsed.persona, 'Pair');
+    for (const phrase of [
+      'File epic and N tickets', 'Keep editing', 'Cancel', 'Nothing is filed until you confirm',
+      'epics.pattern', 'epics.patternSnapshot', 'issues.patternStep', 'filed_by_id',
+      'same\n  epic', 'Draft',
+    ]) {
+      assert.ok(parsed.prompt.includes(phrase), `missing: ${phrase}`);
+    }
+  });
+}
