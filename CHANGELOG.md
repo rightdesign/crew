@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.197.0] — 2026-12-13
+
+- CREW-4853 A "Running a Pattern" skill (trigger `pattern`) runs a project's pattern as an epic and tickets after one approval, and can draft a new pattern from a description.
+- CREW-4855 A lane's brief carries the pattern its epic is a run of: background, inputs, the step order with the ticket's step marked, and that step's instructions.
+
 ## [0.196.0] — 2026-12-13
 
 - CREW-4846 A feedback round takes the items of a repository's named automated reviewers without waiting for approval, at most three such rounds per pull request.
