@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.199.0] — 2026-12-14
+
+- CREW-4859 A ship syncs the workspace's personas and skills itself when crew's own files change, instead of waiting for `crew agents sync`; `autoSyncAgents: false` turns it off.
+
 ## [0.198.1] — 2026-12-13
 
 - CREW-4848 The documentation describes unattended handling of named automated reviewers' pull request feedback, including how to turn it on for Copilot.
