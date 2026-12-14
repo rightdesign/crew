@@ -32,6 +32,7 @@ import { planFootprintsFor, readFootprintEvents, type FootprintEvents } from './
 import { footprintDigestSection, footprintOf, type FootprintPlan } from './footprint.ts';
 import { checkCrewFloor } from './crew-floor.ts';
 import { checkTrackerInterface, readForRoute } from './tracker-interface-read.ts';
+import { repairAgentRows } from './agents-auto-sync.ts';
 import { repairInterfaceMapping, repairRepoList, repairRows } from './self-repair.ts';
 import { refreshRepoRows } from './repo-refresh.ts';
 import { diskFullStop } from './sandbox-hygiene.ts';
@@ -143,6 +144,8 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   ]);
   // CREW-4038: crew's own bookkeeping, repaired before anything is decided from it.
   if (!o.dryRun) await repairRows({ route, ship, state, emit, crewRows, ships });
+  // CREW-4859: crew's own persona and skill files, when the workspace is behind them.
+  if (!o.dryRun) await repairAgentRows({ route, ship, state, emit });
   // CREW-4260: settings changed on a Repos row take effect from this cycle on.
   const repoRows = await refreshRepoRows({ route, stateDir: ship.stateDir, columns: tracker.contract.repos, fetchRows: () => tracker.repoRowsForMap() });
   if (!o.dryRun && repoRows) await repairRepoList({ route, ship, state, emit }, repoRows);

@@ -565,6 +565,28 @@ export class State {
     };
   }
 
+  /**
+   * What the last automatic persona and skill sync saw, per route (CREW-4859):
+   * the signature of crew's own prompt files and the crew version that checked.
+   */
+  agentSync() {
+    type Entry = { signature: string; version: string | null };
+    const file = '.agent-sync.json';
+    return {
+      previous: (): Record<string, Entry> => {
+        try {
+          const parsed: unknown = JSON.parse(readFileSync(this.path(file), 'utf8'));
+          return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, Entry>) : {};
+        } catch {
+          return {};
+        }
+      },
+      persist: (next: Record<string, Entry>): void => {
+        writeFileSync(this.path(file), JSON.stringify(next));
+      },
+    };
+  }
+
   /** Failed repairs, item key -> the occurrence that was tried (CREW-4038), so none is tried twice. */
   repairFailures() {
     const file = '.self-repair-failed.json';

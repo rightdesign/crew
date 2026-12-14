@@ -381,6 +381,12 @@ are left alone, and a row a workspace admin edited by hand is reported
 `diverged` rather than overwritten. `crew skills sync my-workspace/
 my-product` does the skills half alone, if you only touched `skills/`.
 
+You rarely need to run either by hand after the first time: a ship syncs the
+files itself, without `--force`, in the cycle after they change (for example
+when crew updates itself to a release that adds a skill), as long as its key
+is a workspace admin's. Set `autoSyncAgents: false` on the ship or a route to
+turn that off; see Personas and skills in `docs/commands.md`.
+
 The persona and skill rows belong to a **workspace admin**; running a ship does
 not. Write access to the tracker's project is enough. A member's `crew connect`
 or `crew agents sync` links this ship's seats (and the release seat) to the

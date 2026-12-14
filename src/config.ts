@@ -466,6 +466,8 @@ export interface Route {
    * the marking off for this route.
    */
   assistedRoles?: RoleName[];
+  /** CREW-4859: false stops this route's automatic persona and skill sync (`crew agents sync` still works). Absent = the ship's setting. */
+  autoSyncAgents?: boolean;
 }
 
 /** The roles that count as the crew having worked a ticket. */
@@ -641,6 +643,8 @@ export interface Ship {
   mapTokenBudget: number;
   /** Consecutive runs of one ticket that push and hand off nothing before the ticket is bounced to a person. Default 3 (CREW-3014). */
   noopRunRepeats?: number;
+  /** CREW-4859: false stops the automatic persona and skill sync on every route of this ship. A route's own setting wins. Absent = on. */
+  autoSyncAgents?: boolean;
   /**
    * Where keys live (CREW-2785): `auto` (the OS secret service when one is
    * reachable, else files under `<stateDir>/keys`), `os`, or `file`.
@@ -737,12 +741,12 @@ const SHIP_KEYS = new Set([
   'name', 'platform', 'agent', 'toolchains', 'toolchain', 'pair', 'shell', 'extraPath', 'useNvm', 'nvmSh',
   'stateDir', 'logFile', 'userAgent', 'baseUrl', 'apiKey', 'maxConcurrentAgents', 'roleConcurrency', 'streamRetentionDays', 'eventsRotateBytes', 'stateMaxBytes',
   'reposBasePath', 'relayHost', 'relayPort', 'relayHttpPort', 'relayPublicDomain', 'passengerImage', 'cloneScheme', 'forges',
-  'previewHost', 'relayPreviews', 'maxPeriscopes', 'periscopeIdleMinutes', 'intelStartupSeconds', 'mapTokenBudget', 'noopRunRepeats', 'secretStore', 'env', 'runner', 'sandbox',
+  'previewHost', 'relayPreviews', 'maxPeriscopes', 'periscopeIdleMinutes', 'intelStartupSeconds', 'mapTokenBudget', 'noopRunRepeats', 'autoSyncAgents', 'secretStore', 'env', 'runner', 'sandbox',
 ]);
 const ROUTE_KEYS = new Set([
   'route', 'enabled', 'area', 'dir', 'repos', 'reposBasePath', 'worktreePrefix', 'weight',
   'baseUrl', 'apiKey', 'apiKeyFile', 'apiKeyVar',
-  'hooks', 'labels', 'release', 'branch', 'contract', 'resolved', 'promptSet', 'hostPassengers', 'hostPeriscopes', 'toolchain', 'maxRunMinutes', 'assistedRoles',
+  'hooks', 'labels', 'release', 'branch', 'contract', 'resolved', 'promptSet', 'hostPassengers', 'hostPeriscopes', 'toolchain', 'maxRunMinutes', 'assistedRoles', 'autoSyncAgents',
 ]);
 /** What an object-shaped `repos:` entry may say, on top of the bare dir string form. */
 /** A route repo's `worktreeName`, validated like `worktrees.name` in a repo's own `.crew.yaml`. */
@@ -1384,6 +1388,7 @@ export function loadConfig(crewHome: string, configFile?: string, opts: LoadConf
       intelStartupSeconds,
       mapTokenBudget,
       ...(noopRunRepeats !== undefined ? { noopRunRepeats } : {}),
+      ...(typeof shipRaw.autoSyncAgents === 'boolean' ? { autoSyncAgents: shipRaw.autoSyncAgents } : {}),
       secretStore,
       env: parseShipEnv(shipRaw.env),
     },
@@ -1621,6 +1626,7 @@ function parseOneRoute(
     ...(toolchain !== undefined ? { toolchain } : {}),
     ...(maxRunMinutes !== undefined ? { maxRunMinutes } : {}),
     ...(assistedRoles !== undefined ? { assistedRoles } : {}),
+    ...(typeof c?.autoSyncAgents === 'boolean' ? { autoSyncAgents: c.autoSyncAgents } : {}),
     promptsDir: resolvePromptsDir(c?.promptSet ? String(c.promptSet) : undefined, crewHome, base),
     weight,
     baseUrl: String(c?.baseUrl ?? raw.ship?.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, ''),

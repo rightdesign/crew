@@ -122,6 +122,8 @@ export interface RepairSpec {
   failureItem?: (e: unknown) => ShipAttentionItem | undefined;
   /** Other connect steps the failure's item also covers. */
   covers?: string[];
+  /** True when the run found nothing to change: no repair is recorded (CREW-4859). */
+  quiet?: () => boolean;
 }
 
 /** Runs one repair, at most once per occurrence. True when the condition was repaired. */
@@ -141,6 +143,7 @@ export async function attemptRepair(o: RepairContext, spec: RepairSpec): Promise
     return false;
   }
   settleCondition(o.state, route, spec.condition);
+  if (spec.quiet?.()) return false;
   recordRepair(o, { route, what: spec.what, cause: spec.cause });
   return true;
 }
