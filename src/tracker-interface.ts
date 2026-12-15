@@ -180,6 +180,7 @@ export const FIELD_ENTRIES: readonly FieldEntry[] = [
   f('issues', 'cacheReadTokens', 'columns.cacheReadTokens', 'cache_read_tokens', 'number', 'Cache read tokens', 'Without it per-ticket token spend is not kept.', opt),
   f('issues', 'cacheWriteTokens', 'columns.cacheWriteTokens', 'cache_write_tokens', 'number', 'Cache write tokens', 'Without it per-ticket token spend is not kept.', opt),
   f('issues', 'costUsd', 'columns.costUsd', 'cost_usd', 'number', 'Cost (USD)', 'Without it per-ticket spend is not kept.', opt),
+  f('issues', 'labels', 'columns.labels', 'labels', 'any', 'Labels', 'Without it every ticket follows the route default for pull request review.', opt),
   f('issues', 'crewAssisted', 'columns.crewAssisted', 'crew_assisted', 'boolean', 'Crew assisted', 'Without it tickets the crew worked are not marked.', opt),
   f('issues', 'description', 'columns.description', 'description', 'text', 'Description', 'Without it the platform cannot tell its own setup tickets from a first ticket, and cannot write one.', opt),
   f('issues', 'needsPlanning', 'columns.needsPlanning', 'needs_planning', 'boolean', 'Needs planning', 'Without it the platform counts every ticket in a demand status as plannable, including ones a person still owes scoping.', opt),

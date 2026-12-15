@@ -69,6 +69,7 @@
  * ISSUE-763).
  */
 
+import { closeReviewForRoute, qaReviewStates, reviewBrief, stillWaiting, type ReviewState } from './pr-review.ts';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -797,6 +798,13 @@ async function applyRouteDecision(o: RunOnePassOptions, ctx: RoleAgentContext, d
   }
   // CREW-3255: a pull request a person opened is linked on the ticket.
   await discoverForRoute(o.route, o.ship, decision.tickets, emit);
+  // CREW-4875: pull requests the review step opened are closed once the ticket is released or called off.
+  if (o.route.prReview) {
+    await closeReviewForRoute(
+      o.route.prReview, new Tracker(o.route, o.ship), o.route.resolved?.seats.qa ?? o.route.resolved?.seats.dev,
+      o.ship.forges, o.ship.stateDir, (m) => emit.warn(m, { step: 'review' }),
+    );
+  }
   // CREW-4266: a committed style guide copy that is behind gets one ticket.
   await fileCopyTicketsForRoute(o.route, o.ship, emit);
   // CREW-4265: which app settings each repository's file overrides.
@@ -1426,7 +1434,19 @@ async function runRoleAgentLocked(
       const contract = decision.selectionInput.contract ?? DEFAULT_CONTRACT;
       // A Repos row made after `crew connect` is not in the resolved map yet (CREW-2885).
       await refreshUnknownRepos({ route, stateDir: ship.stateDir, fetchRows: () => tracker.repoRowsForMap(), tickets: candidates });
-      const runnable = await skipUnrunnable(candidates, ctx);
+      let runnable = await skipUnrunnable(candidates, ctx);
+      // CREW-4875: QA is not offered a ticket whose review was requested and is still inside its wait.
+      let reviewStates = new Map<string, ReviewState>();
+      if (role === 'qa' && route.prReview) {
+        reviewStates = await qaReviewStates({
+          settings: route.prReview, contract, events: (type) => tracker.events(type), forges: ship.forges, stateDir: ship.stateDir,
+        }, runnable);
+        const waiting = runnable.filter((t) => stillWaiting(reviewStates.get(t.id) ?? null));
+        if (waiting.length) {
+          emit.emit(`QA waits for the pull request review of ${namesOf(waiting.map((t) => t.id), candidates)} (up to ${route.prReview.waitMinutes} min)`, { step: 'select', role });
+          runnable = runnable.filter((t) => !waiting.includes(t));
+        }
+      }
       const result = await resolveTopCandidate(
         tracker, runnable, seat, claimStatuses(role, contract).approved, claimStatuses(role, contract).building,
         (t) => dirForRepo(route, t.repo_id) !== null,
@@ -1489,8 +1509,11 @@ async function runRoleAgentLocked(
       const feedbackBrief = role !== 'qa' && runTicket.status === contract.statuses.building
         ? await openRoundFor(tracker, runTicket).then((r) => (r ? feedbackRoundBrief(runTicket, r) : null)).catch(() => null)
         : null;
+      const rs = reviewStates.get(result.ticket.id) ?? null;
+      const reviewBriefText = role === 'qa' && route.prReview && rs ? reviewBrief(rs, route.prReview.waitMinutes) : null;
       writeDigest({ route, ship, state: ctx.state, emit }, decision, role, ship.stateDir, runId, {
         ticket: result.ticket,
+        reviewBrief: reviewBriefText,
         inFlight: (id) => ctx.state.ticketInFlight(id),
         mapBrief,
         patternBrief,

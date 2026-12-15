@@ -67,6 +67,7 @@ An app that implements this interface declares a mapping from each role below to
 | `issues.cacheReadTokens` | `cache_read_tokens` | a number field | no | Without it per-ticket token spend is not kept. |
 | `issues.cacheWriteTokens` | `cache_write_tokens` | a number field | no | Without it per-ticket token spend is not kept. |
 | `issues.costUsd` | `cost_usd` | a number field | no | Without it per-ticket spend is not kept. |
+| `issues.labels` | `labels` | any column | no | Without it every ticket follows the route default for pull request review. |
 | `issues.crewAssisted` | `crew_assisted` | a boolean field | no | Without it tickets the crew worked are not marked. |
 | `issues.description` | `description` | a text field | no | Without it the platform cannot tell its own setup tickets from a first ticket, and cannot write one. |
 | `issues.needsPlanning` | `needs_planning` | a boolean field | no | Without it the platform counts every ticket in a demand status as plannable, including ones a person still owes scoping. |

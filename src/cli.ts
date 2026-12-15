@@ -129,6 +129,7 @@ import { startLaunchdDaemon } from './launchd-start.ts';
 import { probeDaemonUnit, readDaemonStamp, daemonLineText, daemonKnownDead, reloadRequestText, daemonProblem, type DaemonLiveness } from './daemon-liveness.ts';
 import { Tracker, type Ticket, displayKey, referenceKeys } from './tracker.ts';
 import { discoverForRoute, linkDoctorLines } from './pr-links.ts';
+import { reviewDoctorLines } from './pr-review.ts';
 import { copyRepoConfig, copyRepoId, fileCopyTicketsForRoute, writeStyleGuideCopy } from './style-guide-copy.ts';
 import { recordOverriddenSettings } from './repo-settings-overridden.ts';
 import { reportStartFailure, clearStartFailure, fallbackStateDir, unreadyRemedy, type UnreadyRoute } from './daemon-start-failure.ts';
@@ -8821,6 +8822,9 @@ switch (command) {
           const have = await tracker.linkColumns();
           const lines = linkDoctorLines(have, reposOf(route).map((t) => ({ name: t.name, host: t.forgeHost })), cfg.ship.forges, cfg.ship.stateDir);
           R.line(`${lines.join('\n')}\n`);
+          // CREW-4875: the pull request review step, for a route that turned it on.
+          const review = reviewDoctorLines(route.prReview, reposOf(route).map((t) => ({ name: t.name, host: t.forgeHost })), have.prUrl, have.labels === true, cfg.ship.forges, cfg.ship.stateDir);
+          if (review.length) R.line(`${review.join('\n')}\n`);
         }
         // CREW-1811: informational only — without the column the tracker has no
         // public intake form and nothing to guard against.

@@ -448,6 +448,8 @@ export interface OwnRun {
   patternBrief?: string | null;
   /** CREW-4682: the pull request feedback round the ticket is carrying, listed for a building seat; absent when it has none. */
   feedbackBrief?: string | null;
+  /** CREW-4875: the automated review of the head QA is testing, marked untrusted; absent when the step is off for the ticket. */
+  reviewBrief?: string | null;
 }
 
 /** Drops every ticket another live run on this ship holds; the run's own ticket stays. */
@@ -463,7 +465,8 @@ export function ownRunBanner(own: OwnRun): string {
   const block = acceptanceChecklistBlock(acceptanceLines(own.ticket.description));
   const withBlock = block ? `${banner}\n\n\`\`\`\n${block}\n\`\`\`` : banner;
   const withRound = own.feedbackBrief ? `${withBlock}\n\n${own.feedbackBrief}` : withBlock;
-  const withMap = own.mapBrief ? `${withRound}\n\n${own.mapBrief}` : withRound;
+  const withReview = own.reviewBrief ? `${withRound}\n\n${own.reviewBrief}` : withRound;
+  const withMap = own.mapBrief ? `${withReview}\n\n${own.mapBrief}` : withReview;
   return own.patternBrief ? `${withMap}\n\n${own.patternBrief}` : withMap;
 }
 

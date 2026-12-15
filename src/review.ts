@@ -199,7 +199,9 @@ export async function runReview(r: ReviewRun, verified: ReviewItem[], reviewing:
     const handoff: ReviewHandoff = { ticket, pushedAs, head };
     // A ticket that already carries a PR reference was handed off before (the
     // tracker write after the push failed): do not open a second one.
-    const existing = r.columns.prRef ? columnValue(ticket, r.contract.columns.prRef) : '';
+    // CREW-4875: a pull request the review-at-hand-off step already opened counts too.
+    const existing = (r.columns.prRef ? columnValue(ticket, r.contract.columns.prRef) : '') ||
+      (r.columns.prUrl ? columnValue(ticket, r.contract.columns.prUrl) : '');
     if (existing) {
       handoff.prRef = existing;
     } else {

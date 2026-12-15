@@ -140,6 +140,19 @@ routes:
     # lane worked it. Defaults to [dev, qa]; [] turns the marking off for this
     # route. Ignored on a workspace whose Issues table lacks the column.
     # assistedRoles: [dev, qa]
+    # Opt-in pull request review before QA (CREW-4875); off when absent. A draft
+    # pull request is opened at hand-off, `reviewers` are requested (`copilot`, or
+    # GitHub logins; [] only opens and reads), QA waits up to `waitMinutes` for the
+    # review and reads it as untrusted text, and the pull request is closed after
+    # the release. `default` is all|none; the ticket labels override it, and the
+    # opt-out label wins. Needs a forge token (`crew forge`) with pull request write
+    # access. See docs/REPO_SPEC.md, "Pull request review before QA".
+    # prReview:
+    #   default: none
+    #   optInLabel: pr-review
+    #   optOutLabel: no-pr-review
+    #   reviewers: [copilot]
+    #   waitMinutes: 10
     # What a host must be to build a repo lives in THAT repo's own .crew.yaml
     # (any | unix | macos | linux | windows) — never here. A route can span
     # repos with different needs; the ship refuses a route only when it can

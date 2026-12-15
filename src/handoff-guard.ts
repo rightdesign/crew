@@ -54,6 +54,9 @@ import { sandboxOriginFor } from './agent.ts';
 import { branchWebUrl } from './forges.ts';
 import { pushedEventExtra } from './footprint-run.ts';
 import { settleRound } from './feedback-answer.ts';
+import { reviewAtHandoff } from './pr-review.ts';
+import { pushedBranchForTicket } from './ticket-branch.ts';
+import { runScript, resolveShell } from './shell.ts';
 
 /** A marker so a bounce is recognisable in the comment history. */
 export const HANDOFF_BOUNCED_MARKER = calloutHeader('WARNING', 'Hand-off Bounced');
@@ -858,6 +861,10 @@ export async function guardRunHandoff(
       })),
       ...(origin ? { origin } : {}),
     });
+    // CREW-4875: the opt-in review step. Never throws, never changes the outcome.
+    if (outcome.kind === 'pushed' && outcome.sha && (role === 'dev' || role === 'design')) {
+      await reviewAfterPush(route, ship, tracker, t, target, cfg, seatId, outcome.sha, !!origin, log);
+    }
     if (origin) {
       // The run's worktree and branch were in the deleted sandbox: nothing here to retire or drop.
     } else if (outcome.kind === 'pushed' || outcome.kind === 'answered') await retireRunWorktree(tracker, target.dir, cfg, t, role, seatId, ship.name, log, dropIntel);
@@ -874,6 +881,33 @@ export async function guardRunHandoff(
   } catch (e) {
     log.warn(`could not check the hand-off: ${describeGuardError(e, checkoutDir)}`, { step: 'handoff' });
     return null;
+  }
+}
+
+/** CREW-4875: opens the draft pull request and requests the review for a ticket the route selected. */
+async function reviewAfterPush(
+  route: Route, ship: Ship, tracker: Tracker, ticket: Ticket, target: { dir: string; name: string; remote?: string; forgeHost?: string },
+  cfg: EffectiveRepoConfig, seatId: string, sha: string, sandboxed: boolean, log: HandoffLog,
+): Promise<void> {
+  if (!route.prReview) return;
+  try {
+    const fresh = await tracker.ticket(ticket.id);
+    const cols = await tracker.linkColumns();
+    const res = await reviewAtHandoff({
+      settings: route.prReview, contract: tracker.contract, ticket: fresh, hasPrUrlColumn: cols.prUrl, writer: tracker, seatId,
+      forges: ship.forges, stateDir: ship.stateDir,
+      host: target.forgeHost ?? (ticket.repo_id ? route.resolved?.repoForgeHosts?.[ticket.repo_id] : undefined),
+      remote: target.remote ?? (ticket.repo_id ? route.resolved?.repoRemotes?.[ticket.repo_id] : undefined),
+      branch: pushedBranchForTicket(cfg, fresh), base: cfg.branch.base, sha,
+      title: `${displayKey(fresh)}: ${fresh.title ?? ''}`.trim(),
+      ...(cfg.hooks.pr && !sandboxed ? { runPrHook: async (env: Record<string, string>) => {
+        const r = await runScript(cfg.hooks.pr!, { cwd: target.dir, env, shell: resolveShell(cfg.shell ?? ship.shell) });
+        return { code: r.code, output: r.output };
+      } } : {}),
+    });
+    if (res.kind === 'done') log.emit(`${displayKey(fresh)}: pull request review ${res.prUrl ?? 'skipped'}${res.notes.length ? ` (${res.notes.length} note${res.notes.length === 1 ? '' : 's'})` : ''}`, { ticket: ticket.issue_id, step: 'review' });
+  } catch (e) {
+    log.warn(`${displayKey(ticket)}: pull request review step failed: ${(e as Error).message}`, { ticket: ticket.issue_id, step: 'review' });
   }
 }
 

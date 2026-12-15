@@ -21,6 +21,7 @@
  * behaviour, on its face.
  */
 
+import { parseReviewSettings, type PrReviewSettings } from './pr-review.ts';
 import { parseRowCells, type RepoRowCells } from './repo-row-settings.ts';
 import type { RunnerKind, SandboxConfig } from './runner.ts';
 import { readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -329,6 +330,8 @@ export interface Route {
   apiKeyVar?: string;
   hooks: { test?: string; build?: string; deploy?: string; notify?: string };
   labels: { test?: string; build?: string; deploy?: string };
+  /** CREW-4875: the opt-in pull request review step; undefined (off) when the route does not name it. */
+  prReview?: PrReviewSettings;
   /**
    * Release settings the SHIP declares for a repo that has no `.crew.yaml`.
    * Every field undefined when nothing was declared — a synthesised default
@@ -746,7 +749,7 @@ const SHIP_KEYS = new Set([
 const ROUTE_KEYS = new Set([
   'route', 'enabled', 'area', 'dir', 'repos', 'reposBasePath', 'worktreePrefix', 'weight',
   'baseUrl', 'apiKey', 'apiKeyFile', 'apiKeyVar',
-  'hooks', 'labels', 'release', 'branch', 'contract', 'resolved', 'promptSet', 'hostPassengers', 'hostPeriscopes', 'toolchain', 'maxRunMinutes', 'assistedRoles', 'autoSyncAgents',
+  'hooks', 'labels', 'release', 'branch', 'contract', 'resolved', 'promptSet', 'hostPassengers', 'hostPeriscopes', 'toolchain', 'maxRunMinutes', 'assistedRoles', 'autoSyncAgents', 'prReview',
 ]);
 /** What an object-shaped `repos:` entry may say, on top of the bare dir string form. */
 /** A route repo's `worktreeName`, validated like `worktrees.name` in a repo's own `.crew.yaml`. */
@@ -1645,6 +1648,7 @@ function parseOneRoute(
     },
     release: parseReleaseOverride(c?.release, where, file),
     branch: parseBranchOverride(c?.branch, where, file),
+    ...(c?.prReview !== undefined ? (() => { const v = parseReviewSettings(c.prReview, (m) => new ConfigError(`${file}: ${where}.${m}`)); return v ? { prReview: v } : {}; })() : {}),
     hostPassengers: c?.hostPassengers === true,
     hostPeriscopes: c?.hostPeriscopes === true,
   };

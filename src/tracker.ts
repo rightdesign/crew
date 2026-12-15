@@ -1578,12 +1578,13 @@ export class Tracker {
    * Issues table carries. A table without them has not adopted the links and
    * crew writes around them, with no extra forge calls.
    */
-  async linkColumns(): Promise<{ branchUrl: boolean; prUrl: boolean; prRef: boolean }> {
+  async linkColumns(): Promise<{ branchUrl: boolean; prUrl: boolean; prRef: boolean; labels?: boolean }> {
     const fields = await this.columnNames(this.models.issues);
     return {
       branchUrl: fields.has(this.contract.columns.branchUrl),
       prUrl: fields.has(this.contract.columns.prUrl),
       prRef: fields.has(this.contract.columns.prRef),
+      labels: fields.has(this.contract.columns.labels),
     };
   }
 

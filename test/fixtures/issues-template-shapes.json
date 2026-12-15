@@ -8,6 +8,10 @@
    }
   },
   "issues": {
+   "labels": {
+    "computed": false,
+    "kind": "multichoice"
+   },
    "agent_runs": {
     "computed": false,
     "kind": "number"

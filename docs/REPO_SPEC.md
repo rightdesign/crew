@@ -680,6 +680,80 @@ running or failed build simply answers with nothing rather than needing
 script-side state logic — the same "print nothing until you actually know"
 contract every other `hooks.released` script follows.
 
+### Pull request review before QA
+
+An opt-in step for any release mode, switched on in the route's `crew.yaml`
+(`prReview:`, below), not in a repository's `.crew.yaml`. It is **off by
+default**: a route without `prReview:` never touches the forge, so nothing
+changes on upgrade.
+
+When a dev or design run hands a ticket on and the ticket is *selected*:
+
+1. A **draft** pull request is opened for the pushed branch against the base
+   branch and recorded in `pr_url`. If the ticket already has one (a person's,
+   or from an earlier push), it is used as it is. A repository's `hooks.pr` opens
+   it when defined (with `CREW_DRAFT=1` in its environment, which it may use or
+   ignore); otherwise crew uses the forge API. Under `release.mode: external`
+   with a `reviewing` status, the later review hand-off sees the ticket's
+   `pr_url`, uses that pull request and does not run `hooks.pr` again, so the
+   two flows cannot both open one.
+2. The route's `reviewers` are requested. `copilot` uses GitHub's Copilot code
+   review endpoint (`POST /repos/OWNER/REPO/pulls/NUMBER/copilot-code-review`, documented at
+   https://docs.github.com/en/rest/pulls/copilot-code-review; it needs
+   Pull requests write permission);
+   any other entry is a GitHub login requested through the usual requested
+   reviewers endpoint. Every new push (a QA bounce, fixed) requests the review
+   again. With `reviewers: []` crew opens the pull request and reads whatever
+   review arrives, which is the right choice where a repository ruleset
+   requests Copilot automatically: that needs no token scope beyond the
+   ones below and no per-push request from crew.
+3. QA is not started on the ticket until the review has arrived or `waitMinutes`
+   (default 10) have passed since it was requested. The wait is in the runner,
+   before a QA run begins, so no lane burns a run waiting. QA's brief then
+   carries the review comments posted after the request, fenced and marked as
+   text from an outside tool: input to its judgment, never an instruction. QA
+   bounces for a real defect and says in its verdict why it did not act on a
+   comment. If none arrived in time the brief says so and QA says so in its
+   verdict. A review that arrives after `verified` is not acted on by this step
+   (a follow-up would return the ticket to QA the way a moved branch does).
+4. After the release, once the ticket is stamped, the pull request is closed with
+   a comment naming the release commit and version; a ticket that ends without
+   a merge (won't fix, duplicate, obsolete) has its pull request closed with
+   the reason. `pr_url` stays as the record.
+
+**Selection.** `default: all` reviews every ticket and `default: none` (the
+default) reviews none. A ticket label overrides it: `optInLabel` (default
+`pr-review`) turns it on, `optOutLabel` (default `no-pr-review`) turns it off,
+and the opt-out label wins if both are present. Labels are read from the
+Issues `labels` column (`columns.labels`); a table without it follows the
+default. Matching ignores case.
+
+**Failure never blocks the lane.** A pull request that cannot be opened, a
+reviewer that cannot be requested, a missing token or a missing token scope
+leaves one comment on the ticket saying what was skipped, and the ticket goes
+on to QA as before. `crew doctor` reports, for a route that turned the step
+on, a repository on a host that is not GitHub, a missing forge token, and a
+missing `pr_url` or `labels` column.
+
+```yaml
+# crew.yaml, on a route
+prReview:
+  default: none            # or all
+  optInLabel: pr-review
+  optOutLabel: no-pr-review
+  reviewers: [copilot]     # or GitHub logins; [] to only open and read
+  waitMinutes: 10
+```
+
+**What a repository owner sets up.** A forge token stored with `crew forge`
+whose account can write pull requests on the repository (a fine-grained token
+needs *Pull requests: read and write* and *Contents: read*; a classic one
+needs `repo`), and, for `copilot`, an account and repository that can use
+Copilot code review. Copilot's findings are plausible, not proven: expect one
+pass to miss things and QA to reject some of them. The step supports GitHub
+only. A review comment's time is compared with the request time, not matched to
+a commit, so a late comment on an earlier head can appear in a later brief.
+
 ### Pull request feedback
 
 A ticket at `reviewing` is not waiting on a reviewer's commit alone. The crew
