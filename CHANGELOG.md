@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.200.1] — 2026-12-15
+
+- CREW-4880 Tickets filed by a Grill-Me session carry the Needs design flag, true only for new interface elements or significant changes to existing ones, so interface work from an Epic reaches the design lane.
+
 ## [0.200.0] — 2026-12-15
 
 - CREW-4875 A route can open a draft pull request per ticket at hand-off, have an automated reviewer (GitHub Copilot) review it before QA's verdict, and close it after the release, switched on by a route setting and ticket labels.
