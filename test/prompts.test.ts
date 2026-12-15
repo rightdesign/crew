@@ -277,3 +277,13 @@ for (const preset of ['default', 'dev-qa']) {
     assert.match(qa, /read the ticket's comments newer than this run's start/);
   });
 }
+
+test('the default Grill-Me skill sets needs_design; the dev-qa copy does not (CREW-4880)', () => {
+  const fileFor = (preset: string) => readFileSync(join(PROMPTS, preset, 'skills', 'grill-me.md'), 'utf8');
+  const withDesign = fileFor('default');
+  assert.match(withDesign, /`needs_design`/);
+  assert.match(withDesign, /Borderline\s+goes false/);
+  assert.match(withDesign, /say which tickets you flagged for design/);
+  assert.match(withDesign, /each has `needs_design` set/);
+  assert.doesNotMatch(fileFor('dev-qa'), /needs_design/);
+});

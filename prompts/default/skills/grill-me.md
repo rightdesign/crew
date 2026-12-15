@@ -137,7 +137,26 @@ Alongside the draft Map, propose the child Issues implied by the PRD:
   own.
 - If any ticket already has a matching `draft` Issue from a prior
   attempt on this same Epic that's still relevant, update it rather than
-  creating a duplicate.
+  creating a duplicate, and set its `needs_design` the same way.
+- `needs_design` → set it on every ticket you file, true or false, when
+  the Issues table has that field. These tickets are accepted at
+  promotion (§5) without passing through triage, so this is the only
+  point where the flag gets set, and a ticket left without it goes
+  straight to the dev seat. False is the default: set true only when the
+  ticket builds a new interface element (a screen, panel, dialog or widget
+  that does not exist yet) or makes a significant change to an existing one
+  (a redesign or layout change) whose look is not already settled by an
+  existing design. Agreeing in the interview on what a screen should do is
+  not a design of it. False when the ticket has no interface work (backend,
+  data model, API, migration, performance), only changes behaviour behind an
+  interface whose look stays as it is, or makes a small adjustment to an
+  existing screen (a label, a spacing fix, one more option in an existing
+  control). Borderline goes false. When a ticket mixes the two, prefer
+  splitting it so the interface part can be designed while the rest is
+  built, and wire the two together with `blocked_by`.
+
+When you present the breakdown, say which tickets you flagged for design
+so the starter can correct a flag before promotion.
 
 ## 5. Promotion — asked at the end of every session, including revisions
 
@@ -159,7 +178,9 @@ unfinished interview and is never activated.
   1. Check every `draft` Issue tied to this Epic that you intend to
      carry forward has `project_id` AND `repo_id` set. If any are
      missing, ask the starter for them now — don't promote a Map
-     whose tickets aren't ready for an engineer to accept.
+     whose tickets aren't ready for an engineer to accept. Check too
+     that each has `needs_design` set, where the table has that field,
+     and set any that are missing by the rule in §4.
   2. If a prior Map for this `epic_id` is currently `active`, set it to
      `status: superseded`.
   3. Set the new Map to `status: active`.

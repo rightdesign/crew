@@ -178,6 +178,15 @@ tracker.
   a canvas link alone is unavailable to harnesses without one (CREW-1526). A headless
   run is never given the claude.ai artifacts tool (CREW-4763), so an
   interaction-heavy comp is attached as one self-contained HTML file beside the PNG.
+- **Grill-Me sets the Needs design flag itself (CREW-4880).** Tickets a grill
+  session files are accepted at promotion without passing through triage, so
+  triage is not the only place the flag is set: left blank, a ticket goes to
+  the dev seat even when it is interface work. The default preset's Grill-Me
+  skill applies triage's bar (borderline goes false) and lists the flagged
+  tickets in the breakdown so the starter can correct one before promotion.
+  Agreeing in the interview on what a screen should do is not a design of it.
+  The dev-qa copy leaves the flag alone: that preset has no design lane, and a
+  ticket flagged true there would be picked up by no seat.
 
 ## The lane policy is a skill the briefs include (CREW-1534)
 
