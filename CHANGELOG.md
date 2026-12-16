@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.200.5] — 2026-12-16
+
+- A ship now returns a ticket held by another ship only when its own run's agent key made the hand-off; a write it cannot attribute is left alone (CREW-4923).
+- CREW-4923 A ship no longer bounces another ship's valid hand-off as its own stray hand-off.
+
 ## [0.200.4] — 2026-12-16
 
 - CREW-4903 crew doctor now lists a repository whose release test gate is failing.
