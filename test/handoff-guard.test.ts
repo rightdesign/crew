@@ -299,14 +299,50 @@ const stray = (f: ReturnType<typeof fixture>, h: ReturnType<typeof harness>, t: 
   checkout: () => ({ dir: f.dir, cfg: cfg(f.dir) }), log: h.log,
 });
 
-test('stray: a fixed ticket held by another ship goes back to in_progress, hold and assignee untouched', async () => {
+const handoff = (t: Ticket, apiKeyId: string | null, at = '2026-01-01T00:00:05Z') => ({
+  record_id: t.id, to: 'fixed', occurred_at: at, api_key_id: apiKeyId,
+  actor_kind: 'agent', actor_id: null, actor_name: null, actor_record_id: null,
+});
+
+/** A held-by-ship-B stray check by a run on ship-A writing with `key-A`, over the given status changes. */
+async function strayHeld(changes: (t: Ticket) => ReturnType<typeof handoff>[], extra: Record<string, unknown> = {}) {
   const f = fixture();
   sh(f.wt, 'push', '-q', '--set-upstream', 'origin', 'crew-9');
   const h = harness(ticket());
-  await guardStrayHandoffs(stray(f, h, ticket({ held_by_ship_id: 'ship-B' })));
+  const t = ticket({ held_by_ship_id: 'ship-B' });
+  h.w.statusChanges = async () => changes(t);
+  await guardStrayHandoffs({ ...stray(f, h, t), since: '2026-01-01T00:00:00Z', runKeyId: 'key-A', ...extra });
+  return h;
+}
+
+test('stray: a fixed ticket held by another ship, written by this run, goes back to in_progress, hold and assignee untouched', async () => {
+  const h = await strayHeld((t) => [handoff(t, 'key-A')]);
   assert.deepEqual(h.patches, [{ status: 'in_progress' }]);
   assert.ok(h.notes[0]!.includes(STRAY_HANDOFF_MARKER));
   assert.ok(h.warns.some((w) => /did not claim it/.test(w)));
+});
+
+test('stray: a hand-off another ship wrote is left alone before its runner records `pushed` (CREW-4923)', async () => {
+  const h = await strayHeld((t) => [handoff(t, 'key-B')]);
+  assert.deepEqual(h.patches, []);
+  assert.deepEqual(h.notes, []);
+});
+
+test('stray: the newest hand-off write decides, so a holder writing after this run is left alone (CREW-4923)', async () => {
+  const h = await strayHeld((t) => [handoff(t, 'key-B', '2026-01-01T00:00:09Z'), handoff(t, 'key-A')]);
+  assert.deepEqual(h.patches, []);
+});
+
+test('stray: a held ticket with no hand-off write since this run began is left alone (CREW-4923)', async () => {
+  const h = await strayHeld((t) => [handoff(t, 'key-A', '2025-12-31T23:59:55Z')]);
+  assert.deepEqual(h.patches, []);
+  assert.deepEqual(h.notes, []);
+});
+
+test('stray: a held ticket is left alone, with a warning, when the run key is unknown (CREW-4923)', async () => {
+  const h = await strayHeld((t) => [handoff(t, null)], { runKeyId: undefined });
+  assert.deepEqual(h.patches, []);
+  assert.ok(h.warns.some((w) => /cannot be told/.test(w)));
 });
 
 test('stray: an unheld fixed ticket with a pushed local branch gets its pushed event', async () => {

@@ -44,6 +44,16 @@ test('resolveSeatKey returns the stored agent key', async () => {
   assert.deepEqual(id, { kind: 'agent', apiKey: 'sk_agent_dev', agentId: 'agent-dev' });
 });
 
+test('resolveSeatKey returns the key id recorded at mint (CREW-4923)', async () => {
+  const store = memoryStore();
+  await mintMissingSeatKeys(route(), {
+    getStore: () => store,
+    fetchImpl: async () => new Response(JSON.stringify({ key: 'sk_agent_dev', id: 'key-1' }), { status: 201 }),
+  });
+  const id = await resolveSeatKey(route(), 'dev', () => store);
+  assert.equal(id.kind === 'agent' && id.keyId, 'key-1');
+});
+
 test('resolveSeatKey falls back to the ship key with a reason', async () => {
   const store = memoryStore();
   const id = await resolveSeatKey(route(), 'dev', () => store);

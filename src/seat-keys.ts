@@ -36,7 +36,7 @@ type SeatSession = StoredSession & { keyId?: string };
 
 export type SeatIdentity =
   /** The seat writes as its own agent principal. */
-  | { kind: 'agent'; apiKey: string; agentId: string }
+  | { kind: 'agent'; apiKey: string; agentId: string; /** The key's server id (CREW-4923), when it was recorded at mint. */ keyId?: string }
   /** No seat key: the seat writes with the ship key, and `reason` says why. */
   | { kind: 'ship'; apiKey: string; reason: string; storeError?: string };
 
@@ -117,8 +117,8 @@ export async function resolveSeatKey(
   const agentId = seatAgentId(route, role);
   if (!agentId) return ship('seat has no linked Agents row (run `crew agents sync`)');
   try {
-    const session = await getStore().get(hostFromUrl(route.baseUrl), slugFor(route, agentId));
-    if (session?.apiKey) return { kind: 'agent', apiKey: session.apiKey, agentId };
+    const session = (await getStore().get(hostFromUrl(route.baseUrl), slugFor(route, agentId))) as SeatSession | undefined;
+    if (session?.apiKey) return { kind: 'agent', apiKey: session.apiKey, agentId, ...(session.keyId ? { keyId: session.keyId } : {}) };
     return ship('no agent key stored for this seat (run `crew agents sync`)');
   } catch (e) {
     // CREW-2785: a store that cannot be read is not "no key stored" — the caller refuses the run.

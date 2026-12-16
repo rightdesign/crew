@@ -149,6 +149,8 @@ export interface StatusChange {
   actor_name: string | null;
   /** The Crew row the log resolved the actor to, when the table has an actor table. */
   actor_record_id: string | null;
+  /** The API key the write was made with (`metadata.api_key_id`); absent or null for a signed-in person's write. */
+  api_key_id?: string | null;
 }
 
 export interface Comment {
@@ -1494,7 +1496,7 @@ export class Tracker {
       if (!to || !at || !record) continue;
       out.push({
         record_id: record, to, occurred_at: at, actor_kind: str(r.actor_kind), actor_id: str(r.actor_id),
-        actor_name: str(r.actor_name), actor_record_id: str(r.actor_record_id),
+        actor_name: str(r.actor_name), actor_record_id: str(r.actor_record_id), api_key_id: str(meta.api_key_id),
       });
     }
     return out.sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));

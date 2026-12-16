@@ -676,7 +676,7 @@ test('statusChanges() reads status rows, preferring metadata.to over the label, 
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
     urls.push(String(input));
     return new Response(JSON.stringify([
-      { record_id: 'a', event_type: 'field_changed', field: 'status', to_value: 'Approved', metadata: { to: 'accepted' }, actor_kind: 'user', actor_id: 'u1', actor_name: 'Maria', actor_record_id: 'c1', occurred_at: '2026-11-01T00:00:00Z' },
+      { record_id: 'a', event_type: 'field_changed', field: 'status', to_value: 'Approved', metadata: { to: 'accepted', api_key_id: 'key-1' }, actor_kind: 'user', actor_id: 'u1', actor_name: 'Maria', actor_record_id: 'c1', occurred_at: '2026-11-01T00:00:00Z' },
       { record_id: 'a', event_type: 'field_changed', field: 'assignee_id', to_value: 'x', occurred_at: '2026-11-02T00:00:00Z' },
       { record_id: 'b', event_type: 'field_changed', field: 'status', to_value: 'Fixed', actor_kind: 'agent', occurred_at: '2026-11-03T00:00:00Z' },
     ]), { status: 200 });
@@ -685,6 +685,7 @@ test('statusChanges() reads status rows, preferring metadata.to over the label, 
   const rows = await tracker.statusChanges();
   assert.deepEqual(rows.map((r) => [r.record_id, r.to, r.actor_kind, r.actor_record_id]), [['b', 'Fixed', 'agent', null], ['a', 'accepted', 'user', 'c1']]);
   assert.match(decodeURIComponent(urls[0]!), /"columnName":"field","operator":"EQ","value":"status"/);
+  assert.deepEqual(rows.map((r) => r.api_key_id), [null, 'key-1']);
 
   const warns: string[] = [];
   tracker.onReadFailure = (m) => warns.push(m);

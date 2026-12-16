@@ -45,7 +45,7 @@ import { rowSettingsFor, repoTargetFor, routeSlug, type Route, type Ship, type R
 import { replayPendingHandoffs } from './pending-handoff.ts';
 import { ticketHolderShipId } from './ship-affinity.ts';
 import { loadRepoConfig, resolveRepoConfig } from './repo-config.ts';
-import { displayKey, type Comment, type RunnerEvent, type Ticket, type Tracker } from './tracker.ts';
+import { displayKey, type Comment, type RunnerEvent, type StatusChange, type Ticket, type Tracker } from './tracker.ts';
 import { finishRunWorktree, dropEmptyRunBranch } from './run-worktree.ts';
 import { removeIntelDir } from './intel.ts';
 import { calloutHeader } from './callout.ts';
@@ -53,6 +53,7 @@ import { restoreVerifiedIfUnchanged } from './build-failure.ts';
 import { sandboxOriginFor } from './agent.ts';
 import { branchWebUrl } from './forges.ts';
 import { pushedEventExtra } from './footprint-run.ts';
+import { resolveSeatKey } from './seat-keys.ts';
 import { settleRound } from './feedback-answer.ts';
 import { reviewAtHandoff } from './pr-review.ts';
 import { pushedBranchForTicket } from './ticket-branch.ts';
@@ -447,6 +448,8 @@ export interface HandoffWriter {
   events?(type: string): Promise<RunnerEvent[]>;
   /** Comment reader (CREW-2600); absent in a writer that cannot read it, which then skips the acceptance check. */
   comments?(limit?: number): Promise<Comment[]>;
+  /** Status changes from the event log (CREW-4923); absent in a writer that cannot read it. */
+  statusChanges?(limit?: number): Promise<StatusChange[]>;
 }
 
 export interface HandoffLog {
@@ -990,6 +993,13 @@ export interface StrayGuardInput {
   candidates: Ticket[];
   seatId: string;
   role: string;
+  /** When this run began (ISO). */
+  since?: string;
+  /**
+   * The server id of the API key this run's session wrote with (CREW-4923): the seat's own key, which differs
+   * per ship. Absent when the seat writes with the ship key or the id was never recorded.
+   */
+  runKeyId?: string;
   /** This ship's Ships row id (`null`: no hold column, so holds cannot be compared). */
   myShipId: string | null;
   shipName?: string;
@@ -1005,9 +1015,12 @@ export interface StrayGuardInput {
  * event was written and two ships built the same bounce.
  *
  * For each other ticket handed off during the run:
- *   - held by a DIFFERENT ship: that ship's own hand-off clears its hold, so
- *     this is a stray write. Return it to `in_progress` (assignee and hold are
- *     left as they were) with a note.
+ *   - held by a DIFFERENT ship: a stray write only when the event log says THIS
+ *     run's key made the newest move to the hand-off status since it began
+ *     (CREW-4923). Return it to `in_progress` (assignee and hold are left as
+ *     they were) with a note. The holder's own hand-off sets `fixed` while it
+ *     still holds the ticket, so the hold alone proves nothing: written by
+ *     another key, or not attributable, it is left alone.
  *   - not held by another ship and a branch for it exists in this checkout:
  *     verify the push exactly like the claimed ticket's.
  *   - otherwise (nothing to inspect here — most likely another ship's honest
@@ -1024,6 +1037,13 @@ export async function guardStrayHandoffs(i: StrayGuardInput): Promise<void> {
     try {
       const holder = i.myShipId ? ticketHolderShipId(t, i.contract) : null;
       if (holder && holder !== i.myShipId) {
+        const writer = await handoffWriteBy(i, t);
+        if (writer !== 'this-run') {
+          i.log.warn(writer === 'other'
+            ? `${displayKey(t)} was not handed off by this run — left alone`
+            : `${displayKey(t)} is held by another ship and its hand-off cannot be told from this run's — left alone`, at);
+          continue;
+        }
         const said = await deliverNote(i, t.id,
           `${STRAY_HANDOFF_MARKER}\n\n**Hand-off bounced: this ticket is held by another ship.**\n\n${i.shipName ? `${i.shipName}'s ` : 'A '}${i.role} run set it to \`${st.handoff}\` without having claimed it. Set back to \`${st.building}\`; the holding ship's own hand-off is the one that counts.`,
           'bounced', at);
@@ -1062,6 +1082,22 @@ export async function guardStrayHandoffs(i: StrayGuardInput): Promise<void> {
   }
 }
 
+/**
+ * Who made the newest move of `t` to the hand-off status since the run began. `'other'` covers no such move at
+ * all; `'unknown'` is a run key or a write that carries no id to compare.
+ */
+async function handoffWriteBy(i: StrayGuardInput, t: Ticket): Promise<'this-run' | 'other' | 'unknown'> {
+  if (!i.writer.statusChanges || !i.since || !i.runKeyId) return 'unknown';
+  const from = Date.parse(i.since);
+  const changes = await i.writer.statusChanges().catch(() => [] as StatusChange[]);
+  const [newest] = changes
+    .filter((c) => c.record_id === t.id && c.to === i.contract.statuses.handoff && Date.parse(c.occurred_at) >= from)
+    .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
+  if (!newest) return 'other';
+  if (!newest.api_key_id) return 'unknown';
+  return newest.api_key_id === i.runKeyId ? 'this-run' : 'other';
+}
+
 async function guardRunStrays(
   route: Route, ship: Ship, tracker: Tracker, role: RoleName, workingId: string, since: string, log: HandoffLog,
 ): Promise<void> {
@@ -1071,8 +1107,10 @@ async function guardRunStrays(
     const affinity = await tracker.claimAffinity();
     const candidates = await tracker.handedOffSince(since, workingId);
     if (candidates.length === 0) return;
+    const identity = await resolveSeatKey(route, role);
     await guardStrayHandoffs({
-      writer: tracker, contract: tracker.contract, candidates, seatId, role,
+      writer: tracker, contract: tracker.contract, candidates, seatId, role, since,
+      ...(identity.kind === 'agent' && identity.keyId ? { runKeyId: identity.keyId } : {}),
       myShipId: affinity?.shipId ?? null, shipName: ship.name,
       checkout: (t) => { const r = repoConfigFor(route, t); return r ? { dir: r.target.dir, cfg: r.cfg } : null; },
       log,
