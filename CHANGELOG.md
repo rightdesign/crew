@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.200.2] — 2026-12-16
+
+- CREW-4899 The test and build gate failure alerts name the repository and no longer suggest a bare crew doctor that a multi-route ship refuses.
+- CREW-4900 crew doctor no longer warns that several ships may release a local or integrate repository; it notes it, and warns only when the board has no Locks table.
+
 ## [0.200.1] — 2026-12-15
 
 - CREW-4880 Tickets filed by a Grill-Me session carry the Needs design flag, true only for new interface elements or significant changes to existing ones, so interface work from an Epic reaches the design lane.
