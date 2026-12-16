@@ -245,3 +245,19 @@ export function unworkedProjectFindings(o: {
       remedy: { action: 'none' as const, route: o.route, detail: `add ${p.name ?? p.id} to a seat's Projects, or clear a seat's Projects to let it work every project` },
     }));
 }
+
+/**
+ * CREW-4903: the release test gate is red for a repository on this ship, read from the failure count
+ * the release phase keeps (`noteTestGateFailed`). An attention item, so the gate-red alert on the
+ * board and `crew doctor` agree. Only the test gate keeps such a record; a red build gate is not shown.
+ */
+export function testGateRedFinding(route: string, repo: string, failure: { sha: string; count: number } | null): DoctorProblem | null {
+  if (!failure) return null;
+  const times = failure.count === 1 ? 'once' : `${failure.count} cycles running`;
+  return {
+    severity: 'attention', kind: 'test_gate_red', route, repo,
+    message: `${route}/${repo}: the release test gate failed ${times} on ${failure.sha.slice(0, 8)}, so verified tickets are merged locally but not shipped`,
+    remedy: { action: 'none', route, repo, detail: 'fix the failing test on the base branch (the gate re-runs each release cycle and clears itself once it passes)' },
+    blocks: { scope: 'route', route, repo },
+  };
+}

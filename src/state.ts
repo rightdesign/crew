@@ -357,6 +357,12 @@ export class State {
         return next;
       },
       clearTestGateFailed: (): void => { rmSync(this.path(gateFailed), { force: true }); },
+      /** The head the test gate is currently red on and how many cycles running; null when the last run passed (CREW-4903). */
+      testGateFailure: (): { sha: string; count: number } | null => {
+        const [sha, n] = (read(gateFailed) ?? '').trim().split(' ');
+        const count = Number.parseInt(n ?? '', 10);
+        return sha && count > 0 ? { sha, count } : null;
+      },
       /**
        * Consecutive unisolated failures of one capped batch (CREW-4215). A different batch
        * restarts the count.

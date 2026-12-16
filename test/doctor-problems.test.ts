@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import { remedyHint } from '../src/remedy.ts';
 import assert from 'node:assert/strict';
-import { repoFindings, attentionProblems } from '../src/doctor-problems.ts';
+import { repoFindings, attentionProblems, testGateRedFinding } from '../src/doctor-problems.ts';
 
 const ok = { message: 'base main: level with origin', failed: false, skipRest: false };
 const base = { route: 'r', repo: 'app', dir: '/x/app', notes: [] as string[], base: ok, hooks: {}, onPath: () => true };
@@ -71,4 +71,13 @@ test('CREW-3275: one Docker blocker with the remedy, only when needed and down; 
   assert.deepEqual(attentionProblems([item], [f]), []);
   assert.equal(attentionProblems([item], []).length, 1);
   assert.match(remedyHint(deadTunnelFindings([{ workspaceId: 'w', pid: 7 }], false)[0]!.remedy), /crew passengers/);
+});
+
+test('a red test gate is an attention item naming the repo, head and count; none when it passed', () => {
+  assert.equal(testGateRedFinding('r', 'app', null), null);
+  const p = testGateRedFinding('r', 'app', { sha: 'abcdef1234567', count: 3 })!;
+  assert.equal(p.severity, 'attention');
+  assert.equal(p.kind, 'test_gate_red');
+  assert.equal(p.repo, 'app');
+  assert.match(p.message, /3 cycles running on abcdef12/);
 });

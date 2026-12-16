@@ -169,6 +169,7 @@ Conditions that do not stop a seat or a release (sweeps, heartbeats, comments an
 | `seat_missing` | `pick_seat` | `seat`, or `release` for the release seat |
 | `stale_bundle` | `none` | `ship` |
 | `style_guide_build_failed` | `none` | |
+| `test_gate_red` | `none`; the release test gate failed on the same head, shown until a run passes | `route` (repo) |
 | `tracker_unreachable` | `sign_in` for a refused key (401), else `none` | `route` |
 | `tunnel_dead` | `none` | |
 | `tunnel_rejected` | `none` | |

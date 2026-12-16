@@ -373,3 +373,12 @@ test('CREW-4216: a ticket lock naming another live pid is never reclaimed', () =
   assert.equal(s.reclaimLeakedTicketLock('t2', () => false, 0), false);
   assert.equal(s.ticketInFlight('t2'), true);
 });
+
+test('testGateFailure reads the count the gate keeps, and is null once cleared (CREW-4903)', () => {
+  const rel = fresh().release('r/app');
+  assert.equal(rel.testGateFailure(), null);
+  rel.noteTestGateFailed('abc123'); rel.noteTestGateFailed('abc123');
+  assert.deepEqual(rel.testGateFailure(), { sha: 'abc123', count: 2 });
+  rel.clearTestGateFailed();
+  assert.equal(rel.testGateFailure(), null);
+});

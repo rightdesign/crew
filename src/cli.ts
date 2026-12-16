@@ -20,7 +20,7 @@ import { periscopesForStatus, portListening, urlPort, writePeriscopeSidecar, rem
 import { openPreviewTunnel, stopRecordedTunnel, type PreviewRelay } from './periscope-relay.ts';
 import { SHELLS, shellFor, shellInitScript } from './shell-init.ts';
 import { dockerGate } from './passengers-cycle.ts';
-import { finishProblem, noProjectsFinding, unworkedProjectFindings, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, styleGuideProblems, type DoctorProblem } from './doctor-problems.ts';
+import { finishProblem, noProjectsFinding, unworkedProjectFindings, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, styleGuideProblems, testGateRedFinding, type DoctorProblem } from './doctor-problems.ts';
 import { sandboxHookGaps, imageHasBinary, imageStoreProblem } from './sandbox-hooks.ts';
 import {
   planSandbox, shipSandboxRef, SHIP_SANDBOX_KEY, readBridgeBundle, readWarmFiles, type WarmFiles, readSandboxState, sandboxImageFor, sandboxBuildTick, sandboxImageStatus, spawnBuildRunner, engineHasImage, engineRemoveImage,
@@ -8482,6 +8482,10 @@ switch (command) {
       }
       for (const message of roleCapWarnings(cfg.ship)) problems.push({ severity: 'note', kind: 'role_cap_above_ship_cap', message, remedy: { action: 'none' } });
       problems.push(...styleGuideProblems(route.route, styleGuideFailures(styleGuideRoot(cfg.ship.stateDir, route.route))));
+      for (const t of reposOf(route)) {
+        const g = testGateRedFinding(route.route, t.name, new State(cfg.ship.stateDir).release(releaseLockScope(route.route, t.name)).testGateFailure());
+        if (g) problems.push(g);
+      }
       // CREW-3117: a bundled persona image that failed to upload is a warning, not a failure.
       for (const f of routeAvatarFailures(cfg.ship.stateDir, route.route)) problems.push({ severity: 'note', kind: 'persona_avatar_upload_failed', route: route.route, message: `${f.role} persona avatar failed to upload: ${f.detail}`, remedy: { action: 'none', route: route.route, role: f.role, detail: 'run `crew agents sync` again' } });
       if (daemonLiveness) {
@@ -8724,6 +8728,11 @@ switch (command) {
     // otherwise invisible, and reads as though it were in use.
     for (const p of styleGuideProblems(route.route, styleGuideFailures(styleGuideRoot(cfg.ship.stateDir, route.route)))) {
       R.line(`style guide:       WARN ${p.message}\n`);
+    }
+
+    for (const t of reposOf(route)) {
+      const g = testGateRedFinding(route.route, t.name, new State(cfg.ship.stateDir).release(releaseLockScope(route.route, t.name)).testGateFailure());
+      if (g) R.line(`release gate:     WARN ${withHint(g.message, g.remedy)}\n`);
     }
 
     R.repoNames = reposOf(route).map((t) => t.name);
