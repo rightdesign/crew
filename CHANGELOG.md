@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.200.3] — 2026-12-16
+
+- CREW-4902 A release lock lost while the deploy hook is running is now reported when the hook ends, so the operator knows two deploys may have overlapped.
+
 ## [0.200.2] — 2026-12-16
 
 - CREW-4899 The test and build gate failure alerts name the repository and no longer suggest a bare crew doctor that a multi-route ship refuses.
