@@ -2464,6 +2464,15 @@ async function mergeAndReleaseBody(
         o.emit.warn('deploy failed with what looks like a transient dependency-resolution glitch, not a real failure — retrying once');
         r = await hook(o, 'deploy');
       }
+      // CREW-4902: nothing watches the lock while the hook runs (the board
+      // lease is renewed by a timer in this process, so a ship that sleeps or
+      // stalls past the TTL can lose it). Killing a deploy half-way is worse
+      // than finishing it, so the hook is left to end and the loss is reported.
+      if (o.stillHoldsLock && !(await o.stillHoldsLock())) {
+        o.emit.error(
+          'release lock lost during deploy — another ship may have taken the lock and deployed the same target at the same time; check the target before the next release',
+        );
+      }
       if (r && r.code !== 0) {
         o.emit.error(
           `deploy FAILED (exit ${r.code}) — the target may be partially deployed` +

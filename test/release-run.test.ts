@@ -1339,6 +1339,25 @@ hooks:
   assert.ok(!execFileSync('git', ['--git-dir', bare, 'log', '--format=%s', 'main'], { encoding: 'utf8' }).includes('Release v'));
 });
 
+test('a board lock lost while the deploy hook runs is reported once the hook ends (CREW-4902)', async () => {
+  const bare = bareRemote();
+  const { dir, repo } = projectWithRemote(`version: 1
+hooks:
+  test: exit 0
+  build: exit 0
+  deploy: touch DEPLOYED
+`, bare);
+  // Held for the two checks before the deploy, lost by the time the hook ends.
+  let asked = 0;
+  const out = await runRelease({
+    cwd: dir, repo, contract: DEFAULT_CONTRACT, tickets: [T('ISSUE-7')], emit: emitter(), dryRun: false,
+    stillHoldsLock: async () => ++asked <= 2,
+  });
+  assert.equal(asked, 3);
+  assert.equal(out.deployed, true);
+  assert.ok(lines.some((l) => /release lock lost during deploy/.test(l)));
+});
+
 test('origin moving mid-release discards the release before the deploy: nothing deployed, no tag, primary untouched (CREW-1383)', async () => {
   const bare = bareRemote();
   const { dir, repo } = projectWithRemote(`version: 1
