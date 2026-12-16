@@ -152,7 +152,7 @@ import { applySignInKey } from './connect-sign-in.ts';
 import { probeSeatWrites, seatCannotWriteMessage, SEAT_NO_WRITE_REMEDY, probeSeatReads, describeSeatForbidden, describeSeatTables, isForbiddenError, seatForbiddenItem, seatForbiddenRepoLine, SEAT_FORBIDDEN_KEY, SEAT_NO_READ_REMEDY } from './seat-read-probe.ts';
 import { StaleWriteError } from '@tablation/client';
 import { releaseLockScope, type CreatingLockResult } from './board-lock.ts';
-import { releaserFor, nonReleaserNote, missingReleaserWarning } from './release-ship.ts';
+import { releaserFor, nonReleaserNote, sharedReleaseFinding } from './release-ship.ts';
 import { validateContract, DEFAULT_CONTRACT, resolveContract, EVENT_LOG_STATUS_UNTRACKED } from './contract.ts';
 import { OVERRIDE_IGNORED_MESSAGE, UNDECLARED_MESSAGE, readForRoute, interfaceReport } from './tracker-interface-read.ts';
 import { versionLabel } from './tracker-interface.ts';
@@ -8764,13 +8764,18 @@ switch (command) {
       R.line(dh.text);
       if (dh.failed) process.exitCode = 1;
       if (dh.skipRest) continue;
-      // Who releases this repo (CREW-1384): the named ship, or a warning when
-      // a locally-released repo names none and several ships could race.
+      // Who releases this repo (CREW-1384): the named ship. With none named,
+      // several ships releasing it is supported (CREW-4899): a NOTE, or a
+      // WARNING only when the board has no Locks table to keep them apart.
       if (config.release.ship) {
         R.line(`                   release.ship ${config.release.ship}${config.release.ship === cfg.ship.name ? ' (this ship)' : ''}\n`);
       } else {
-        const warn = missingReleaserWarning(r.name, config.release, (await tracker?.shipRows().catch(() => [])) ?? []);
-        if (warn) R.line(`                   WARNING ${warn}\n`);
+        let lockRow: 'present' | 'absent' | 'unknown' = 'unknown';
+        if (tracker) {
+          try { lockRow = (await tracker.lockState(releaseLockScope(route.route, r.name))) === undefined ? 'absent' : 'present'; } catch { /* unread: say nothing about it */ }
+        }
+        const found = sharedReleaseFinding(r.name, config.release, (await tracker?.shipRows().catch(() => [])) ?? [], lockRow);
+        if (found) R.line(`                   ${found.severity} ${found.text}\n`);
       }
       // CREW-3470: can the crew read this repository's CI runs? Only for a provider it can query.
       if (isQueryableCiProvider(config.release.ci.provider) && (config.release.mode === 'ci_auto' || config.release.mode === 'ci_manual')) {
