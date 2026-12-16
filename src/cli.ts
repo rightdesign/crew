@@ -538,7 +538,7 @@ function usage(problem?: string, requested = false): never {
   crew credential get|store|erase   git credential helper answering from ship.forges (git runs it; not for hand use)
   crew whoami [route] [--json]   the signed-in identity, key role, operator Crew row and credential source per route
   crew reload                    make the running daemon re-read crew.yaml (--now: restart it immediately)
-  crew doctor [route] [--fix] [--offline] [--verbose] [--json]   preflight: findings first, then a verdict; --verbose lists every check; --fix enables clean routes and offers crew install;
+  crew doctor [route] [--fix] [--offline] [--verbose] [--json]   preflight (name the route on a ship with several: a bare crew doctor exits 2 there); findings first, then a verdict; --verbose lists every check; --fix enables clean routes and offers crew install;
                                  --offline skips push probes; --json prints push-auth and tool checks only
   crew selftest [route] [--toolchain NAME] [--json]   launch each toolchain as a run would and prove it reaches the tracker
   crew toolchains login <name> [--json]               how to sign a toolchain in again (prints, runs nothing)

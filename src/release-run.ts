@@ -1687,6 +1687,34 @@ export interface BatchDeferral {
   window?: string;
 }
 
+/**
+ * The alert for a red test or build gate (CREW-4899). It names the repository
+ * (a route serves several), says whether the base itself is red rather than a
+ * verified branch, quotes the first line of what failed, and suggests nothing
+ * that a multi-route ship refuses: a bare `crew doctor` names no route.
+ */
+export function gateRedAlert(
+  o: Pick<ReleaseRunOptions, 'scope' | 'repo'>,
+  what: 'test gate FAILED' | 'build failed',
+  baseRed: boolean | undefined,
+  unfixedGate: 'test' | 'build' | undefined,
+  output: string,
+): string {
+  const gate = what.startsWith('test') ? 'test' : 'build';
+  const base = o.repo.branch.base;
+  const first = failureSummary(output, 1).trim().split('\n')[0]?.slice(0, 200);
+  const where = o.scope ? `${o.scope}: ` : '';
+  // An earlier test-gate isolation can leave baseRed set when the build gate fails, so the build gate claims a red base only when it was isolated itself.
+  const red = unfixedGate === gate || (gate === 'test' && baseRed === true);
+  const head = `${where}${what} — not deploying; the target stays on the previous release${first ? ` (${first})` : ''}`;
+  return withFix(
+    head,
+    red
+      ? `\`${base}\` fails its ${gate} hook with nothing merged, so no verified branch is at fault: fix it on \`${base}\`, or run the ${gate} hook in the release checkout`
+      : `fix the failing ${gate === 'test' ? 'tests' : 'build'} on the verified branch, or run the ${gate} hook in the release checkout`,
+  );
+}
+
 /** The `crew doctor` line for the isolation bound and loop guard (CREW-2777). */
 export function selfRepairLine(maxCandidates: number | undefined): string {
   const cap = maxCandidates ?? DEFAULT_ISOLATE_MAX_CANDIDATES;
@@ -2282,7 +2310,7 @@ async function mergeAndReleaseBody(
       else if (out) return out;
     }
     if (r && r.code !== 0) {
-      o.emit.error(withFix('test gate FAILED — not deploying; the target stays on the previous release', '`crew doctor`, then fix the failing tests on the branch'));
+      o.emit.error(gateRedAlert(o, 'test gate FAILED', baseRed, unfixedGate, r.output));
       // Before the sha is read: the failure is keyed to the composition that
       // was tested, which must not include a version commit that is gone.
       if (parallelGates) dropVersionCommit();
@@ -2315,7 +2343,7 @@ async function mergeAndReleaseBody(
       else if (out) return out;
     }
     if (r && r.code !== 0) {
-      o.emit.error(withFix('build failed — not deploying', '`crew doctor`, then run the repo\'s build hook in the release checkout'));
+      o.emit.error(gateRedAlert(o, 'build failed', baseRed, unfixedGate, r.output));
       dropVersionCommit();
       return { merged, conflicts, unbuildable, version, deployed: false, stopped: 'build failed', decision, hookFailure: hookFailure(o, 'build', r.output), ...(isolation ? { isolation } : {}), ...(baseRed ? { baseRed } : {}), ...(unfixedGate ? { unfixedGate } : {}) };
     }

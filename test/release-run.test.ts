@@ -2141,3 +2141,17 @@ test('a primary checkout the release cannot refresh is flagged base_stale, and t
   assert.deepEqual(raised, ['base_stale:app']);
   assert.doesNotMatch(out.stopped ?? '', /behind/);
 });
+
+test('the red gate alert names the repository, blames the base when it is red, and suggests no bare crew doctor (CREW-4899)', async () => {
+  const { gateRedAlert } = await import('../src/release-run.ts');
+  const { repo } = project(LOCAL);
+  const opts = { scope: 'issues/issues/crew-macos', repo };
+  const onBase = gateRedAlert(opts, 'test gate FAILED', true, undefined, 'FAIL suite one\n');
+  assert.match(onBase, /^issues\/issues\/crew-macos: test gate FAILED/);
+  assert.match(onBase, /FAIL suite one/);
+  assert.match(onBase, /nothing merged, so no verified branch is at fault/);
+  assert.doesNotMatch(onBase, /`crew doctor`/);
+  const onBranch = gateRedAlert(opts, 'build failed', false, undefined, 'boom\n');
+  assert.match(onBranch, /on the verified branch/);
+  assert.doesNotMatch(onBranch, /crew doctor/);
+});

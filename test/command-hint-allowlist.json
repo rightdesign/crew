@@ -29,7 +29,7 @@
   "src/projects-cmd.ts": {"why": "The command's own output or usage errors, read only in a terminal", "hints": {"crew projects": 1}},
   "src/provision.ts": {"why": "The command's own output or usage errors, read only in a terminal", "hints": {"crew connect": 1, "crew agents": 1}},
   "src/relay-probe.ts": {"why": "Periscope, passenger and relay messages: not a seat or a release", "hints": {"crew connect": 1, "crew status": 1, "crew passengers": 1}},
-  "src/release-run.ts": {"why": "The deploy retry hint, kept as written for the log and notify hook; a ship-fault stop also raises release_stopped", "hints": {"crew deploy": 3, "crew doctor": 3}},
+  "src/release-run.ts": {"why": "The deploy retry hint, kept as written for the log and notify hook; a ship-fault stop also raises release_stopped", "hints": {"crew deploy": 3, "crew doctor": 1}},
   "src/release.ts": {"why": "Log line for a condition that raises tickets_unplaceable", "hints": {"crew connect": 1}},
   "src/remedy.ts": {"why": "Terminal hint derived from `remedy`, or a `remedy.detail` shown only after the message by the command line", "hints": {"crew connect": 1, "crew install": 1}},
   "src/repo-refresh.ts": {"why": "Terminal hint derived from `remedy`, or a `remedy.detail` shown only after the message by the command line", "hints": {"crew repos": 1}},
