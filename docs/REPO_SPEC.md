@@ -726,14 +726,34 @@ default) reviews none. A ticket label overrides it: `optInLabel` (default
 `pr-review`) turns it on, `optOutLabel` (default `no-pr-review`) turns it off,
 and the opt-out label wins if both are present. Labels are read from the
 Issues `labels` column (`columns.labels`); a table without it follows the
-default. Matching ignores case.
+default. Matching ignores case. The column may be:
+
+- a **multi-choice** column (a list of label names);
+- a **text** column (names separated by commas or newlines);
+- a **link** column to a Labels table (a list of record ids, as in "Labels
+  Reference (multiple)"): each id is resolved to the linked record's `name`
+  (or `title`, or `label`) column before matching.
+
+A link whose target crew cannot read, or whose record it cannot find, never
+matches a label. The ticket then follows the route default, `crew doctor`
+reports the column as unreadable when the target table cannot be read or has no
+name column, and a ticket skipped with an unreadable label gets one comment
+saying so.
+
+**A label added after the hand-off.** Labels are read when the building lane
+hands the ticket on, and again on every later push. A label added after that
+hand-off does nothing until the next push (a QA bounce that was fixed, or a
+person's push): that push opens the draft pull request and requests the review.
+Nothing re-reads labels on its own between pushes, so to review a ticket that
+is already at `fixed` or `qa`, add the label and push, or open the pull
+request by hand (its `pr_url` is then used as it is).
 
 **Failure never blocks the lane.** A pull request that cannot be opened, a
 reviewer that cannot be requested, a missing token or a missing token scope
 leaves one comment on the ticket saying what was skipped, and the ticket goes
 on to QA as before. `crew doctor` reports, for a route that turned the step
 on, a repository on a host that is not GitHub, a missing forge token, and a
-missing `pr_url` or `labels` column.
+missing `pr_url` or `labels` column, and a `labels` link column whose values it cannot resolve.
 
 ```yaml
 # crew.yaml, on a route

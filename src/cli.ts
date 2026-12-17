@@ -8837,7 +8837,7 @@ switch (command) {
           const lines = linkDoctorLines(have, reposOf(route).map((t) => ({ name: t.name, host: t.forgeHost })), cfg.ship.forges, cfg.ship.stateDir);
           R.line(`${lines.join('\n')}\n`);
           // CREW-4875: the pull request review step, for a route that turned it on.
-          const review = reviewDoctorLines(route.prReview, reposOf(route).map((t) => ({ name: t.name, host: t.forgeHost })), have.prUrl, have.labels === true, cfg.ship.forges, cfg.ship.stateDir);
+          const review = reviewDoctorLines(route.prReview, reposOf(route).map((t) => ({ name: t.name, host: t.forgeHost })), have.prUrl, have.labels === true, have.labels === true ? (await tracker.labelsProbe()).problem : null, cfg.ship.forges, cfg.ship.stateDir);
           if (review.length) R.line(`${review.join('\n')}\n`);
         }
         // CREW-1811: informational only — without the column the tracker has no

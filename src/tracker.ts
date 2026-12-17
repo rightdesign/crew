@@ -1662,6 +1662,48 @@ export class Tracker {
     }
   }
 
+  /**
+   * Where the Issues `labels` column's values live (CREW-4928). A multi-choice or
+   * text column holds names (`kind: 'plain'`); a link column holds ids of records
+   * in another table, whose name column is read to match the pull request review
+   * labels. `problem` says why a link column cannot be read; null when it can.
+   */
+  async labelsProbe(): Promise<{ kind: 'plain' | 'link'; targetModelId?: string; nameColumn?: string; problem: string | null }> {
+    const col = this.contract.columns.labels;
+    let model;
+    try { model = await this.client.dataModels.get(this.models.issues); } catch (e) { return { kind: 'plain', problem: `the Issues table could not be read: ${(e as Error).message}` }; }
+    const field = model.fields.find((f) => f.columnName === col);
+    // `targetModelId` is what a REFERENCE field type carries; the client's `FieldType` does not declare it, so it is read loosely.
+    const ft = field?.fieldType as { kind?: string; targetModelId?: string | null } | undefined;
+    const target = ft?.targetModelId;
+    if (typeof target !== 'string' || !target) return { kind: 'plain', problem: null };
+    try {
+      const t = await this.client.dataModels.get(target);
+      const names = new Set(t.fields.map((f) => f.columnName));
+      const nameColumn = ['name', 'title', 'label'].find((c) => names.has(c));
+      if (!nameColumn) return { kind: 'link', targetModelId: target, problem: `it links to table ${target}, which has no name, title or label column` };
+      return { kind: 'link', targetModelId: target, nameColumn, problem: null };
+    } catch (e) {
+      return { kind: 'link', targetModelId: target, problem: `it links to table ${target}, which could not be read: ${(e as Error).message}` };
+    }
+  }
+
+  /** The names of the Labels records `ids` point at (lower-cased id → name); ids that cannot be read are left out. */
+  async labelNames(ids: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const probe = await this.labelsProbe();
+    if (!probe.targetModelId || !probe.nameColumn) return out;
+    const { targetModelId, nameColumn } = probe;
+    await Promise.all(ids.map(async (id) => {
+      try {
+        const r = await this.client.records.get<Record<string, unknown>>(targetModelId, id);
+        const n = r[nameColumn];
+        if (typeof n === 'string' && n.trim()) out.set(id.toLowerCase(), n.trim());
+      } catch { /* an unreadable record reads as unresolved */ }
+    }));
+    return out;
+  }
+
   private async columnNames(modelId: string): Promise<Set<string>> {
     try {
       const model = await this.client.dataModels.get(modelId);

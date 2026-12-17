@@ -97,6 +97,36 @@ export function ticketLabels(ticket: Ticket, column: string): string[] {
   return parts.map((s) => s.trim().toLowerCase()).filter(Boolean);
 }
 
+/** Resolves linked record ids (lower-cased) to the names of the records they point at; an id it cannot read is left out. */
+export type LabelNameLookup = (ids: string[]) => Promise<Map<string, string>>;
+
+const RECORD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * The ticket's label names (CREW-4928). A `labels` column that links to a Labels
+ * table holds record ids, so each id-shaped entry is resolved to the linked
+ * record's name through `lookup`; multi-choice and text values are names already
+ * and pass through. `unresolved` lists the ids that could not be read (no
+ * lookup, a missing record, a failed read): they are never matched as names.
+ */
+export async function resolveTicketLabels(
+  ticket: Ticket, column: string, lookup?: LabelNameLookup,
+): Promise<{ labels: string[]; unresolved: string[] }> {
+  const raw = ticketLabels(ticket, column);
+  const ids = raw.filter((l) => RECORD_ID.test(l));
+  if (!ids.length) return { labels: raw, unresolved: [] };
+  let names = new Map<string, string>();
+  if (lookup) { try { names = await lookup(ids); } catch { /* every id reads as unresolved */ } }
+  const labels: string[] = [];
+  const unresolved: string[] = [];
+  for (const l of raw) {
+    if (!RECORD_ID.test(l)) { labels.push(l); continue; }
+    const n = names.get(l)?.trim().toLowerCase();
+    if (n) labels.push(n); else unresolved.push(l);
+  }
+  return { labels, unresolved };
+}
+
 /** Whether a ticket gets the review step: the opt-out label wins, then the opt-in label, then the route default. */
 export function reviewSelected(s: PrReviewSettings | undefined, labels: string[]): boolean {
   if (!s) return false;
@@ -168,6 +198,8 @@ export interface ReviewHandoffInput {
   /** Whether the Issues table has the `pr_url` column. */
   hasPrUrlColumn: boolean;
   writer: ReviewWriter;
+  /** Reads the names of the records a link-typed `labels` column points at (CREW-4928). */
+  labelNames?: LabelNameLookup;
   seatId: string;
   forges: ForgesConfig | undefined;
   stateDir: string;
@@ -196,8 +228,16 @@ export type ReviewHandoffResult =
  * most, naming everything that was skipped.
  */
 export async function reviewAtHandoff(i: ReviewHandoffInput): Promise<ReviewHandoffResult> {
-  const labels = ticketLabels(i.ticket, i.contract.columns.labels);
-  if (!reviewSelected(i.settings, labels)) return { kind: 'off' };
+  const { labels, unresolved } = await resolveTicketLabels(i.ticket, i.contract.columns.labels, i.labelNames);
+  if (!reviewSelected(i.settings, labels)) {
+    // An unreadable label may have been the opt-in or opt-out: say so once instead of skipping silently.
+    if (unresolved.length && i.settings) {
+      try {
+        await i.writer.postComment(i.ticket.id, `Pull request review: ${unresolved.length} label${unresolved.length === 1 ? '' : 's'} on this ticket could not be read (${unresolved.join(', ')}), so the ticket followed the route default (${i.settings.default}).`, i.seatId);
+      } catch { /* a comment that cannot be written changes nothing */ }
+    }
+    return { kind: 'off' };
+  }
   const s = i.settings!;
   const notes: string[] = [];
   let prUrl: string | null = null;
@@ -423,13 +463,14 @@ export async function closeReviewPulls(i: CloseInput): Promise<number> {
 /** `crew doctor` lines for a route that turned the step on; empty when it is off. */
 export function reviewDoctorLines(
   s: PrReviewSettings | undefined, repos: Array<{ name: string; host: string | null | undefined }>,
-  hasPrUrl: boolean, hasLabels: boolean, forges: ForgesConfig | undefined, stateDir: string, env: NodeJS.ProcessEnv = process.env,
+  hasPrUrl: boolean, hasLabels: boolean, labelsProblem: string | null, forges: ForgesConfig | undefined, stateDir: string, env: NodeJS.ProcessEnv = process.env,
 ): string[] {
   if (!s) return [];
   const out = [
     `pull request review: on (${s.default === 'all' ? 'every ticket unless labeled' : 'only tickets labeled'} ${s.default === 'all' ? s.optOutLabel : s.optInLabel}), reviewers ${s.reviewers.length ? s.reviewers.join(', ') : 'none requested by crew'}, QA waits ${s.waitMinutes} min`,
   ];
   if (!hasLabels) out.push(`pull request review: the Issues table has no labels column; every ticket follows the route default (${s.default})`);
+  if (hasLabels && labelsProblem) out.push(`pull request review: the labels column cannot be read (${labelsProblem}); every ticket follows the route default (${s.default}) until it can`);
   if (!hasPrUrl) out.push('pull request review: pr_url column absent — the pull request is opened but not linked on the ticket');
   for (const r of repos) {
     const host = normalizeForgeHost(r.host);

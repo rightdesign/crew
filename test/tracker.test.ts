@@ -614,6 +614,34 @@ test('attachmentsProbe() reads null when the Issues metadata cannot be read', as
   assert.deepEqual(await new Tracker(makeRoute(), { userAgent: 'crew-test', name: 'test-ship' }).attachmentsProbe(), { mediaLibraryModelId: null });
 });
 
+test('labelsProbe() and labelNames() read a link column through its target table (CREW-4928)', async (t) => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: Parameters<typeof fetch>[0]) => {
+    const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
+    const body = path.endsWith('/data-models/labels-model') ? { id: 'labels-model', fields: [{ columnName: 'name' }, { columnName: 'color' }] }
+      : path.includes('/data-models/labels-model/records/') ? (path.endsWith('/ok') ? { id: 'ok', name: 'PR-Review' } : null)
+      : path.includes('/data-models/') ? { id: 'x', fields: [{ columnName: 'title' }, { columnName: 'labels', fieldType: { kind: 'REFERENCE', targetModelId: 'labels-model' } }] }
+      : null;
+    return body ? new Response(JSON.stringify(body), { status: 200 }) : new Response('{}', { status: 404 });
+  }) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const tracker = new Tracker(makeRoute(), { userAgent: 'crew-test', name: 'test-ship' });
+  assert.deepEqual(await tracker.labelsProbe(), { kind: 'link', targetModelId: 'labels-model', nameColumn: 'name', problem: null });
+  assert.deepEqual([...(await tracker.labelNames(['ok', 'missing']))], [['ok', 'PR-Review']]);
+});
+
+test('labelsProbe() reports a link target it cannot read, and a plain column as fine (CREW-4928)', async (t) => {
+  mockIssuesModel(t, [{ columnName: 'labels', fieldType: { kind: 'REFERENCE', targetModelId: 'gone-model' } }]);
+  const probe = await new Tracker(makeRoute(), { userAgent: 'crew-test', name: 'test-ship' }).labelsProbe();
+  assert.equal(probe.kind, 'link');
+  assert.match(probe.problem ?? '', /gone-model/);
+});
+
+test('labelsProbe() treats a column with no link target as names (CREW-4928)', async (t) => {
+  mockIssuesModel(t, [{ columnName: 'labels', fieldType: { kind: 'PRIMITIVE' } }]);
+  assert.deepEqual(await new Tracker(makeRoute(), { userAgent: 'crew-test', name: 'test-ship' }).labelsProbe(), { kind: 'plain', problem: null });
+});
+
 test('periscopesStatus() reports an absent table as absent, not as a fault (EPIC-077)', async () => {
   const tracker = new Tracker(makeRoute(), { userAgent: 'crew-test', name: 'test-ship' });
   assert.deepEqual(await tracker.periscopesStatus(), { present: false, missing: [] });

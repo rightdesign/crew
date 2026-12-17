@@ -179,8 +179,9 @@ export interface ContractColumns {
    */
   crewAssisted: string;
   /**
-   * The ticket's labels (`labels`, CREW-4875): a multi-choice or text column read for the
-   * pull request review step's opt-in and opt-out labels. Optional: a table without it
+   * The ticket's labels (`labels`, CREW-4875): a multi-choice or text column, or a link to a
+   * Labels table (CREW-4928, resolved to each record's name), read for the pull request
+   * review step's opt-in and opt-out labels. Optional: a table without it
    * follows the route's default.
    */
   labels: string;

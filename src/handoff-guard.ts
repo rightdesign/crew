@@ -897,7 +897,7 @@ async function reviewAfterPush(
     const fresh = await tracker.ticket(ticket.id);
     const cols = await tracker.linkColumns();
     const res = await reviewAtHandoff({
-      settings: route.prReview, contract: tracker.contract, ticket: fresh, hasPrUrlColumn: cols.prUrl, writer: tracker, seatId,
+      settings: route.prReview, contract: tracker.contract, ticket: fresh, hasPrUrlColumn: cols.prUrl, writer: tracker, labelNames: (ids) => tracker.labelNames(ids), seatId,
       forges: ship.forges, stateDir: ship.stateDir,
       host: target.forgeHost ?? (ticket.repo_id ? route.resolved?.repoForgeHosts?.[ticket.repo_id] : undefined),
       remote: target.remote ?? (ticket.repo_id ? route.resolved?.repoRemotes?.[ticket.repo_id] : undefined),

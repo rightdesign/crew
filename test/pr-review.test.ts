@@ -4,7 +4,7 @@ import { DEFAULT_CONTRACT } from '../src/contract.ts';
 import type { ForgesConfig } from '../src/forges.ts';
 import type { RunnerEvent, Ticket } from '../src/tracker.ts';
 import {
-  closeReviewPulls, parseReviewSettings, qaReviewStates, reviewAtHandoff, reviewBrief, reviewSelected, stillWaiting, ticketLabels, unclosedTicketIds,
+  closeReviewPulls, parseReviewSettings, qaReviewStates, reviewAtHandoff, reviewBrief, reviewDoctorLines, reviewSelected, resolveTicketLabels, stillWaiting, ticketLabels, unclosedTicketIds,
   REVIEW_OPENED_EVENT, REVIEW_REQUESTED_EVENT, type PrReviewSettings, type Rest,
 } from '../src/pr-review.ts';
 
@@ -177,4 +177,43 @@ test('close: released tickets get the commit and version, abandoned ones a reaso
   assert.ok(calls.some((c) => c[0] === 'PATCH' && c[1].endsWith('/pulls/1') && (c[2] as { state: string }).state === 'closed'));
   assert.match((calls.find((c) => c[1].endsWith('/issues/2/comments'))![2] as { body: string }).body, /without being merged/);
   assert.equal(calls.some((c) => /\/(3|4|5)(\/|$)/.test(c[1])), false);
+});
+
+const PR_ID = 'd7c4656c-8c82-4963-8eab-12c4ba21f2f6';
+const NO_ID = 'bb3177f5-8c81-4b1a-97e3-1c9aba22c714';
+const lookup = async (ids: string[]): Promise<Map<string, string>> => new Map(ids.flatMap((id): Array<[string, string]> => (id === PR_ID ? [[id, 'pr-review']] : id === NO_ID ? [[id, 'No-PR-Review']] : [])));
+
+test('labels: a link column resolves ids to names; names and text pass through (CREW-4928)', async () => {
+  assert.deepEqual(await resolveTicketLabels(ticket({ labels: [PR_ID, 'x'] }), 'labels', lookup), { labels: ['pr-review', 'x'], unresolved: [] });
+  assert.deepEqual(await resolveTicketLabels(ticket({ labels: ['PR-Review', 'b'] }), 'labels'), { labels: ['pr-review', 'b'], unresolved: [] });
+  assert.deepEqual(await resolveTicketLabels(ticket({ labels: 'a, B' }), 'labels'), { labels: ['a', 'b'], unresolved: [] });
+  assert.deepEqual(await resolveTicketLabels(ticket({ labels: PR_ID }), 'labels', lookup), { labels: ['pr-review'], unresolved: [] });
+  const gone = '11111111-2222-3333-4444-555555555555';
+  assert.deepEqual(await resolveTicketLabels(ticket({ labels: [gone] }), 'labels', lookup), { labels: [], unresolved: [gone] });
+  assert.deepEqual(await resolveTicketLabels(ticket({ labels: [PR_ID] }), 'labels'), { labels: [], unresolved: [PR_ID] });
+  assert.deepEqual(await resolveTicketLabels(ticket({ labels: [PR_ID] }), 'labels', async () => { throw new Error('down'); }), { labels: [], unresolved: [PR_ID] });
+});
+
+test('hand-off: a linked pr-review label selects a default-none route; a linked no-pr-review opts out of default-all (CREW-4928)', async () => {
+  const on = harness({ s: settings({ default: 'none' }), row: { labels: [PR_ID] } });
+  assert.equal((await reviewAtHandoff({ ...on.input, labelNames: lookup })).kind, 'done');
+  assert.ok(on.calls.some((c) => c[1].endsWith('/pulls')));
+  const none = harness({ s: settings({ default: 'none' }), row: { labels: [PR_ID] } });
+  assert.equal((await reviewAtHandoff(none.input)).kind, 'off', 'without a lookup an id never matches');
+  const off = harness({ s: settings({ default: 'all' }), row: { labels: [NO_ID] } });
+  assert.deepEqual(await reviewAtHandoff({ ...off.input, labelNames: lookup }), { kind: 'off' });
+  assert.equal(off.calls.length, 0);
+});
+
+test('hand-off: an unreadable label is said once, not skipped silently (CREW-4928)', async () => {
+  const h = harness({ s: settings({ default: 'none' }), row: { labels: [PR_ID] } });
+  assert.equal((await reviewAtHandoff({ ...h.input, labelNames: async () => new Map() })).kind, 'off');
+  assert.equal(h.comments.length, 1);
+  assert.match(h.comments[0]!, /could not be read/);
+});
+
+test('doctor: a labels column crew cannot resolve is reported (CREW-4928)', () => {
+  const lines = reviewDoctorLines(settings(), [], true, true, 'it links to table x, which could not be read: 404', undefined, '/tmp/none', env);
+  assert.ok(lines.some((l) => /labels column cannot be read.*404/.test(l)));
+  assert.ok(!reviewDoctorLines(settings(), [], true, true, null, undefined, '/tmp/none', env).some((l) => /cannot be read/.test(l)));
 });
