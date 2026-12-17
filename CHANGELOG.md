@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.201.1] — 2026-12-17
+
+- `crew status` shows a ticket it has passed over by its tag instead of `ISSUE-123` (CREW-4929)
+- `crew log`, `crew watch` and release, pull request and hand-off messages name a ticket by its tag (`CREW-123`) instead of `ISSUE-123` when it has one (CREW-4929)
+
 ## [0.201.0] — 2026-12-17
 
 - `route:` in crew.yaml may name only the workspace and loads as `workspace/issues` (CREW-4930).
