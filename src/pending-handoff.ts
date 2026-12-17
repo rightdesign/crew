@@ -21,6 +21,8 @@
  *     owns the ticket.
  */
 
+import { lookupTicketTag } from './ticket-tags.ts';
+import { routeSlug } from './config.ts';
 import { pushedEventExtra } from './footprint-run.ts';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -111,8 +113,10 @@ export async function replayPendingHandoffs(i: ReplayInput): Promise<string[]> {
   const landed: string[] = [];
   for (const rec of listPendingHandoffs(i.stateDir, i.route).filter((r) => !i.role || r.role === i.role)) {
     const at = { ticket: rec.ticket, step: 'handoff' };
+    // Read before the ticket row is: these two warnings have only the key the run named.
+    const named = rec.ticket ? lookupTicketTag(i.stateDir, routeSlug(i.route), rec.ticket) ?? rec.ticket : rec.ticketRecordId;
     if (now.getTime() - Date.parse(rec.createdAt) > PENDING_MAX_AGE_MS) {
-      i.log.warn(`${rec.ticket ?? rec.ticketRecordId}: dropped a pending hand-off older than ${PENDING_MAX_AGE_MS / 3600_000}h`, at);
+      i.log.warn(`${named}: dropped a pending hand-off older than ${PENDING_MAX_AGE_MS / 3600_000}h`, at);
       removePendingHandoff(i.stateDir, rec.ticketRecordId);
       continue;
     }
@@ -157,7 +161,7 @@ export async function replayPendingHandoffs(i: ReplayInput): Promise<string[]> {
         nextAttemptAt: new Date(now.getTime() + sleepBackoff(attempts)).toISOString(),
       });
       if (!rec.warned) {
-        i.log.warn(`${rec.ticket ?? rec.ticketRecordId}: a hand-off is pending and could not be replayed yet (${(e as Error).message}); will retry`, at);
+        i.log.warn(`${named}: a hand-off is pending and could not be replayed yet (${(e as Error).message}); will retry`, at);
       }
     }
   }

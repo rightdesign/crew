@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Emitter, render, eventFileFor } from '../src/events.ts';
+import { Emitter, render, renderPlain, eventFileFor } from '../src/events.ts';
 
 function rig() {
   const dir = mkdtempSync(join(tmpdir(), 'crew-ev-'));
@@ -166,4 +166,19 @@ test3266('routine events are still written to the event file', async () => {
 test3266('renderPlain drops the timestamp and step', () => {
   const line = renderPlain3266({ at: 'x', cycle: 'c', route: 'r', step: 'worktree', level: 'error', message: 'boom', ticket: 'ISSUE-1' });
   assert3266.equal(line, 'error: ISSUE-1: boom');
+});
+
+test('the text forms name a ticket by its tag and the event keeps the issue_id (CREW-4929)', () => {
+  const { dir, e, lines } = rig();
+  const ev = e.emit('not yet carried', { ticket: 'ISSUE-138', ticketTag: 'ADS-6796' });
+  assert.match(lines[0]!, /poll: ADS-6796 not yet carried$/);
+  assert.doesNotMatch(lines[0]!, /ISSUE-138/);
+  assert.equal(renderPlain(ev), 'ADS-6796: not yet carried');
+  const stored = JSON.parse(readFileSync(eventFileFor(dir), 'utf8').trim());
+  assert.equal(stored.ticket, 'ISSUE-138');
+  assert.equal(stored.ticketTag, 'ADS-6796');
+
+  const untagged = e.emit('not yet carried', { ticket: 'ISSUE-7' });
+  assert.match(lines[1]!, /poll: ISSUE-7 not yet carried$/);
+  assert.equal(renderPlain(untagged), 'ISSUE-7: not yet carried');
 });

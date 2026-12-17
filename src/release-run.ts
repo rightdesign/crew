@@ -641,14 +641,14 @@ async function detectExternalClosures(
     if (!c.branch) continue;
     const prRef = (c.ticket as Record<string, unknown>)[o.contract.columns.prRef];
     const closure = await detectClosure({
-      cwd: o.cwd, key: c.ticket.issue_id, aliases: referenceKeys(c.ticket).slice(1),
+      cwd: o.cwd, key: c.ticket.issue_id, name: displayKey(c.ticket), aliases: referenceKeys(c.ticket).slice(1),
       // The name the remote knows it by — `branch.push`, which is not the
       // local branch's when the repo sets one.
       pushedBranch: pushedBranchForTicket(o.repo, c.ticket),
       pr: typeof prRef === 'string' && prRef.trim() ? prRef.trim() : undefined,
       remote: o.repo.branch.remote, base: o.repo.branch.base, mergedHook,
     });
-    o.emit.emit(closure.detail, { ticket: c.ticket.issue_id, data: { confidence: closure.confidence } });
+    o.emit.emit(closure.detail, { ticket: c.ticket.issue_id, ticketTag: c.ticket.issue_tag ?? undefined, data: { confidence: closure.confidence } });
     out.push({ ticket: c.ticket, closure });
   }
   return out;

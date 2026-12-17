@@ -13,9 +13,11 @@ import { CREW, CREW_ENV } from './helpers/crew-bin.ts';
 import { State } from '../src/state.ts';
 import { raiseShipAttention } from '../src/ship-attention.ts';
 import { Emitter } from '../src/events.ts';
+import { rememberTicketTags } from '../src/ticket-tags.ts';
+import { routeSlug } from '../src/config.ts';
 
 // `broken` leaves the route unconfigurable instead (CREW-4533): no key to read, or no resolved ids.
-async function refused(args: string[], broken?: 'key' | 'ids'): Promise<{ stdout: string; stderr: string; code: number | null }> {
+async function refused(args: string[], broken?: 'key' | 'ids', seed?: (stateDir: string) => void): Promise<{ stdout: string; stderr: string; code: number | null }> {
   const home = mkdtempSync(join(tmpdir(), 'crew-status-refused-'));
   mkdirSync(join(home, 'state'));
   // What the cycle leaves behind when the tracker refuses a route.
@@ -23,6 +25,7 @@ async function refused(args: string[], broken?: 'key' | 'ids'): Promise<{ stdout
     kind: 'route_stopped', key: 'route_stopped:test/proj', message: 'the tracker refused the key',
     since: '2026-01-01T00:00:00Z', remedy: { action: 'sign_in', route: 'test/proj' },
   });
+  seed?.(join(home, 'state'));
   const server = createServer((_req, res) => {
     res.statusCode = 401;
     res.setHeader('content-type', 'application/json');
@@ -119,5 +122,19 @@ for (const [broken, why] of [['key', /KEY/], ['ids', /no resolved ids/]] as cons
     assert.match(r.stdout, /Test Ship · test\/proj/);
     assert.match(r.stdout, /tracker:\s+could not be read/);
     assert.match(r.stdout, /the tracker refused the key/);
+  });
+}
+
+// CREW-4929: the passed-over ticket is stored by its issue_id; a person reads its tag.
+for (const [tag, shown] of [['ADS-6796', 'ADS-6796'], [null, 'ISSUE-138']] as const) {
+  test(`status shows a passed-over ticket as ${shown}`, async () => {
+    const seed = (stateDir: string) => {
+      rememberTicketTags(stateDir, routeSlug('test/proj'), [{ issue_id: 'ISSUE-138', issue_tag: tag }]);
+      new State(stateDir).fairness('test/proj').record(1, 'ISSUE-138', false);
+    };
+    const text = await refused([], undefined, seed);
+    assert.match(text.stdout, new RegExp(`waiting: ${shown} for `));
+    const json = await refused(['--json'], undefined, seed);
+    assert.equal((JSON.parse(json.stdout) as { route: { waiting: { ticket: string } } }).route.waiting.ticket, shown);
   });
 }

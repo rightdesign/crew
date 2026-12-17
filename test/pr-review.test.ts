@@ -217,3 +217,29 @@ test('doctor: a labels column crew cannot resolve is reported (CREW-4928)', () =
   assert.ok(lines.some((l) => /labels column cannot be read.*404/.test(l)));
   assert.ok(!reviewDoctorLines(settings(), [], true, true, null, undefined, '/tmp/none', env).some((l) => /cannot be read/.test(l)));
 });
+
+test('pull request text names a tagged ticket by its tag (CREW-4929)', async () => {
+  const h = harness({ row: { issue_tag: 'ADS-7' } });
+  await reviewAtHandoff(h.input);
+  const created = h.calls.find((c) => c[0] === 'POST' && c[1].endsWith('/pulls'))![2] as { body: string };
+  assert.match(created.body, /for ADS-7 /);
+  assert.doesNotMatch(created.body, /ISSUE-7/);
+
+  const bodies: string[] = [];
+  const warnings: string[] = [];
+  const opened: RunnerEvent[] = [{ record_id: 't1', event_type: REVIEW_OPENED_EVENT, occurred_at: '2026-12-15T09:00:00Z', metadata: { pr: 'https://github.com/o/r/pull/1' } }];
+  const close = (rest: Rest) => closeReviewPulls({
+    settings: settings(), contract, openedEvents: opened, closedEvents: [], seatId: 's', forges, stateDir: '/tmp/none', env,
+    warn: (m) => { warnings.push(m); },
+    tickets: [ticket({ issue_tag: 'ADS-7', status: contract.statuses.wontFix })],
+    writer: { postEvent: async () => {} }, rest: () => rest,
+  });
+  await close(async (_m, _u, body) => { if (body && 'body' in (body as object)) bodies.push((body as { body: string }).body); return { status: 200, body: { state: 'open' } }; });
+  await close(async () => ({ status: 500, body: {} }));
+  for (const text of [...bodies, ...warnings]) {
+    assert.match(text, /ADS-7/);
+    assert.doesNotMatch(text, /ISSUE-7/);
+  }
+  assert.equal(bodies.length, 1);
+  assert.equal(warnings.length, 1);
+});

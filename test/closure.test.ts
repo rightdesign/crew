@@ -249,3 +249,22 @@ test('a forge merge commit that titles itself in the first body line counts', ()
   fetchRemote(work);
   assert.equal(detectClosureHeuristically(work, 'ISSUE-601', 'issue-601').state, 'merged');
 });
+
+test('closure details name the ticket by its display name; the hook and search keep the key (CREW-4929)', async () => {
+  const { work } = pair();
+  const seen: Record<string, string>[] = [];
+  const answers = [1, 0];
+  for (const code of answers) {
+    const c = await detectClosure({
+      cwd: work, key: 'ISSUE-138', name: 'ADS-6796', pushedBranch: 'ADS-6796-gone',
+      mergedHook: async (env) => { seen.push(env); return code; },
+    });
+    assert.match(c.detail, /ADS-6796/);
+    assert.doesNotMatch(c.detail, /ISSUE-138/);
+  }
+  assert.equal(seen[0]!.CREW_TICKET, 'ISSUE-138');
+
+  const guess = await detectClosure({ cwd: work, key: 'ISSUE-138', name: 'ADS-6796', pushedBranch: 'ADS-6796-gone' });
+  assert.match(guess.detail, /ADS-6796 never reached/);
+  assert.doesNotMatch(guess.detail, /ISSUE-138/);
+});

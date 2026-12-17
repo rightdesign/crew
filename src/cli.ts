@@ -3435,7 +3435,7 @@ async function releasePhase(
         try {
           const bounce = planConflictBounce(
             target.dir, f.candidate.ticket, f.candidate.branch!, repo.branch.base, f.paths, handedBack,
-            outcome.merged.filter((m) => m.branch).map((m) => ({ key: m.ticket.issue_id, branch: m.branch!, sha: m.sha })),
+            outcome.merged.filter((m) => m.branch).map((m) => ({ key: displayKey(m.ticket), branch: m.branch!, sha: m.sha })),
             repo.branch.remote,
           );
           const r = await applyConflictBounce(tracker, bounce, tracker.contract, seat, remit, dryRun);
@@ -3842,7 +3842,7 @@ switch (command) {
         const fleetRun = await spawnSeat({ state, emit: wemit, route: w.route, ship: cfg.ship }, w.role, fleetPlan);
         const fleetHandoff = await guardRunHandoff(w.route, cfg.ship, fleetTracker, w.role, fleetWorkingId, wemit, runStart);
         const signedOut = !fleetRun.killed && await settleCliSignOut({ state, emit: wemit, route: w.route, ship: cfg.ship }, fleetPlan, fleetTracker, w.role, fleetWorkingId ?? null, fleetRun.code);
-        wemit.echo(describeRunOutcome({ role: w.role, route: w.route.route, ticket: fleetTicketHint, run: fleetRun, handoff: fleetHandoff, signedOut }));
+        wemit.echo(describeRunOutcome({ role: w.role, route: w.route.route, ticket: fleetTicketHint && (lookupTicketTag(cfg.ship.stateDir, routeSlug(w.route.route), fleetTicketHint) ?? fleetTicketHint), run: fleetRun, handoff: fleetHandoff, signedOut }));
         if (signedOut) { /* it did no work: nothing to count against the ticket */ }
         else if (fleetPark) await settleCliPark(fleetTracker, w.route, w.role, fleetPark, fleetMemberId, runStart, state, wemit);
         else if (!fleetRun.killed) await settleNoop?.();
@@ -4125,7 +4125,7 @@ switch (command) {
         const agentRun = await spawnSeat({ state, emit, route, ship: cfg.ship }, current, plan);
         const handoff = await guardRunHandoff(route, cfg.ship, tracker2, current, workingId, emit, runStart);
         const signedOut = !agentRun.killed && await settleCliSignOut({ state, emit, route, ship: cfg.ship }, plan, tracker2, current, workingId ?? null, agentRun.code);
-        emit.echo(describeRunOutcome({ role: current, route: route.route, ticket: ticketHint, run: agentRun, handoff, signedOut }));
+        emit.echo(describeRunOutcome({ role: current, route: route.route, ticket: ticketHint && (lookupTicketTag(cfg.ship.stateDir, routeSlug(route.route), ticketHint) ?? ticketHint), run: agentRun, handoff, signedOut }));
         if (signedOut) {
           // It did no work, so nothing counts against the ticket, but no seat on its toolchain starts now (CREW-4481).
           const dropped = !explicitRole && ran.length + 1 < maxRoles && plan.toolchain
@@ -8138,8 +8138,11 @@ switch (command) {
       }
       return otherSources.get(slug);
     };
-    const resolvedTag = await resolveRunTags([...runs, ...lastRuns.values()], sourceFor, (slug, key) => lookupTicketTag(cfg.ship.stateDir, slug, key));
+    const passedOver = waiting ? [{ route: thisSlug, ticket: waiting.ticket }] : [];
+    const resolvedTag = await resolveRunTags([...runs, ...lastRuns.values(), ...passedOver], sourceFor, (slug, key) => lookupTicketTag(cfg.ship.stateDir, slug, key));
     const tagOf = (route: string | undefined, k: string | null | undefined): string | null => resolvedTag(route, k);
+    // CREW-4929: the fairness record holds the issue_id; `status` shows the tag, as it does for runs.
+    const starved = waiting ? { ticket: tagOf(thisSlug, waiting.ticket) ?? waiting.ticket, since: waiting.since, streak: fairness.streak() } : null;
     const periscopes = await periscopesForStatus(cfg.ship.stateDir);
     // CREW-3248: a run's preview is its ticket's periscope, when that one is serving.
     const runPreviews = new Map(periscopes.filter((p) => p.serving).map((p) => [p.ticketRecordId, p.url] as const));
@@ -8298,7 +8301,7 @@ switch (command) {
                 : `${basename(r.dir.replace(/[/\\]+$/, ''))}-<branch>`),
             worktreeParent: resolvePath(r.dir, '..'),
           })),
-          waiting: waiting ? { ticket: waiting.ticket, since: waiting.since, streak: fairness.streak() } : null,
+          waiting: starved,
         },
         ...(noTracker ? {} : { ships: shipRows.map((s) => ({
           ...shipIdentityJson(s),
@@ -8377,7 +8380,7 @@ switch (command) {
       heldReleases,
       waits: waitViews,
       deferredReleases,
-      starved: waiting ? { ticket: waiting.ticket, since: waiting.since, streak: fairness.streak() } : undefined,
+      starved: starved ?? undefined,
       ships: shipRows.map((s) => ({
         name: s.name ?? '(unnamed)',
         line: renderShipLine(s, issueLabelById),

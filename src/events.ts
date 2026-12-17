@@ -63,7 +63,8 @@ export interface CrewEvent {
 /** The text form, matching the bash log so existing habits still work. */
 export function render(e: CrewEvent): string {
   const scope = e.role ? `${e.step}[${e.role}]` : e.step;
-  const ticket = e.ticket ? ` ${e.ticket}` : '';
+  const name = e.ticketTag ?? e.ticket;
+  const ticket = name ? ` ${name}` : '';
   const level = e.level === 'info' ? '' : `${e.level.toUpperCase()}: `;
   return `${e.at} ${scope}:${ticket} ${level}${e.message}`;
 }
@@ -75,7 +76,8 @@ export function render(e: CrewEvent): string {
  */
 export function renderPlain(e: CrewEvent): string {
   const level = e.level === 'info' ? '' : `${e.level === 'warn' ? 'warning' : e.level}: `;
-  const ticket = e.ticket ? `${e.ticket}: ` : '';
+  const name = e.ticketTag ?? e.ticket;
+  const ticket = name ? `${name}: ` : '';
   return `${level}${ticket}${e.message}`;
 }
 

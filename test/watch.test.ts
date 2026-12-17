@@ -191,3 +191,14 @@ test('renderHeaders renders one block per route, and the "waiting" line when the
   assert.match(h, /paradium\/issues/);
   assert.match(h, /ISSUE-1/);
 });
+
+test('watch names a ticket by its tag, and --ticket takes either name (CREW-4929)', () => {
+  const ev = E({ step: 'agent', role: 'dev', ticket: 'ISSUE-299', ticketTag: 'CREW-299', message: 'picked up' });
+  assert.match(formatLine(ev), /CREW-299/);
+  assert.doesNotMatch(formatLine(ev), /ISSUE-299/);
+  const state = foldCycle([ev])!;
+  assert.equal(state.ticket, 'CREW-299');
+  assert.equal(matches(ev, { ticket: 'CREW-299' }), true);
+  assert.equal(matches(ev, { ticket: 'ISSUE-299' }), true);
+  assert.equal(matches(ev, { ticket: 'CREW-300' }), false);
+});

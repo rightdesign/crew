@@ -52,7 +52,7 @@ function byRoute(events: CrewEvent[], route: string | undefined): CrewEvent[] {
 
 export function matches(e: CrewEvent, f: WatchFilter): boolean {
   if (f.role && e.role !== f.role) return false;
-  if (f.ticket && e.ticket !== f.ticket) return false;
+  if (f.ticket && e.ticket !== f.ticket && e.ticketTag !== f.ticket) return false;
   if (f.route && e.route !== f.route) return false;
   if (f.level === 'warn' && e.level === 'info') return false;
   if (f.level === 'error' && e.level !== 'error') return false;
@@ -83,7 +83,8 @@ export function formatLine(e: CrewEvent, showRoute = false): string {
   const scope = e.role ? `${e.step}[${e.role}]` : e.step;
   const paint = e.level === 'error' ? red : e.level === 'warn' ? yellow : cyan;
   const route = showRoute ? `${dim(e.route)} ` : '';
-  const ticket = e.ticket ? ` ${bold(e.ticket)}` : '';
+  const name = e.ticketTag ?? e.ticket;
+  const ticket = name ? ` ${bold(name)}` : '';
   return `${t} ${route}${paint(scope.padEnd(14))}${ticket} ${e.message}`;
 }
 
@@ -114,12 +115,13 @@ export function foldCycle(events: CrewEvent[]): CycleState | null {
   if (!last) return null;
   const ofCycle = events.filter((e) => e.cycle === last.cycle);
   const first = ofCycle[0]!;
+  const working = [...ofCycle].reverse().find((e) => e.ticket && WORKING_STEPS.has(e.step));
   const state: CycleState = {
     cycle: last.cycle,
     route: last.route,
     step: last.step,
     role: last.role,
-    ticket: [...ofCycle].reverse().find((e) => e.ticket && WORKING_STEPS.has(e.step))?.ticket,
+    ticket: working?.ticketTag ?? working?.ticket,
     startedAt: first.at,
     lastAt: last.at,
     warnings: ofCycle.filter((e) => e.level === 'warn').length,

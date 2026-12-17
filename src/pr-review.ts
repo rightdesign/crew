@@ -30,7 +30,7 @@ import { forgeDescriptorFor, hasForgeToken, normalizeForgeHost, readForgeToken, 
 import { listPulls, prUrlFromRef, selectPull } from './pr-links.ts';
 import { fetchPullFeedback, isCrewPosted, parsePullUrl, type RawComment } from './pr-feedback.ts';
 import { closedStatuses, type Contract } from './contract.ts';
-import type { RunnerEvent, Ticket } from './tracker.ts';
+import { displayKey, type RunnerEvent, type Ticket } from './tracker.ts';
 
 export const REVIEW_OPENED_EVENT = 'review_pr_opened';
 export const REVIEW_REQUESTED_EVENT = 'review_requested';
@@ -270,7 +270,7 @@ export async function reviewAtHandoff(i: ReviewHandoffInput): Promise<ReviewHand
       } else {
         const r = await rest('POST', `${apiBase(host)}/repos/${i.remote}/pulls`, {
           title: i.title, head: i.branch, base: i.base, draft: true,
-          body: `Opened by crew for ${i.ticket.issue_id} so an automated reviewer can look at it before QA. It is closed after the release; the ticket is the record.`,
+          body: `Opened by crew for ${displayKey(i.ticket)} so an automated reviewer can look at it before QA. It is closed after the release; the ticket is the record.`,
         });
         const b = r.body as { number?: number; html_url?: string } | null;
         if (r.status >= 300 || !b?.number) throw new Error(`the pull request was not opened (HTTP ${r.status}${messageOf(r.body)})`);
@@ -434,7 +434,7 @@ export async function closeReviewPulls(i: CloseInput): Promise<number> {
     if (!ref) continue;
     try {
       const token = readForgeToken(i.forges, ref.host, i.stateDir, i.env);
-      if (!token) { i.warn(`${t.issue_id}: pull request ${pr} not closed: no forge token for ${ref.host}`); continue; }
+      if (!token) { i.warn(`${displayKey(t)}: pull request ${pr} not closed: no forge token for ${ref.host}`); continue; }
       const rest = (i.rest ?? restFor)(token);
       const base = `${apiBase(ref.host)}/repos/${ref.remote}`;
       const cur = await rest('GET', `${base}/pulls/${ref.number}`);
@@ -443,7 +443,7 @@ export async function closeReviewPulls(i: CloseInput): Promise<number> {
       if (state === 'open') {
         const text = landed
           ? `Released${row.released_version ? ` as ${String(row.released_version)}` : ''} ${merged ? `in commit ${String(row.commit_sha).slice(0, 12)} ` : ''}(squash-merged by the release). Closing this pull request; the ticket is the record.`
-          : `${t.issue_id} ended as "${t.status}" without being merged. Closing this pull request.`;
+          : `${displayKey(t)} ended as "${t.status}" without being merged. Closing this pull request.`;
         const c = await rest('POST', `${base}/issues/${ref.number}/comments`, { body: text });
         if (c.status >= 300) throw new Error(`comment: HTTP ${c.status}${messageOf(c.body)}`);
         const p = await rest('PATCH', `${base}/pulls/${ref.number}`, { state: 'closed' });
@@ -452,7 +452,7 @@ export async function closeReviewPulls(i: CloseInput): Promise<number> {
       await i.writer.postEvent(t.id, `Closed review pull request ${pr}.`, i.seatId, REVIEW_CLOSED_EVENT, { pr });
       closed++;
     } catch (e) {
-      i.warn(`${t.issue_id}: could not close pull request ${pr}: ${why(e)}`);
+      i.warn(`${displayKey(t)}: could not close pull request ${pr}: ${why(e)}`);
     }
   }
   return closed;

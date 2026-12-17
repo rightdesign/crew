@@ -704,25 +704,24 @@ export function findKeyOnBase(
  *
  * `aliases` (ISSUE-969) are other names the same commit might carry — a
  * ticket's `issue_tag` alongside its canonical `issue_id` — searched
- * alongside `key` but never used in place of it for the messages below,
- * which stay in terms of the canonical key a person looked this ticket up
- * by.
+ * alongside `key`. `name` is what the messages call the ticket (CREW-4929):
+ * the tag where it has one, since a person reads these.
  */
 export function detectClosureHeuristically(
   cwd: string, key: string, pushedBranch: string, remote = 'origin', base = 'main',
-  since?: string | null, aliases: string[] = [],
+  since?: string | null, aliases: string[] = [], name: string = key,
 ): ClosureCheck {
   const merged = findKeyOnBase(cwd, [key, ...aliases], remote, base, since);
   if (merged) {
     return {
       state: 'merged', confidence: 'heuristic', mergedAt: merged,
-      detail: `${key} appears on ${remote}/${base} at ${merged.slice(0, 8)}`,
+      detail: `${name} appears on ${remote}/${base} at ${merged.slice(0, 8)}`,
     };
   }
   if (remoteBranchExists(cwd, remote, pushedBranch)) {
     return {
       state: 'open', confidence: 'heuristic',
-      detail: `${remote}/${pushedBranch} still exists and ${key} is not on ${base}`,
+      detail: `${remote}/${pushedBranch} still exists and ${name} is not on ${base}`,
     };
   }
   // The branch is gone and nothing on the base carries the ticket. A forge that
@@ -732,7 +731,7 @@ export function detectClosureHeuristically(
   return {
     state: 'abandoned', confidence: 'heuristic',
     detail:
-      `${remote}/${pushedBranch} no longer exists and ${key} never reached ${base} — ` +
+      `${remote}/${pushedBranch} no longer exists and ${name} never reached ${base} — ` +
       'this is also what a squash merge with a rewritten subject looks like',
   };
 }
@@ -748,10 +747,11 @@ export interface ClosureOptions {
    * Other names a commit might carry for the same ticket (ISSUE-969) —
    * typically its `issue_tag`, e.g. `CREW-969` beside the canonical
    * `issue_id` `ISSUE-969`. Only widens the git-history search; `key` alone
-   * is still what is passed to the `merged` hook and what every message here
-   * names.
+   * is still what is passed to the `merged` hook.
    */
   aliases?: string[];
+  /** What the messages call the ticket: its tag where it has one. Defaults to `key`. */
+  name?: string;
   /**
    * The pull request this ticket was handed off under (`pr_ref`), exported to
    * the `merged` hook as `CREW_PR` so it need not guess the PR from the branch
@@ -775,6 +775,7 @@ export async function detectClosure(o: ClosureOptions): Promise<ClosureCheck> {
   const remote = o.remote ?? 'origin';
   const base = o.base ?? 'main';
   const aliases = o.aliases ?? [];
+  const name = o.name ?? o.key;
   if (o.mergedHook) {
     const code = await o.mergedHook({
       CREW_TICKET: o.key, CREW_BRANCH: o.pushedBranch, CREW_BASE: base,
@@ -789,17 +790,17 @@ export async function detectClosure(o: ClosureOptions): Promise<ClosureCheck> {
       const mergedAt = findKeyOnBase(o.cwd, [o.key, ...aliases], remote, base, o.since) ?? undefined;
       return {
         state: 'merged', confidence: 'definitive', mergedAt,
-        detail: `the repo's merged hook says ${o.key} landed`,
+        detail: `the repo's merged hook says ${name} landed`,
       };
     }
     // A hook that ran and said "no" is still definitive about not-merged; it
     // just cannot distinguish "still open" from "closed unmerged", which the
     // branch's existence can.
     return remoteBranchExists(o.cwd, remote, o.pushedBranch)
-      ? { state: 'open', confidence: 'definitive', detail: `the repo's merged hook says ${o.key} has not landed` }
-      : { state: 'abandoned', confidence: 'definitive', detail: `${o.key} has not landed and ${remote}/${o.pushedBranch} is gone` };
+      ? { state: 'open', confidence: 'definitive', detail: `the repo's merged hook says ${name} has not landed` }
+      : { state: 'abandoned', confidence: 'definitive', detail: `${name} has not landed and ${remote}/${o.pushedBranch} is gone` };
   }
-  return detectClosureHeuristically(o.cwd, o.key, o.pushedBranch, remote, base, o.since, aliases);
+  return detectClosureHeuristically(o.cwd, o.key, o.pushedBranch, remote, base, o.since, aliases, name);
 }
 
 // ---------------------------------------------------------------------------

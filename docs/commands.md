@@ -49,7 +49,7 @@ entries that come to the same route are refused as a duplicate.
 | --- | --- |
 | `crew poll [route] [--verbose]` | Decide a cycle and report it; writes nothing. In a terminal it prints the decision, then one line for each ticket waiting on a person or newly unroutable, and every warning or error. `--verbose` adds the counts, sweep tallies, digest notes and timestamps. The event stream, scheduler log and non-terminal output always carry every event. |
 | `crew run [route] [--role R]` | Run the winning role's session (`--role` forces one and disables fall-through; `--max-roles N` sets how many to try). In a terminal it prints the decision line, then one line when the run ends (handed off, parked with the reason, or failed with the reason and a command to try); harness output is never echoed and the rest shows only under `--verbose`. |
-| `crew watch [route]` | Live view (`--role`, `--ticket`, `--level warn`, `--tail N`); space pauses, `q` quits. |
+| `crew watch [route]` | Live view (`--role`, `--ticket` by tag or `issue_id`, `--level warn`, `--tail N`); space pauses, `q` quits. |
 | `crew log [route]` | Tail the log. |
 | `crew logbook list [route]` | Recent Agent Log entries, filterable by `--role` / `--ticket`. `--before-edit` sorts by text searches made before the run's first edit, most first. |
 | `crew logbook show [route] ID [--prompt]` | One entry; `--prompt` reconstructs and verifies its prompt. Also prints the run's tool calls before its first edit (search, symbol, other) and the seconds to that edit, when the workspace's Agent Log has the columns `calls_before_edit_search`, `calls_before_edit_symbol`, `calls_before_edit_other`, `seconds_to_first_edit` and `edited`; a workspace without them logs nothing extra. |

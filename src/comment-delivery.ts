@@ -39,7 +39,7 @@ export interface CommentDelivery {
 }
 
 export interface SelectOptions {
-  runs: Array<Pick<LiveRun, 'streamPath' | 'ticket' | 'ticketRecordId' | 'spawnedAt'> & { seatId?: string | null }>;
+  runs: Array<Pick<LiveRun, 'streamPath' | 'ticket' | 'ticketRecordId' | 'spawnedAt'> & Partial<Pick<LiveRun, 'ticketTag'>> & { seatId?: string | null }>;
   comments: Comment[];
   roster: Roster;
   /** Comment ids already handed to each run, by run name. */
@@ -76,7 +76,7 @@ export function selectCommentDeliveries(o: SelectOptions): CommentDelivery[] {
       if (!c.body?.trim()) continue;
       const who = commentAuthor(c, o.roster);
       if (!who || who.id === r.seatId) continue;
-      out.push({ run, commentId: c.id, text: frameComment(who.label, r.ticket ?? 'the ticket', c.created_at, c.body) });
+      out.push({ run, commentId: c.id, text: frameComment(who.label, r.ticketTag ?? r.ticket ?? 'the ticket', c.created_at, c.body) });
     }
   }
   return out;

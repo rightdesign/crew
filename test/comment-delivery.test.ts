@@ -140,3 +140,11 @@ test('the daemon loop holds its idle backoff at the cap while the cap is set', a
   });
   assert.deepEqual(sleeps, [30, 30, 400]);
 });
+
+test('the framed line names the ticket by its tag when the run carries one (CREW-4929)', () => {
+  const out = selectCommentDeliveries({
+    runs: [{ ...run, ticket: 'ISSUE-1', ticketTag: 'ADS-1' }], comments: [c({ team_member_id: 'qa' })], roster, delivered: none,
+  });
+  assert.match(out[0]!.text, / on ADS-1 at /);
+  assert.doesNotMatch(out[0]!.text, /ISSUE-1/);
+});
