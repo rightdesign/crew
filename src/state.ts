@@ -31,6 +31,9 @@ export interface SelfRepair {
   cause: string;
 }
 
+/** CREW-4954: the ticket locks this process holds, by lock file, each with the acquisition that owns it. */
+const ticketHolders = new Map<string, symbol>();
+
 export class State {
   readonly dir: string;
   constructor(dir: string) {
@@ -244,22 +247,45 @@ export class State {
    * the ticket (`crew-ticket-<record id>`), so a second run of the same role
    * on this ship walks past it instead of being handed the first run's
    * ticket. Same stale-pid rule as every lock here.
+   *
+   * CREW-4954: the release frees only this acquisition, once. It used to delete
+   * whatever lock file was there, so a finishing run removed the lock of the
+   * run that had since taken it and a third run could start on the ticket.
    */
   acquireTicket(recordId: string): { ok: true; release: () => void } | { ok: false; heldBy: number } {
-    return this.acquire(`crew-ticket-${recordId}`);
+    const got = this.acquire(`crew-ticket-${recordId}`);
+    if (!got.ok) return got;
+    const file = this.ticketLockFile(recordId);
+    const holder = Symbol(recordId);
+    ticketHolders.set(file, holder);
+    return {
+      ok: true,
+      release: () => {
+        if (ticketHolders.get(file) !== holder) return;
+        ticketHolders.delete(file);
+        got.release();
+      },
+    };
+  }
+
+  private ticketLockFile(recordId: string): string {
+    return this.path(`.${State.safe(`crew-ticket-${recordId}`)}.lock`);
   }
 
   /**
-   * CREW-4216: a ticket lock naming THIS process whose run never started is
-   * leaked (a claim write that threw after the lock was taken). The stale-pid
-   * rule cannot free it because the daemon outlives the run. It is reclaimed
-   * when no live run works the ticket and the file is older than `minAgeMs`
-   * (a claimed ticket has no sidecar until its agent spawns). Another
-   * process's lock is never touched; that is the stale-pid rule's business.
-   * Returns whether a lock was removed.
+   * CREW-4216: a ticket lock naming THIS process that no run in it holds is
+   * leaked. The stale-pid rule cannot free it because the daemon outlives the
+   * run. It is reclaimed when no live run works the ticket and the file is
+   * older than `minAgeMs`. Another process's lock is never touched; that is
+   * the stale-pid rule's business. Returns whether a lock was removed.
+   *
+   * CREW-4954: a lock this process still holds is never leaked, whatever its
+   * age. A run stops counting as live when its agent exits, but keeps its
+   * ticket while it checks the hand-off and settles.
    */
   reclaimLeakedTicketLock(recordId: string, hasLiveRun: (recordId: string) => boolean, minAgeMs = 15 * 60_000): boolean {
-    const file = this.path(`.${State.safe(`crew-ticket-${recordId}`)}.lock`);
+    const file = this.ticketLockFile(recordId);
+    if (ticketHolders.has(file)) return false;
     try {
       const pid = Number.parseInt(readFileSync(file, 'utf8').trim(), 10);
       if (pid !== process.pid) return false;
@@ -285,7 +311,7 @@ export class State {
 
   /** Whether a live run on this ship holds `recordId`'s ticket lock. */
   ticketInFlight(recordId: string): boolean {
-    const file = this.path(`.${State.safe(`crew-ticket-${recordId}`)}.lock`);
+    const file = this.ticketLockFile(recordId);
     try {
       const pid = Number.parseInt(readFileSync(file, 'utf8').trim(), 10);
       if (!Number.isFinite(pid) || pid <= 0) return false;

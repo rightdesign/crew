@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { State, EPOCH } from '../src/state.ts';
@@ -355,8 +355,9 @@ test('CREW-3103: a route with no watermark of its own starts from the legacy sha
 });
 
 test('CREW-4216: a ticket lock this process leaked with no live run is reclaimed; a live run, a young lock or another pid is not', () => {
-  const s = fresh();
-  assert.equal(s.acquireTicket('t1').ok, true);
+  const dir = mkdtempSync(join(tmpdir(), 'crew-state-'));
+  const s = new State(dir);
+  writeFileSync(join(dir, '.crew-ticket-t1.lock'), `${process.pid}\n`);
   assert.equal(s.ticketInFlight('t1'), true);
   assert.equal(s.reclaimLeakedTicketLock('t1', () => false), false, 'a lock younger than the grace is a claim in progress');
   assert.equal(s.reclaimLeakedTicketLock('t1', () => true, 0), false, 'a live run keeps its lock');
@@ -364,6 +365,36 @@ test('CREW-4216: a ticket lock this process leaked with no live run is reclaimed
   assert.deepEqual(s.reclaimLeakedTicketLocks(() => false, 0), ['t1']);
   assert.equal(s.ticketInFlight('t1'), false);
   assert.equal(s.acquireTicket('t1').ok, true, 'the next pass can claim it');
+});
+
+test('CREW-4954: a run still finishing keeps its ticket lock, though no live run names it', () => {
+  const s = fresh();
+  const finishing = s.acquireTicket('t1');
+  assert.equal(finishing.ok, true);
+  assert.equal(s.reclaimLeakedTicketLock('t1', () => false, 0), false);
+  assert.deepEqual(s.reclaimLeakedTicketLocks(() => false, 0), []);
+  assert.equal(s.acquireTicket('t1').ok, false, 'no second run while the first is finishing');
+  if (finishing.ok) finishing.release();
+  assert.equal(s.acquireTicket('t1').ok, true);
+});
+
+test('CREW-4954: releasing a ticket lock twice never frees the next holder', () => {
+  const s = fresh();
+  const first = s.acquireTicket('t1');
+  if (first.ok) first.release();
+  assert.equal(s.acquireTicket('t1').ok, true);
+  if (first.ok) first.release();
+  assert.equal(s.acquireTicket('t1').ok, false);
+});
+
+test('CREW-4954: a holder whose lock file was taken from it does not release the next one', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-state-'));
+  const s = new State(dir);
+  const first = s.acquireTicket('t1');
+  rmSync(join(dir, '.crew-ticket-t1.lock'));
+  assert.equal(s.acquireTicket('t1').ok, true);
+  if (first.ok) first.release();
+  assert.equal(s.acquireTicket('t1').ok, false);
 });
 
 test('CREW-4216: a ticket lock naming another live pid is never reclaimed', () => {

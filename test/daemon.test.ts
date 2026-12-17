@@ -1030,3 +1030,15 @@ test('runFleetPass: an unreachable route does not stop the other from being serv
   assert.deepEqual(spawned, ['b/issues:qa']);
   assert.deepEqual(result.started, ['qa']);
 });
+
+test('CREW-4954: a pass does not take the ticket lock of a run that has finished its agent but not its hand-off', async () => {
+  const { state, opts } = rig();
+  const finishing = state.acquireTicket('rec-1');
+  assert.equal(finishing.ok, true);
+  // Older than the leak grace, and no live run names it: what a run in its post-agent writes looks like.
+  const old = new Date(Date.now() - 60 * 60_000);
+  utimesSync(join(opts.ship.stateDir, '.crew-ticket-rec-1.lock'), old, old);
+  await runOnePass({ ...opts, decide: async () => fakeDecision(['dev']), spawnRoleAgent: async () => {} });
+  assert.equal(state.acquireTicket('rec-1').ok, false);
+  if (finishing.ok) finishing.release();
+});
