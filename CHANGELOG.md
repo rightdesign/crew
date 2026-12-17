@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.201.2] — 2026-12-17
+
+- The daemon no longer starts a second run on a ticket while an earlier run on it is still working or finishing (CREW-4954).
+- CREW-4954 The daemon no longer starts two runs on the same ticket at once.
+
 ## [0.201.1] — 2026-12-17
 
 - `crew status` shows a ticket it has passed over by its tag instead of `ISSUE-123` (CREW-4929)
