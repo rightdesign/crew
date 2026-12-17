@@ -16,6 +16,7 @@
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isMap, isSeq, parseDocument, stringify, type Document, type YAMLMap } from 'yaml';
+import { canonicalRouteName, fullRouteName } from './argv.ts';
 
 export class ReposError extends Error {
   /** A stable reason for a `--json` reader, when the failure has one (CREW-3359). */
@@ -95,7 +96,7 @@ export function matchRepoProjects(origin: string | undefined, resolved: RepoRemo
 export function routeNamesOf(text: string): string[] {
   const routes = parseDocument(text).get('routes', true);
   if (!isSeq(routes)) return [];
-  return routes.items.flatMap((i) => (isMap(i) && typeof i.get('route') === 'string' ? [i.get('route') as string] : []));
+  return routes.items.flatMap((i) => (isMap(i) && typeof i.get('route') === 'string' ? [fullRouteName(i.get('route') as string)] : []));
 }
 
 export interface AddArgs { route: string; name?: string; path: string }
@@ -110,7 +111,12 @@ export interface AddArgs { route: string; name?: string; path: string }
 export function parseAddArgs(args: string[], routes: string[], isDir: (p: string) => boolean): AddArgs {
   const rest = [...args];
   let route: string | undefined;
-  if (rest.length > 0 && routes.includes(rest[0]!)) route = rest.shift();
+  // A workspace alone is the route too, except as the only argument when it is a directory: that is the path.
+  const first = rest.length > 0 ? canonicalRouteName(rest[0]!, routes) : undefined;
+  if (first !== undefined && routes.includes(first) && (first === rest[0] || rest.length > 1 || !isDir(rest[0]!))) {
+    route = first;
+    rest.shift();
+  }
   else if (rest.length > 0 && /^[^/\s]+\/[^/\s]+$/.test(rest[0]!) && !isDir(rest[0]!)) {
     throw new ReposError(`no route "${rest[0]}" in the config (have: ${routes.join(', ') || 'none'})`);
   }
@@ -174,7 +180,7 @@ export function routeMapOf(doc: Document.Parsed, route: string): YAMLMap {
   const routes = doc.get('routes', true);
   if (isSeq(routes)) {
     for (const item of routes.items) {
-      if (isMap(item) && item.get('route') === route) return item;
+      if (isMap(item) && fullRouteName(String(item.get('route'))) === route) return item;
     }
   }
   const have = isSeq(routes)
@@ -476,7 +482,7 @@ export interface CloneArgs { route: string; name: string }
 export function parseCloneArgs(args: string[], routes: string[]): CloneArgs {
   const rest = [...args];
   let route: string | undefined;
-  if (rest.length > 1 && routes.includes(rest[0]!)) route = rest.shift();
+  if (rest.length > 1 && routes.includes(canonicalRouteName(rest[0]!, routes))) route = canonicalRouteName(rest.shift()!, routes);
   else if (rest.length > 1) throw new ReposError(`no route "${rest[0]}" in the config (have: ${routes.join(', ') || 'none'})`);
   if (!route) {
     if (routes.length === 1) route = routes[0];

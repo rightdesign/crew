@@ -36,7 +36,7 @@ import { fileURLToPath } from 'node:url';
 import { hostname, homedir, userInfo } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { parse as parseYaml } from 'yaml';
-import { pickWorktreeRoute, positionalArgs, helpRequest, versionRequest, splitConnectArg, splitWorktreeArgs, commandHelpRequest, pickTicketRoute, ticketCommandRoute } from './argv.ts';
+import { pickWorktreeRoute, positionalArgs, helpRequest, versionRequest, splitConnectArg, splitWorktreeArgs, commandHelpRequest, pickTicketRoute, ticketCommandRoute, canonicalRouteName, fullRouteName } from './argv.ts';
 import { ambiguousTicketMessage, matchTicketArg, triedSpellings } from './ticket-arg.ts';
 import {
   loadConfig, findConfigFile, findRoute, routeForDir, locateDir, resolveApiKey, hydrateApiKeys, reposOf, repoIdForName, shipWorktreePrefixFor,
@@ -515,6 +515,9 @@ async function offerTemplateInstall(
 function usage(problem?: string, requested = false): never {
   const text = `crew — a standing team of headless agents
 
+  A route is workspace/project; the project may be left off and defaults to issues
+  (\`paradium\` means paradium/issues, \`paradium:pauldb\` means paradium:pauldb/issues).
+
   crew poll [route] [--verbose]  decide a cycle and report it; writes nothing; --verbose adds counts and timestamps
   crew run [route] [--role R]    run the winning role's session
   crew release [route]           merge what QA verified, version it, ship it
@@ -964,6 +967,17 @@ try {
   }
   throw e;
 }
+/**
+ * A route argument as typed, spelled as the config spells it (CREW-4930). Any
+ * command that compares a typed route to `r.route` itself passes it through
+ * this first; `findRoute` does the same on its own.
+ */
+function typedRoute(ref: string): string;
+function typedRoute(ref: string | undefined): string | undefined;
+function typedRoute(ref: string | undefined): string | undefined {
+  return ref === undefined ? undefined : canonicalRouteName(ref, cfg.routes.map((r) => r.route));
+}
+
 // CREW-4376: hooks and agents inherit this process's PATH, which under a
 // scheduler is whatever the unit was written with.
 if (process.env.PATH) process.env.PATH = withHomebrewBin(process.env.PATH);
@@ -1033,13 +1047,13 @@ const DAEMON_SUBCOMMANDS = new Set(['start', 'stop', 'status', 'restart']);
 const worktreeArgs = command === 'worktree' ? splitWorktreeArgs(positional, cfg.routes.map((r) => r.route)) : undefined;
 // CREW-4270, CREW-4381: these run with the ticket number alone, as the briefs and usage hints print them.
 const ticketCommand = command === 'footprint' || command === 'ask' || command === 'unassign' || command === 'drop';
-const named = worktreeArgs
+const named = typedRoute(worktreeArgs
   ? worktreeArgs.route
   : ticketCommand
     ? ticketCommandRoute(positional, cfg.routes.map((r) => r.route))
     : command === 'daemon' && DAEMON_SUBCOMMANDS.has(positional[1] ?? '')
     ? positional[2]
-    : positional[1];
+    : positional[1]);
 // `pause`/`resume` (CREW-1372) need no route: their markers live in the ship's
 // own stateDir, so the word `release` or a role name sits at positional[1] and
 // must never be read as a route name (QA, on a one-route ship).
@@ -1136,7 +1150,7 @@ function routineLine(line: string): void {
  * and the step `poll`, neither of which the failing command had anything to do with.
  */
 function failureScope(): { step: string; route: string } {
-  const given = value('route') ?? positional[1];
+  const given = typedRoute(value('route') ?? positional[1]);
   return { step: command ?? 'crew', route: given !== undefined && cfg.routes.some((r) => r.route === given) ? given : '' };
 }
 
@@ -4751,7 +4765,7 @@ switch (command) {
     if (sub === 'check') {
       // The route forms (the bare form exited above): `--route ROUTE [PATH]`, or `ROUTE NAME`.
       try {
-        const routeArg = value('route') ?? positional[2];
+        const routeArg = typedRoute(value('route') ?? positional[2]);
         const found = cfg.routes.find((r) => r.route === routeArg);
         if (!found) throw new ReposError(`no route "${routeArg}" in the config (have: ${cfg.routes.map((r) => r.route).join(', ') || 'none'})`);
         const named = value('route') ? undefined : positional[3];
@@ -4858,7 +4872,7 @@ switch (command) {
       }
       break;
     }
-    let routeName = positional[2];
+    let routeName = typedRoute(positional[2]);
     let addPath = '.';
     let addName: string | undefined;
     if (sub === 'list' && !routeName) usage();
@@ -5208,7 +5222,7 @@ switch (command) {
       stopWithProblem(why, 'sign_in');
     }
     const signInRoute = signIn
-      ? cfg.routes.find((r) => r.route === arg) ?? cfg.routes.find((r) => splitRoute(r.route)[0] === workspace)
+      ? cfg.routes.find((r) => r.route === typedRoute(arg)) ?? cfg.routes.find((r) => splitRoute(r.route)[0] === workspace)
       : undefined;
     const baseUrl = value('base-url') ?? signInRoute?.baseUrl ?? cfg.routes[0]?.baseUrl ?? DEFAULT_BASE_URL;
     // No bare `cfg.ship.apiKey` to read here — it's only a fallback SOURCE the
@@ -5469,7 +5483,7 @@ switch (command) {
     // brand-new connect (nothing configured yet) has no preference to sync,
     // so it stays false until the operator adds `hostPassengers: true` to
     // the pasted route block and reconnects.
-    const existingRoute = arg ? cfg.routes.find((r) => r.route === arg) : undefined;
+    const existingRoute = arg ? cfg.routes.find((r) => r.route === typedRoute(arg)) : undefined;
     // This ship's own SSH identity for the Host Passengers tunnel
     // (ISSUE-553) — found-or-generated once per machine (`ensureShipSshKeypair`
     // persists it under stateDir, same convention as `apiKeyPathFor`), then
@@ -6364,7 +6378,7 @@ switch (command) {
       case 'policy': {
         // CREW-2801: the policy a sandboxed run would get, derived exactly as
         // `planAgentRun` derives it. Prints; writes nothing.
-        const only = value('route');
+        const only = typedRoute(value('route'));
         const wanted = only ? cfg.routes.filter((r) => r.route === only) : cfg.routes;
         if (wanted.length !== 1) {
           die('crew sandbox policy', `${only ? `no route "${only}"` : 'no route given'} (have: ${cfg.routes.map((r) => r.route).join(', ')})`, '`--route ROUTE`');
@@ -7289,7 +7303,7 @@ switch (command) {
     // CREW-3588: a seat parking a ticket for a person's answer calls this
     // BEFORE posting its comment. A no-op (exit 0, nothing written) when the
     // app maps no questions part, so the lane skill can call it unconditionally.
-    const argsA = positional.slice(1);
+    const argsA = positional.slice(named ? 2 : 1);
     const rawA = argsA.find((x) => parseTicketNumber(x) !== null);
     const usageA = '`crew ask 326 --question "Which way?" --answer "Option A :: Do A" --answer "Option B :: Do B" --to <crew row id>`';
     if (!rawA) { die('crew ask', 'need a ticket number (326, ISSUE-326, or TABL-326)', usageA); }
@@ -7338,7 +7352,7 @@ switch (command) {
     // expected to change (once), then asks the same pure function the crew uses
     // whether an active ticket already holds one of them. Both ships racing for
     // overlapping tickets run this against the same log, so exactly one proceeds.
-    const args = positional.slice(1);
+    const args = positional.slice(named ? 2 : 1);
     const at = args.findIndex((a) => parseTicketNumber(a) !== null);
     const rawF = at >= 0 ? args[at]! : undefined;
     if (!rawF) { die('crew footprint', 'need a ticket number (326, ISSUE-326, or TABL-326)', '`crew footprint 326 src/a.ts src/b.ts`'); }
@@ -7550,9 +7564,11 @@ switch (command) {
     try {
       const rawCfg = parseYaml(readFileSync(cfg.configFile, 'utf8')) as { ship?: { baseUrl?: string }; routes?: Array<{ route?: unknown; baseUrl?: unknown }> } | null;
       for (const r of rawCfg?.routes ?? []) {
-        if (typeof r?.route !== 'string' || cfg.routes.some((x) => x.route === r.route)) continue;
-        try { splitRoute(r.route); } catch { continue; }
-        droppedRoutes.push({ route: r.route, baseUrl: typeof r.baseUrl === 'string' ? r.baseUrl : rawCfg?.ship?.baseUrl ?? DEFAULT_BASE_URL });
+        if (typeof r?.route !== 'string') continue;
+        const route = fullRouteName(r.route);
+        if (cfg.routes.some((x) => x.route === route)) continue;
+        try { splitRoute(route); } catch { continue; }
+        droppedRoutes.push({ route, baseUrl: typeof r.baseUrl === 'string' ? r.baseUrl : rawCfg?.ship?.baseUrl ?? DEFAULT_BASE_URL });
       }
     } catch { /* an unreadable crew.yaml has no routes to find */ }
     const resetOptions = { routes: cfg.routes, droppedRoutes, stateDir: cfg.ship.stateDir, configFile: cfg.configFile, dryRun };
@@ -7916,7 +7932,7 @@ switch (command) {
 
   case 'whoami': {
     // CREW-2350: one /auth/me call per route; positional or --route names one.
-    const only = value('route') ?? positional[1];
+    const only = typedRoute(value('route') ?? positional[1]);
     const wanted = only ? cfg.routes.filter((r) => r.route === only) : cfg.routes;
     if (only && wanted.length === 0) {
       die('crew whoami', `no route "${only}" (have: ${cfg.routes.map((r) => r.route).join(', ')})`, '`crew status`');
@@ -7953,8 +7969,9 @@ switch (command) {
       const rest = positional.slice(2);
       const names = cfg.routes.map((r) => r.route);
       let routeName = value('route');
-      if (!routeName && rest.length > 1 && names.includes(rest[0]!)) routeName = rest.shift();
+      if (!routeName && rest.length > 1 && names.includes(typedRoute(rest[0]!))) routeName = rest.shift();
       if (!routeName && names.length === 1) routeName = names[0];
+      routeName = typedRoute(routeName);
       const target = cfg.routes.find((r) => r.route === routeName);
       const failProject = (e: ProjectsError): never => {
         if (flag('json')) { process.stdout.write(`${JSON.stringify({ ok: false, reason: e.code, message: e.message })}\n`); return process.exit(2); }
@@ -7980,7 +7997,7 @@ switch (command) {
     }
     // CREW-1502: the Projects rows each route's connection can read. Works
     // across every route unless one is named (`--route R` or positionally).
-    const only = value('route') ?? positional[1];
+    const only = typedRoute(value('route') ?? positional[1]);
     const wanted = only ? cfg.routes.filter((r) => r.route === only) : cfg.routes;
     if (only && wanted.length === 0) {
       die('crew projects', `no route "${only}" (have: ${cfg.routes.map((r) => r.route).join(', ')})`, '`crew status`');

@@ -85,6 +85,8 @@ ship:
 # normally carries its own — but if one key happens to be valid for all of
 # them (a personal account key), declare it once as `ship.apiKey` instead and
 # every route that omits its own picks it up.
+# The project may be left off and defaults to `issues`: `route: my-workspace` is
+# `my-workspace/issues`.
 routes:
   - route: my-workspace/my-product
     enabled: false                   # nothing writes, wakes an agent or deploys until this is true

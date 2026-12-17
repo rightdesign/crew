@@ -2,6 +2,15 @@
 
 Every command takes an optional `[route]` — a `workspace/project` slug pair.
 It may be omitted when the ship has one route (or the command works fleet-wide).
+Wherever you type a route (`[route]`, `ROUTE` or `--route`), the project may be
+left off and defaults to `issues`: `paradium` means `paradium/issues`, and
+`paradium:pauldb` means `paradium:pauldb/issues`. An exact match wins. A route
+whose project has another slug has to be typed in full. Output always prints the
+full `workspace/project`.
+
+`route:` in `crew.yaml` takes the same default: `route: paradium` loads as
+`paradium/issues` and uses the same state files as the name written in full. Two
+entries that come to the same route are refused as a duplicate.
 `crew --help` prints the same list.
 
 ## Everyday

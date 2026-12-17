@@ -761,7 +761,9 @@ On a manual project the ticket waits for a person.
 ## Attaching a checkout to a route
 
 `crew repos add [workspace/project] [name] [path]` points a route at a local
-checkout without editing `crew.yaml` by hand. Every argument is optional: run
+checkout without editing `crew.yaml` by hand. Here, as in every command that
+takes a route, and in the `route:` key of `crew.yaml`, `workspace` alone means
+`workspace/issues`. Every argument is optional: run
 from inside the checkout, `crew repos add` alone uses the current directory,
 the only configured route (several routes: name one), and a repo name taken
 from the checkout's `origin` remote. A single trailing argument is a path if it

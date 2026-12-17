@@ -15,6 +15,7 @@
  *                         or a new key the keychain would not take)
  */
 
+import { fullRouteName } from './argv.ts';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
@@ -34,7 +35,7 @@ const OWN_VAR = 'CREW_API_KEY';
 function setRouteKeys(text: string, route: string, values: Record<string, string>): string {
   const doc = parseDocument(text);
   const routes = isMap(doc.contents) ? doc.contents.get('routes', true) : undefined;
-  const entry = isSeq(routes) ? routes.items.find((i) => isMap(i) && i.get('route') === route) : undefined;
+  const entry = isSeq(routes) ? routes.items.find((i) => isMap(i) && fullRouteName(String(i.get('route'))) === route) : undefined;
   if (!isMap(entry)) throw new Error(`no routes: entry for ${route}`);
   for (const [key, value] of Object.entries(values)) {
     const node = entry.get(key, true);

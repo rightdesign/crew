@@ -21,6 +21,7 @@
  * connect key goes to the child as `CREW_CONNECT_KEY`, a forge token as stdin.
  */
 
+import { fullRouteName } from './argv.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -449,7 +450,7 @@ export function realProvisionDeps(crewHome: string): ProvisionDeps {
       const text = readFileSync(file, 'utf8');
       const doc = parseDocument(text);
       const routes = doc.get('routes');
-      const entry = (routes as { items?: Array<{ get(k: string): unknown }> } | null)?.items?.find((r) => r.get('route') === route);
+      const entry = (routes as { items?: Array<{ get(k: string): unknown }> } | null)?.items?.find((r) => fullRouteName(String(r.get('route'))) === route);
       if (!entry) throw new Error(`route ${route} is not in ${file}`);
       if (entry.get('enabled') === true) return false;
       writeFileSync(file, planEnable(text, route));

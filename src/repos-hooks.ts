@@ -17,6 +17,7 @@
  */
 
 import { isMap, parseDocument, YAMLMap } from 'yaml';
+import { canonicalRouteName } from './argv.ts';
 import { configuredRepos, routeMapOf, ReposError } from './repos-cmd.ts';
 import { REPO_CONFIG_FILENAMES, SPEC_VERSION, parseRepoConfig } from './repo-config.ts';
 
@@ -237,7 +238,7 @@ export interface HooksArgs { route: string; name: string }
 export function parseHooksArgs(args: string[], routes: string[]): HooksArgs {
   const rest = [...args];
   let route: string | undefined;
-  if (rest.length > 1 && routes.includes(rest[0]!)) route = rest.shift();
+  if (rest.length > 1 && routes.includes(canonicalRouteName(rest[0]!, routes))) route = canonicalRouteName(rest.shift()!, routes);
   if (!route) {
     if (routes.length === 1) route = routes[0];
     else throw new ReposError(routes.length === 0 ? 'the config has no routes — run `crew connect` first' : `several routes are configured; name one: ${routes.join(', ')}`);

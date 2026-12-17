@@ -29,6 +29,7 @@ import { resolve, dirname, isAbsolute, join, basename } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { parse } from 'yaml';
 import { DEFAULT_EVENTS_ROTATE_BYTES } from './events.ts';
+import { canonicalRouteName, fullRouteName } from './argv.ts';
 import { PAIR_HARNESS_NAMES, DEFAULT_PAIR, isPairHarness } from './pair-install.ts';
 import { TIERS, HARNESS_NAMES, LEGACY_TOOLCHAIN, adapterFor, isHarness, type ToolchainSpec, type ToolchainTier, type Tier } from './toolchain.ts';
 import { ForgeError, parseForges, type ForgesConfig } from './forges.ts';
@@ -1552,7 +1553,9 @@ function parseOneRoute(
   if (toolchain !== undefined && !toolchainNames.has(toolchain)) {
     missing.add(`${where}.toolchain "${toolchain}" is not defined in ship.toolchains (have: ${[...toolchainNames].join(', ')})`);
   }
-  const route = missing.req(c?.route, `${where}.route`) as string;
+  // A workspace alone is `<workspace>/issues` (CREW-4930), normalized here so state files, logs and duplicate checks only see the full name.
+  const declared = missing.req(c?.route, `${where}.route`) as string;
+  const route = typeof declared === 'string' ? fullRouteName(declared) : declared;
   if (c?.hostPeriscopes === true && c?.hostPassengers !== true) {
     missing.add(`${where} (route "${route}") sets hostPeriscopes: true without hostPassengers: true — a Passenger must be able to board before they can open a periscope`);
   }
@@ -1718,7 +1721,10 @@ export function locateDir(
   return common ? find(dirname(resolve(target, common))) : undefined;
 }
 
-/** Look a route up by its `workspace/project` string — how `crew run <route>` addresses one. */
+/**
+ * Look a route up by the reference a person typed — how `crew run <route>` addresses one:
+ * its `workspace/project` string, or the workspace alone for `<workspace>/issues`.
+ */
 export function findRoute(cfg: CrewConfig, route?: string): Route {
   if (!route) {
     const enabled = cfg.routes.filter((r) => r.enabled);
@@ -1728,9 +1734,11 @@ export function findRoute(cfg: CrewConfig, route?: string): Route {
       `this ship has ${cfg.routes.length} routes — name one: ${cfg.routes.map((r) => r.route).join(', ')}`,
     );
   }
-  const found = cfg.routes.find((r) => r.route === route);
+  const names = cfg.routes.map((r) => r.route);
+  const wanted = canonicalRouteName(route, names);
+  const found = cfg.routes.find((r) => r.route === wanted);
   if (!found) {
-    throw new ConfigError(`no route "${route}" (have: ${cfg.routes.map((r) => r.route).join(', ')})`);
+    throw new ConfigError(`no route "${route}" (have: ${names.join(', ')}; a workspace alone means <workspace>/issues)`);
   }
   return found;
 }

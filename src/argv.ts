@@ -26,6 +26,31 @@ export function positionalArgs(argv: readonly string[]): string[] {
   return out;
 }
 
+/** The project a route reference that names only a workspace stands for (CREW-4930). */
+const DEFAULT_PROJECT = 'issues';
+
+/** A route name with its project: `paradium` is `paradium/issues`, a name with a `/` is itself. */
+export function fullRouteName(name: string): string {
+  return !name || name.includes('/') ? name : `${name}/${DEFAULT_PROJECT}`;
+}
+
+/**
+ * The configured route a person's reference means (CREW-4930). An exact match
+ * wins; otherwise a reference with no `/` (`paradium`, `paradium:pauldb`) means
+ * `<reference>/issues`. A reference matching neither comes back unchanged, so
+ * the caller's "no route" message quotes what was typed. Every command that
+ * takes a route argument goes through this. A `route:` in crew.yaml gets the
+ * same default from `fullRouteName`, so `routeNames` are always full.
+ */
+export function canonicalRouteName(ref: string, routeNames: readonly string[]): string {
+  if (routeNames.includes(ref)) return ref;
+  const full = fullRouteName(ref);
+  return routeNames.includes(full) ? full : ref;
+}
+
+const namesRoute = (ref: string, routeNames: readonly string[]): boolean =>
+  routeNames.includes(canonicalRouteName(ref, routeNames));
+
 const WORKTREE_ROLES = ['dev', 'design', 'qa'];
 
 const isTicketArg = (s: string | undefined): boolean => !!s && /^(?:[A-Za-z]+-)?\d+$/.test(s.trim());
@@ -49,7 +74,7 @@ export function splitWorktreeArgs(
   if (args.length > 1 && WORKTREE_ROLES.includes(args[args.length - 1] ?? '')) args.pop();
   const [a, b] = [args[0], args[1]];
   if (b !== undefined) return { route: a, ticket: b };
-  if (a !== undefined && isTicketArg(a) && !routeNames.includes(a)) return { ticket: a };
+  if (a !== undefined && isTicketArg(a) && !namesRoute(a, routeNames)) return { ticket: a };
   return { route: a, ticket: undefined };
 }
 
@@ -84,7 +109,7 @@ export function pickWorktreeRoute(
  */
 export function ticketCommandRoute(positional: readonly string[], routeNames: readonly string[]): string | undefined {
   const a = positional[1];
-  return a !== undefined && isTicketArg(a) && !routeNames.includes(a) ? undefined : a;
+  return a !== undefined && isTicketArg(a) && !namesRoute(a, routeNames) ? undefined : a;
 }
 
 /**

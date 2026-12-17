@@ -283,8 +283,10 @@ test('duplicate routes are refused — a route addresses itself', () => {
   assert.throws(() => loadConfig(dir, file), /duplicate route "issues\/dev-crew"/);
 });
 
-test('a route must be "workspace/project" — not a bare name, not more than one slash', () => {
-  const { dir, file } = withConfig(ONE.replace('route: issues/dev-crew', 'route: issues'));
+test('a route must be "workspace/project" — a bare workspace gets /issues, more than one slash is refused', () => {
+  const bare = withConfig(ONE.replace('route: issues/dev-crew', 'route: issues'));
+  assert.equal(loadConfig(bare.dir, bare.file).routes[0]!.route, 'issues/issues'); // CREW-4930
+  const { dir, file } = withConfig(ONE.replace('route: issues/dev-crew', 'route: issues/dev/crew'));
   assert.throws(() => loadConfig(dir, file), /route must be "workspace\/project"/);
 });
 
