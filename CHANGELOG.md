@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.200.6] — 2026-12-17
+
+- Pull request review now selects tickets by label when the Issues labels column links to a Labels table (CREW-4928).
+
 ## [0.200.5] — 2026-12-16
 
 - A ship now returns a ticket held by another ship only when its own run's agent key made the hand-off; a write it cannot attribute is left alone (CREW-4923).
