@@ -104,3 +104,11 @@ test('every key the loader accepts has an introduced-version row or is in the pr
 test('docs/remedies.md lists the structured hint', () => {
   assert.match(readFileSync(new URL('../docs/remedies.md', import.meta.url), 'utf8'), /crewUpdate/);
 });
+
+test('release.footprintHolds (CREW-4966) is off unless set, must be a boolean, and needs 0.203.0', () => {
+  const resolved = (extra: string) => parseRepoConfig(`version: 1\nrelease:\n  mode: integrate\n${extra}`, file, { crewVersion: '0.203.0' });
+  assert.equal(resolved('').release.footprintHolds, undefined);
+  assert.equal(resolved('  footprintHolds: true\n').release.footprintHolds, true);
+  assert.throws(() => resolved('  footprintHolds: yes please\n'), /release\.footprintHolds must be true or false/);
+  assert.equal(resolved('  footprintHolds: true\n').minVersionGap?.needed, '0.203.0');
+});

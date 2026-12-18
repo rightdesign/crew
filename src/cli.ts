@@ -161,7 +161,7 @@ import { findOrphansIn, listeners, ticketForPort, killGently, pidsInWorktree, wo
 import { gatherInbox, renderInbox } from './inbox.ts';
 import { renderStatus, type StatusRepo, type StatusLastRun, type StatusWait } from './status-render.ts';
 import { askQuestion, validateAsk, MAX_ANSWERS, MIN_ANSWERS, type ProposedAnswer } from './questions.ts';
-import { ignoreByRepo, planFootprintsFor, pushedEventExtra, readFootprintEvents } from './footprint-run.ts';
+import { holdRepos, ignoreByRepo, planFootprintsFor, pushedEventExtra, readFootprintEvents } from './footprint-run.ts';
 import { FOOTPRINT_DECLARED_EVENT, countedPaths, footprintVerdictText, mustYieldTo } from './footprint.ts';
 import { decideFleet, renderFleet, snapshot, changed, nextRoles, since } from './fleet.ts';
 import {
@@ -7375,7 +7375,7 @@ switch (command) {
       // A read that does not see the write yet must not read as "declared nothing".
       if (!evF.declared.has(ticketF.id)) evF.declared.set(ticketF.id, { paths: listed, at: new Date().toISOString() });
     }
-    const verdictF = mustYieldTo(ticketF, { tickets: openF, ...evF, ignoreByRepo: ignoreByRepo(route) });
+    const verdictF = mustYieldTo(ticketF, { tickets: openF, ...evF, ignoreByRepo: ignoreByRepo(route), holdRepos: holdRepos(route) });
     process.stdout.write(`${footprintVerdictText(displayKey(ticketF), verdictF)}\n`);
     break;
   }

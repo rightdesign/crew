@@ -152,7 +152,15 @@ needed work no ticket covers.
 
 **Parking on a shared file.** Tickets that would change the same
 files should not be built at the same time: they conflict one release at a time.
-Nothing is configured for this. Every ticket in flight has a **footprint**, the
+**This is off unless the repository opts in** with `release.footprintHolds: true`
+in its `.crew.yaml` (needs crew 0.203.0; declare `minCrewVersion: "0.203.0"`). It
+costs a start whenever two tickets share a file, even when the changes would not
+conflict: sharing a file rarely produces a merge conflict, and a `verified`,
+unmerged ticket keeps holding its files until it merges. With it off nothing is
+held or parked, `crew footprint` answers `PROCEED`, and a ticket parked for a
+shared file before the setting existed returns to its queue on the next poll.
+Declarations and push paths are still recorded. The rest of this section
+describes a repository that has opted in. Every ticket in flight has a **footprint**, the
 repo-relative files it is expected to change, kept in the Issues event log so
 every ship sees it:
 
@@ -191,6 +199,10 @@ before either sees the other; `crew footprint` re-reads the log after recording,
 and of two overlapping tickets that are both newly declared (in progress,
 nothing pushed) the later declaration yields, an exact tie going to the lower
 ticket number, so exactly one proceeds.
+
+*Mixed fleets:* every ship computes the hold itself, so a ship on a crew older
+than 0.203.0 keeps holding and yielding in a repository that has not opted in,
+until it updates.
 
 *Mixed versions:* a ship on a crew without this feature neither declares nor
 yields, and its pushes carry no paths. Its tickets have no footprint until a

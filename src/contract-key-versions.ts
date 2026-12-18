@@ -17,6 +17,7 @@ export const CONTRACT_KEY_INTRODUCED: Readonly<Record<string, string>> = {
   'docs.styleGuideCopy': '0.176.0',
   'feedback': '0.192.0',
   'feedback.autoReviewers': '0.194.0',
+  'release.footprintHolds': '0.203.0',
 };
 
 /** The dotted paths of every key `raw` sets, down to the second level (deeper keys are covered by their parent's entry). */

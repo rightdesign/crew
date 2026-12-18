@@ -2,7 +2,13 @@
  * Footprints (CREW-3387): every ticket in flight carries the set of repo-relative
  * files it is expected to change or has changed, and a ticket about to start
  * waits for any active ticket of the same repo that shares one of its files.
- * There is nothing to configure.
+ *
+ * The hold is OFF unless a repository opts in with `release.footprintHolds:
+ * true` in its contract (CREW-4966). It costs a start even when the two
+ * changes would not conflict: sharing a file rarely produces a merge conflict,
+ * and a `verified`, unmerged ticket holds its files until it merges. Declarations
+ * and push paths are recorded either way; only the hold is gated, here, by
+ * `holdRepos`.
  *
  * Where a footprint comes from:
  *  - predicted: the dev lane lists the files it expects to change before it
@@ -109,6 +115,12 @@ export interface FootprintInput {
   ignoreByRepo?: Map<string, ReadonlySet<string>>;
   /** Tickets already parked by a dependency: they neither wait here nor take a place in line. */
   dependencyBlocked?: Set<string>;
+  /**
+   * repo_ids whose contract turns footprint holds on (`release.footprintHolds`).
+   * Undefined means every repo holds (the pure function's own default, kept for
+   * its tests); the crew always passes it, so a repo not in it is never held.
+   */
+  holdRepos?: ReadonlySet<string>;
 }
 
 export interface FootprintWait {
@@ -148,6 +160,7 @@ export function planFootprints(input: FootprintInput): FootprintPlan {
   const byRepo = new Map<string, Ticket[]>();
   for (const t of input.tickets) byRepo.set(repoOf(t), [...(byRepo.get(repoOf(t)) ?? []), t]);
   for (const [repoId, tickets] of byRepo) {
+    if (input.holdRepos && !input.holdRepos.has(repoId)) continue;
     const extra = input.ignoreByRepo?.get(repoId);
     const held: { ticket: Ticket; files: Set<string> }[] = tickets.filter(isActive)
       .map((t) => ({ ticket: t, files: new Set(footprintOf(t, input.declared, input.pushed, extra)) }));
@@ -181,6 +194,7 @@ export function planFootprints(input: FootprintInput): FootprintPlan {
 export function mustYieldTo(
   self: Ticket, input: Omit<FootprintInput, 'dependencyBlocked'>,
 ): { waitingFor: string[]; files: string[] } | null {
+  if (input.holdRepos && !input.holdRepos.has(repoOf(self))) return null;
   const extra = input.ignoreByRepo?.get(repoOf(self));
   const mine = footprintOf(self, input.declared, input.pushed, extra);
   if (mine.length === 0) return null;
@@ -214,13 +228,16 @@ export function footprintWaitNote(w: { waitingFor: string[]; files: string[] }):
  * lists the footprints already on the open tickets, so a resumed run does not
  * declare again.
  */
-export function footprintDigestSection(route: string, recorded: { ticket: string; paths: string[] }[]): string {
+export function footprintDigestSection(route: string, recorded: { ticket: string; paths: string[] }[], holding = true): string {
   const lines = recorded.length
     ? recorded.map((r) => `- ${r.ticket}: ${r.paths.length ? describeFiles(r.paths, 8) : 'none'}`).join('\n')
     : '- none recorded yet';
+  const intro = holding
+    ? 'The crew keeps tickets that would change the same files from being built at the same time.'
+    : 'No repository on this route holds a start for a shared file (`release.footprintHolds` is off), so the answer is `PROCEED`; the footprint is recorded for the status display and any later overlap check.';
   return `### Footprint — declare before you build
 
-The crew keeps tickets that would change the same files from being built at the same time. When you pick up a ticket that has **no branch or worktree yet**, before you cut a worktree or change anything:
+${intro} When you pick up a ticket that has **no branch or worktree yet**, before you cut a worktree or change anything:
 
 1. Read the ticket and the code and list the repo-relative files you expect to change, including files you expect to create. A guess is fine; an empty list is allowed when you cannot tell.
 2. Run \`crew footprint ${route} <ticket tag> <path>...\` (just \`crew footprint ${route} <ticket tag>\` when a footprint is already recorded below), with the tag as the digest shows it. It records the list once, then checks it against the active work.

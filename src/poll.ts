@@ -28,7 +28,7 @@ import { acceptanceChecklistBlock, acceptanceLines } from './handoff-guard.ts';
 import { buildingDigest, DIRECTION_EVENT_TYPES, STATUS_EVENT_TYPES, qaDigest, type DigestEvent } from './digest.ts';
 import { loadRepoConfigTolerant, resolveRepoConfig, effectiveBranchTemplate } from './repo-config.ts';
 import { dirForRepo, reposOf } from './config.ts';
-import { planFootprintsFor, readFootprintEvents, type FootprintEvents } from './footprint-run.ts';
+import { holdRepos, planFootprintsFor, readFootprintEvents, type FootprintEvents } from './footprint-run.ts';
 import { footprintDigestSection, footprintOf, type FootprintPlan } from './footprint.ts';
 import { checkCrewFloor } from './crew-floor.ts';
 import { checkTrackerInterface, readForRoute } from './tracker-interface-read.ts';
@@ -579,7 +579,7 @@ export function writeDigest(
     const fp = d.footprintEvents;
     const recorded = fp ? d.tickets.filter((t) => fp.declared.has(t.id) && !['fixed', 'qa', 'verified'].includes(String(t.status)))
       .map((t) => ({ ticket: displayKey(t), paths: footprintOf(t, fp.declared, fp.pushed) })) : [];
-    const body = role === 'qa' ? qaDigest(input) : `${buildingDigest(input)}\n\n${footprintDigestSection(o.route.route, recorded)}`;
+    const body = role === 'qa' ? qaDigest(input) : `${buildingDigest(input)}\n\n${footprintDigestSection(o.route.route, recorded, holdRepos(o.route).size > 0)}`;
     const text = own ? `${ownRunBanner(own)}\n\n${body}` : body;
     const path = digestPath(stateDir, routeSlug(o.route.route), role, runId);
     writeFileSync(path, text);

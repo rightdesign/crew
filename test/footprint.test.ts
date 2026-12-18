@@ -174,3 +174,42 @@ test('the digest shows what is recorded so a resumed run does not declare again;
   assert.match(footprintVerdictText('CREW-2', null), /^PROCEED/);
   assert.equal(describeFiles(['a', 'b'], 3), '`a`, `b`');
 });
+
+// CREW-4966: the hold is opt-in per repository (release.footprintHolds).
+const shared = [T(1, 'in_progress'), T(2, 'accepted')];
+const sharedDecl = { 1: ['src/a.ts'], 2: ['src/a.ts'] };
+
+test('a repository that has not opted in is never held: no waits, and the lane check answers PROCEED', () => {
+  const off = plan(shared, sharedDecl, {}, { holdRepos: new Set() });
+  assert.equal(off.waits.size, 0);
+  const input = { tickets: [T(1, 'in_progress'), T(2, 'in_progress')], declared: decl(sharedDecl, '2026-11-15T10:00:00Z'), pushed: push({ 1: ['src/a.ts'] }), holdRepos: new Set<string>() };
+  assert.equal(mustYieldTo(T(2, 'in_progress'), input), null);
+  assert.match(footprintVerdictText('CREW-2', mustYieldTo(T(2, 'in_progress'), input)), /^PROCEED/);
+});
+
+test('an opted-in repository behaves as before, and only the repositories in the set hold', () => {
+  const on = plan(shared, sharedDecl, {}, { holdRepos: new Set(['r1']) });
+  assert.deepEqual(on.waits.get('id2')?.waitingFor, ['CREW-1']);
+  const other = [T(1, 'in_progress', { repo_id: 'r2' }), T(2, 'accepted', { repo_id: 'r2' }), ...shared];
+  const mixed = plan(other, sharedDecl, {}, { holdRepos: new Set(['r1']) });
+  assert.deepEqual([...mixed.waits.keys()], ['id2']);
+  const input = { tickets: [T(1, 'in_progress'), T(2, 'in_progress')], declared: decl(sharedDecl), pushed: push({ 1: ['src/a.ts'] }), holdRepos: new Set(['r1']) };
+  assert.deepEqual(mustYieldTo(T(2, 'in_progress'), input)?.waitingFor, ['CREW-1']);
+});
+
+test('a ticket parked for a shared file is restored once its repository is not opted in', () => {
+  const parked = [T(1, 'in_progress'), T(2, 'blocked')];
+  assert.ok(plan(parked, sharedDecl, {}, { holdRepos: new Set(['r1']) }).waits.has('id2'));
+  const off = plan(parked, sharedDecl, {}, { holdRepos: new Set() });
+  const steps = planSweep(parked, blockerInfoMap(parked, []), new Set(off.waits.keys()), undefined, off.waits);
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0]!.action, 'restore');
+});
+
+test('the digest tells the lane no hold applies when no repository on the route has opted in', () => {
+  const off = footprintDigestSection('ws/proj', [], false);
+  assert.match(off, /footprintHolds/);
+  assert.match(off, /answer is `PROCEED`/);
+  assert.doesNotMatch(off, /keeps tickets that would change the same files/);
+  assert.match(footprintDigestSection('ws/proj', [], true), /keeps tickets that would change the same files/);
+});

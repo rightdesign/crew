@@ -496,6 +496,13 @@ export interface RepoConfig {
      */
     parallelGates?: boolean;
     /**
+     * Hold a ticket's start while an active ticket of the repo shares a file
+     * with its footprint (CREW-3387). Off unless the repo opts in (CREW-4966):
+     * two tickets that touch the same file usually do not conflict, and a hold
+     * can last as long as a `verified`, unmerged ticket sits unmerged.
+     */
+    footprintHolds?: boolean;
+    /**
      * Rebuild the primary checkout with `hooks.build` after a release
      * fast-forwards it (CREW-3864). Off unless a repo executes its own built
      * output from the primary checkout (the crew repo's `dist/cli.js`).
@@ -645,8 +652,8 @@ export function worktreeNameProblem(template: string): string | null {
   return null;
 }
 export const RELEASE_KEYS = new Set([
-  'mode', 'ship', 'ci', 'verify', 'isolateFailures', 'rightOfWayMinutes', 'parallelGates', 'versioning', 'versionFiles', 'changelog', 'tag', 'tagPattern',
-  'mode', 'ship', 'ci', 'verify', 'pipeline', 'isolateFailures', 'rightOfWayMinutes', 'rebuildPrimary', 'versioning', 'versionFiles', 'changelog', 'tag', 'tagPattern',
+  'mode', 'ship', 'ci', 'verify', 'isolateFailures', 'rightOfWayMinutes', 'parallelGates', 'footprintHolds', 'versioning', 'versionFiles', 'changelog', 'tag', 'tagPattern',
+  'mode', 'ship', 'ci', 'verify', 'pipeline', 'isolateFailures', 'rightOfWayMinutes', 'rebuildPrimary', 'footprintHolds', 'versioning', 'versionFiles', 'changelog', 'tag', 'tagPattern',
 ]);
 /** Exported so `config.ts` validates a ship's `release:` fallback against the same lists. */
 export const VERSIONINGS: Versioning[] = ['auto', 'none'];
@@ -1065,6 +1072,11 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
 
   const rightOfWay = parseRightOfWayMinutes(raw.release?.rightOfWayMinutes, (m) => new RepoConfigError(`${file}: ${m}`));
 
+  const footprintHoldsRaw = raw.release?.footprintHolds;
+  if (footprintHoldsRaw !== undefined && typeof footprintHoldsRaw !== 'boolean') {
+    throw new RepoConfigError(`${file}: release.footprintHolds must be true or false (got "${String(footprintHoldsRaw)}")`);
+  }
+
   const parallelGatesRaw = raw.release?.parallelGates;
   if (parallelGatesRaw !== undefined && typeof parallelGatesRaw !== 'boolean') {
     throw new RepoConfigError(`${file}: release.parallelGates must be true or false (got "${String(parallelGatesRaw)}")`);
@@ -1178,6 +1190,7 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
       isolateFailures: isolateMax === undefined ? undefined : { maxCandidates: isolateMax },
       rightOfWayMinutes: rightOfWay,
       ...(parallelGatesRaw ? { parallelGates: true } : {}),
+      ...(footprintHoldsRaw ? { footprintHolds: true } : {}),
       rebuildPrimary,
       versioning,
       versionFiles,
@@ -1537,6 +1550,7 @@ export function resolveRepoConfig(
       },
       rightOfWayMinutes: repo?.release.rightOfWayMinutes ?? ship?.release?.rightOfWayMinutes ?? DEFAULT_RIGHT_OF_WAY_MINUTES,
       ...(repo?.release.parallelGates ? { parallelGates: true } : {}),
+      footprintHolds: repo?.release.footprintHolds ?? false,
       rebuildPrimary: repo?.release.rebuildPrimary ?? false,
       versioning: pick('release.versioning', stated('release.versioning', repo?.release.versioning),
         ship?.release?.versioning, DEFAULTS.versioning),
