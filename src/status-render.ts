@@ -31,7 +31,8 @@ export interface StatusRepo {
 }
 
 /** A ticket waiting for files active work shares (CREW-3387). */
-export interface StatusWait { ticket: string; waitingFor: string[]; files: string[] }
+/** A `fixed` ticket held for a merge conflict with active work (CREW-4967). */
+export interface StatusWait { ticket: string; waitingFor: string[]; files: string[]; asked?: boolean }
 
 export interface StatusShip {
   name: string;
@@ -149,9 +150,9 @@ export function renderStatus(v: StatusView, opts: { verbose: boolean; now?: numb
     if (shown.length < sorted.length) out.push(`  … ${sorted.length - shown.length} more (\`crew status --verbose\` lists all)`);
   }
 
-  // Footprint waits.
+  // Overlap holds (CREW-4967).
   for (const w of v.waits ?? []) {
-    out.push(`waiting:   ${w.ticket} — for ${w.waitingFor.join(', ')} on ${describeFiles(w.files)}`);
+    out.push(`held:      ${w.ticket} — waits for ${w.waitingFor.join(', ')} to merge, conflicts in ${describeFiles(w.files)}${w.asked ? '; question to the operator open' : ''}`);
   }
 
   // Releases.

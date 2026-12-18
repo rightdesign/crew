@@ -149,7 +149,7 @@ export async function replayPendingHandoffs(i: ReplayInput): Promise<string[]> {
         });
         if (!seen) await i.writer.postComment(t.id, text, seatId);
       }
-      await i.writer.postEvent(t.id, pushedEventBody(v.sha, v.remote, v.branch), seatId, 'pushed', co ? pushedEventExtra(co.dir, v.remote, co.cfg.branch.base, v.sha) : undefined);
+      await i.writer.postEvent(t.id, pushedEventBody(v.sha, v.remote, v.branch), seatId, 'pushed', co ? pushedEventExtra(co.dir, v.remote, co.cfg.branch.base, v.sha, v.branch, co.cfg.release.footprintHolds === true) : undefined);
       await i.writer.updateTicket(t.id, rec.patch);
       removePendingHandoff(i.stateDir, rec.ticketRecordId);
       i.log.emit(`${displayKey(t)}: replayed a pending hand-off at ${v.sha.slice(0, 7)} — handed on to QA`, at);

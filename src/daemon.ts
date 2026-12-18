@@ -92,6 +92,7 @@ import { claimStillHeld, namesOf, resolveTopCandidate } from './claim.ts';
 import { markCrewAssistedAtLaunch } from './crew-assisted.ts';
 import { refreshUnknownRepos, reportUnservable, repoLabelFor } from './repo-refresh.ts';
 import { applySweep } from './blocked.ts';
+import { applyOverlapDecision } from './overlap-run.ts';
 import { applyEpicSync } from './epics.ts';
 import { decideFleet } from './fleet.ts';
 import { runStalledSweep } from './stalled.ts';
@@ -770,6 +771,7 @@ async function applyRouteDecision(o: RunOnePassOptions, ctx: RoleAgentContext, d
   o.state.attention(o.route.route).persist(decision.attention);
   o.state.unroutable(o.route.route).persist(decision.unroutable);
 
+  await applyOverlapDecision(o.route, o.ship, decision.overlaps, emit);
   if (decision.sweep.length) {
     const tracker = new Tracker(o.route, o.ship);
     const seat = o.route.resolved?.seats.qa ?? o.route.resolved?.seats.dev ?? '';

@@ -85,9 +85,10 @@ test('--verbose carries the configuration the default leaves out', () => {
   assert.equal(count(full, 'releaser:'), 9);
 });
 
-test('tickets waiting for files active work shares are listed with what they wait for (CREW-3387)', () => {
+test('a ticket held for a merge conflict names what it waits for, the files, and an open question (CREW-4967)', () => {
   const v = idle();
-  v.waits = [{ ticket: 'CREW-2', waitingFor: ['CREW-1'], files: ['src/a.ts'] }];
-  assert.match(text(v), /waiting:\s+CREW-2 — for CREW-1 on `src\/a\.ts`/);
-  assert.doesNotMatch(text(idle()), /waiting:/);
+  v.waits = [{ ticket: 'CREW-2', waitingFor: ['CREW-1'], files: ['src/a.ts'], asked: true }, { ticket: 'CREW-4', waitingFor: ['CREW-3'], files: ['b.ts'] }];
+  assert.match(text(v), /held:\s+CREW-2 — waits for CREW-1 to merge, conflicts in `src\/a\.ts`; question to the operator open/);
+  assert.match(text(v), /held:\s+CREW-4 — waits for CREW-3 to merge, conflicts in `b\.ts`\n/);
+  assert.doesNotMatch(text(idle()), /held:/);
 });

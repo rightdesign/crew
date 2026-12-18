@@ -184,6 +184,8 @@ export interface DigestInput {
   blocked: Set<string>;
   /** {ticketId: {issue_id, issue_tag, status}} for every blocker named, closed ones included. */
   blockerInfo: Record<string, { issue_id?: string; issue_tag?: string | null; status?: string }>;
+  /** Tickets held for a merge conflict with another active ticket (CREW-4967): id -> what it waits for. */
+  overlapNotes?: Map<string, string>;
 }
 
 /**
@@ -417,6 +419,8 @@ function whoAssigned(t: DigestTicket, i: DigestInput): string {
 
 /** Every blocker this ticket names, with the status that decides whether it counts. */
 function blockers(t: DigestTicket, i: DigestInput): string {
+  const held = i.overlapNotes?.get(t.id);
+  if (held) return held;
   const list = (t.blocked_by ?? []).map((id) => {
     const info = i.blockerInfo[id];
     return `${info ? displayKey(info) : '?'} (${info?.status ?? 'unknown'})`;

@@ -150,64 +150,83 @@ branch and worktree). The poll's sweep parks it at `blocked` and restores it
 once every blocker is in a resolved status. QA bounces a hand-off that names
 needed work no ticket covers.
 
-**Parking on a shared file.** Tickets that would change the same
-files should not be built at the same time: they conflict one release at a time.
-**This is off unless the repository opts in** with `release.footprintHolds: true`
-in its `.crew.yaml` (needs crew 0.203.0; declare `minCrewVersion: "0.203.0"`). It
-costs a start whenever two tickets share a file, even when the changes would not
-conflict: sharing a file rarely produces a merge conflict, and a `verified`,
-unmerged ticket keeps holding its files until it merges. With it off nothing is
-held or parked, `crew footprint` answers `PROCEED`, and a ticket parked for a
-shared file before the setting existed returns to its queue on the next poll.
-Declarations and push paths are still recorded. The rest of this section
-describes a repository that has opted in. Every ticket in flight has a **footprint**, the
+**Parking on a shared file.** Tickets that would change the same files can
+conflict when they merge. A shared file is weak evidence of that (two changes to
+one file usually merge cleanly), and a start that does not happen is a certain
+cost, so a ticket is **never held at its start** for a shared file. What holds a
+ticket is a real conflict, found by a trial merge when it pushes, and the
+operator decides what happens. **This is off unless the repository opts in** with
+`release.footprintHolds: true` in its `.crew.yaml` (needs crew 0.203.0; declare
+`minCrewVersion: "0.203.0"`; the trial merge and question need crew 0.204.0).
+With it off nothing is held, ordered, advised or asked for an overlap, `crew
+footprint` answers `PROCEED` with no advice, and a ticket parked for a shared
+file by an older crew returns to its queue on the next poll. Declarations and
+push paths are still recorded. The rest of this section describes a repository
+that has opted in.
+
+*Footprints are advice.* Every ticket in flight has a **footprint**, the
 repo-relative files it is expected to change, kept in the Issues event log so
 every ship sees it:
 
 - *Predicted:* before it cuts a worktree, the dev lane reads the ticket and the
   code and runs `crew footprint NNN <path>...`, which records a
-  `footprint_declared` event once and answers `PROCEED` or `YIELD`. A ticket is
-  not asked again; the lane digest lists the recorded footprints so a resumed run
-  does not declare twice.
+  `footprint_declared` event once and **always answers `PROCEED`**. When the
+  declared paths meet an active ticket it also prints one `ADVICE` line per
+  ticket: for one that has pushed, its key, status, branch and the shared files,
+  so the agent can read that diff and write around it; for an `in_progress`
+  ticket with nothing pushed, its key and the files it declared. The lane digest
+  lists the recorded footprints so a resumed run does not declare twice.
 - *Actual:* every `pushed` event records the paths the branch changes against
-  the base (`metadata.paths`, both sides of a rename).
+  the base (`metadata.paths`, both sides of a rename), the branch
+  (`metadata.branch`) and the trial merge result (`metadata.trial`, below).
 - *In force:* while `in_progress`, the declared paths plus the newest push's
   paths; from `fixed` on, the newest push's paths only. The changelog, the
   version files (`release.changelog`, `release.versionFiles`) and package manager
   lockfiles never count.
 
-A ticket waits when its footprint shares an exact path (no globs, no
-directories) with an active ticket of the same repository: `in_progress`,
-`fixed`, `qa`, or `verified` and not yet merged. `needs_info`, `blocked`,
-closed and released tickets hold nothing, so tickets waiting on one start on the
-next poll. The lane that gets `YIELD` sets the ticket back to `accepted`, clears
-the assignee and ends the run without a worktree; the poll's sweep then parks it
-at `blocked` with a note naming the ticket and files, exactly as for a
-dependency, and restores it when nothing holds its files. A parked ticket is not
-offered to a lane, so waiting costs one short run per ticket. When several wait on
-the same files the oldest is restored first and the others wait on it. `crew
-status` lists each waiting ticket, what it waits for and the files.
+*The trial merge.* When a ticket pushes, the pushing ship merges its branch, in
+memory (`git merge-tree --write-tree`, no worktree), against each other unmerged
+branch on the remote (newest first, at most 40) and writes the branches it
+conflicts with, and the files, on the `pushed` event as `metadata.trial`. When
+the trial cannot run (a git older than 2.38, nothing readable) the event carries
+no `trial` and no overlap is inferred: it fails open. Two tickets of one
+repository **overlap** when the newer of their two latest pushes recorded a
+conflict with the other's branch. Sharing files without a conflict is not an
+overlap: both are built, verified and merged with no wait and no question. The
+decision is a pure function of the board and the log, so every ship agrees.
 
-Only starts are held: a ticket in flight is never stopped because a push grows
-into another footprint (right of way after a conflict hand-back
-handles that). A ticket with no declaration, an empty one, or one from a ship
-that cannot declare simply runs.
+*Who is held.* Of two overlapping tickets the one further along is ahead (status
+`verified`, `qa`, `fixed`, `in_progress`; then the earlier push; then the lower
+ticket number). A **`fixed` ticket that is behind is held**: it keeps its status
+and is kept from QA until the ticket ahead is merged, after which it is rebased
+(the usual conflict hand-back) and reaches QA. A ticket still `in_progress`, or
+already in QA, is not stopped. The hold also ends when the other ticket leaves
+the active set without merging (closed, parked for a person), or a later push
+of either ticket removes the conflict. Overlaps are re-evaluated on every poll.
 
-Several ships agree because the decision is a pure function of the board and the
-log. Two ships that pick up overlapping tickets in the same moment both declare
-before either sees the other; `crew footprint` re-reads the log after recording,
-and of two overlapping tickets that are both newly declared (in progress,
-nothing pushed) the later declaration yields, an exact tie going to the lower
-ticket number, so exactly one proceeds.
+*The operator decides.* When a ticket is held, its operator (the ticket's
+`operator_id`, else the route's operator, else nobody by name) is asked once, in
+one question, which names the other ticket, its status and who has it, and the
+conflicting files, with two answers: **Hold until `<other>` is merged** and
+**Continue**. Where the app maps the questions part the question is a record
+with answer buttons; otherwise it is a comment, and a person's reply that starts
+with `continue` or `hold` is the answer. **Continue** lifts the hold on the next
+poll and the ticket goes on to QA and merge as if no overlap had been found
+(whichever of the two merges second takes the rebase). **Hold**, and no answer,
+keep it held; there is no timeout into Continue. An answer covers the overlaps
+the question named: an overlap with a different ticket found later asks again.
+The question is withdrawn if the overlap ends before it is answered. The answer
+is the operator's, never a lane agent's (seat comments are not replies); the
+event log records the question (`overlap_asked`) and who answered and what
+(`overlap_answered`). `crew status` lists each held ticket, what it waits for,
+the conflicting files and whether a question is open.
 
-*Mixed fleets:* every ship computes the hold itself, so a ship on a crew older
-than 0.203.0 keeps holding and yielding in a repository that has not opted in,
-until it updates.
-
-*Mixed versions:* a ship on a crew without this feature neither declares nor
-yields, and its pushes carry no paths. Its tickets have no footprint until a
-newer ship's push records one, so they are treated as fail-open. Nothing breaks;
-the benefit is partial until every ship is upgraded.
+*Mixed versions:* a ship on a crew older than 0.204.0 writes pushes with no
+trial result, so its tickets are never held or asked, and (if the repository
+opted in) it may still yield a start for a shared file by its own older rule
+until it updates; a ticket parked that way is restored by a newer ship's poll.
+A ticket with no declaration, an empty one, or one from a ship that cannot
+declare simply runs.
 
 `approved` matters for the opposite reason: the runner must know which status
 it may **never** set, because that is the one where a person authorises work.

@@ -357,6 +357,19 @@ code; an Investigation may prototype as evidence, committed but never handed
 off. Fetch the `Question and Investigation Tickets` skill for the procedure
 before going further, and never change a ticket's `report_type` yourself.
 
+**Overlap with other tickets.** A ticket is never held at its start for a shared
+file: `crew footprint` always answers `PROCEED`. When it also prints `ADVICE`
+lines, another active ticket changes the same files. Read what that ticket
+changes (its pushed branch, or the files it declared) and write around it so the
+two merge cleanly; do not wait, do not stop, and do not set the ticket back to
+`accepted`. What holds a ticket is a real merge conflict, found by a trial merge
+when it is pushed: a `fixed` ticket that conflicts with one further along is kept
+from QA until that one is merged, and its operator is asked whether to hold or
+continue. **That answer is the operator's.** Never answer the question, post a
+reply that reads as one, or lift a hold yourself; a lane agent's comment is not
+an answer. If your ticket comes back as the one behind, merge the base into the
+branch as for any hand-back.
+
 1. **Cut the worktree.** `crew worktree <tag>` (the ticket's tag as the digest
    shows it, the same for `crew footprint` and `crew ask`) is the preferred route: it
    syncs, cuts from the remote branch when one exists and fresh from the

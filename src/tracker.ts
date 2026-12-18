@@ -153,6 +153,9 @@ export interface StatusChange {
   api_key_id?: string | null;
 }
 
+/** A question record as the tracker read it (CREW-4967). */
+export interface QuestionRow { id: string; ticketId: string; text: string; answered: boolean; chosenLabel?: string; answeredBy?: string }
+
 export interface Comment {
   id: string;
   ticket_id: string;
@@ -1405,6 +1408,39 @@ export class Tracker {
       ]),
       limit: 100,
     });
+  }
+
+  /**
+   * Every non-withdrawn question asked as `askedBy` (CREW-4967), with the
+   * chosen answer's label read back so the choice is the same on every ship.
+   * The overlap rule reads these (`overlap-run.ts`); this only gathers.
+   */
+  async listQuestionRows(part: { questionsModelId: string; answersModelId: string }, askedBy: string): Promise<QuestionRow[]> {
+    const q = this.contract.questions;
+    const st = this.contract.questionStatuses;
+    const rows = await this.client.records.list<Record<string, unknown>>(part.questionsModelId, {
+      filters: encodeFilters([{ columnName: q.askedBy, operator: 'EQ', value: askedBy }]),
+      limit: 500,
+    });
+    const idOf = (v: unknown): string => (typeof v === 'string' ? v : v && typeof v === 'object' ? String((v as { id?: unknown }).id ?? '') : '');
+    const out: QuestionRow[] = [];
+    const labels = new Map<string, string>();
+    for (const r of rows) {
+      const status = String(r[q.status] ?? '');
+      if (![st.open, st.answered].includes(status)) continue;
+      const row: QuestionRow = { id: String(r.id), ticketId: idOf(r[q.parent]), text: String(r[q.text] ?? ''), answered: status === st.answered };
+      if (row.answered) {
+        const chosen = q.chosenAnswer ? idOf(r[q.chosenAnswer]) : '';
+        if (chosen && !labels.has(chosen)) {
+          try { labels.set(chosen, String((await this.client.records.get<Record<string, unknown>>(part.answersModelId, chosen))[this.contract.answers.label] ?? '')); } catch { labels.set(chosen, ''); }
+        }
+        if (chosen) row.chosenLabel = labels.get(chosen) ?? '';
+        const by = q.answeredBy ? idOf(r[q.answeredBy]) : '';
+        if (by) row.answeredBy = by;
+      }
+      out.push(row);
+    }
+    return out;
   }
 
   async updateRecord(modelId: string, id: string, fields: Record<string, unknown>): Promise<void> {

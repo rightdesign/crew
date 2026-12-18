@@ -1339,3 +1339,26 @@ export function syncPassengerCheckout(
 export function cloneFailureMarker(dir: string): string {
   return `${dir}.clone-failed`;
 }
+
+/**
+ * A trial merge of `other` into `sha` with no worktree (CREW-4967):
+ * `git merge-tree --write-tree --name-only`, which exits 0 for a clean merge
+ * and 1 for a conflict, listing the conflicted paths after the tree id up to
+ * the first blank line. Null when it could not run (a git older than 2.38, an
+ * unknown ref), so the caller records nothing and fails open.
+ */
+export function trialMergeConflicts(cwd: string, sha: string, other: string): string[] | null {
+  try {
+    execGit(cwd, ['merge-tree', '--write-tree', '--name-only', '--no-messages', sha, other]);
+    return [];
+  } catch (e) {
+    const err = e as { status?: number; stdout?: unknown };
+    if (err.status !== 1) return null;
+    // An unknown ref also exits 1, with no tree id on the first line: that is "could not run", not a conflict.
+    const all = String(err.stdout ?? '').split('\n');
+    if (!/^[0-9a-f]{40,64}$/.test((all[0] ?? '').trim())) return null;
+    const lines = all.slice(1);
+    const end = lines.findIndex((l) => l.trim() === '');
+    return [...new Set((end < 0 ? lines : lines.slice(0, end)).map((l) => l.trim()).filter(Boolean))];
+  }
+}

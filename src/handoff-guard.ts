@@ -497,7 +497,7 @@ export interface BranchLink { column: string; url(branch: string): string | null
 
 /** Posts the `pushed` event and, where the table has the column, records the branch's web page beside it. */
 async function postPushed(i: HandoffGuardInput, ticketId: string, sha: string, remote: string, branch: string, log: Record<string, unknown>): Promise<void> {
-  await i.writer.postEvent(ticketId, pushedEventBody(sha, remote, branch), i.seatId, 'pushed', pushedEventExtra(i.dir, remote, i.cfg.branch.base, sha));
+  await i.writer.postEvent(ticketId, pushedEventBody(sha, remote, branch), i.seatId, 'pushed', pushedEventExtra(i.dir, remote, i.cfg.branch.base, sha, branch, i.cfg.release.footprintHolds === true));
   const url = i.branchLink?.url(branch);
   if (!i.branchLink || !url) return;
   try {
@@ -1060,7 +1060,7 @@ export async function guardStrayHandoffs(i: StrayGuardInput): Promise<void> {
       const v = inspectHandoff(co.dir, co.cfg, t, i.role);
       i.log.warn(`${displayKey(t)} was handed off by a run that did not claim it`, at);
       if (v.kind === 'pushed') {
-        await i.writer.postEvent(t.id, pushedEventBody(v.sha, v.remote, v.branch), i.seatId, 'pushed', pushedEventExtra(co.dir, v.remote, co.cfg.branch.base, v.sha));
+        await i.writer.postEvent(t.id, pushedEventBody(v.sha, v.remote, v.branch), i.seatId, 'pushed', pushedEventExtra(co.dir, v.remote, co.cfg.branch.base, v.sha, v.branch, co.cfg.release.footprintHolds === true));
       } else if (v.kind === 'bounce') {
         // The remote tip is only "ours to bounce" when this checkout's branch is
         // missing from it or strictly ahead of it. A remote that is ahead of (or

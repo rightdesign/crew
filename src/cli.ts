@@ -161,8 +161,10 @@ import { findOrphansIn, listeners, ticketForPort, killGently, pidsInWorktree, wo
 import { gatherInbox, renderInbox } from './inbox.ts';
 import { renderStatus, type StatusRepo, type StatusLastRun, type StatusWait } from './status-render.ts';
 import { askQuestion, validateAsk, MAX_ANSWERS, MIN_ANSWERS, type ProposedAnswer } from './questions.ts';
-import { holdRepos, ignoreByRepo, planFootprintsFor, pushedEventExtra, readFootprintEvents } from './footprint-run.ts';
-import { FOOTPRINT_DECLARED_EVENT, countedPaths, footprintVerdictText, mustYieldTo } from './footprint.ts';
+import { holdRepos, ignoreByRepo, pushedEventExtra, readFootprintEvents } from './footprint-run.ts';
+import { applyOverlapDecision, readOverlapQuestions } from './overlap-run.ts';
+import { decideOverlaps, planOverlaps } from './overlap.ts';
+import { FOOTPRINT_DECLARED_EVENT, countedPaths, footprintAdvice, footprintVerdictText } from './footprint.ts';
 import { decideFleet, renderFleet, snapshot, changed, nextRoles, since } from './fleet.ts';
 import {
   discover, get as connectGet, listWorkspaces, renderConnection, renderExistingRouteReport, ConnectHttpError, provisionReleaseLocks, linkOperatorRow, createOperatorRow,
@@ -3611,6 +3613,11 @@ switch (command) {
       }
 
       for (const e of fleet.entries) {
+        if (e.error || !e.decision) continue;
+        await applyOverlapDecision(e.route, cfg.ship, e.decision.overlaps, emit.forRoute(e.route.route), dryRun || command === 'poll');
+      }
+
+      for (const e of fleet.entries) {
         if (e.error || !e.decision || !e.decision.sweep.length) continue;
         // Route-scoped (CREW-979): this loop covers every reachable route,
         // not just the winner, so the top-level `emit` (stamped routes[0]
@@ -3884,6 +3891,7 @@ switch (command) {
       state.unroutable(route.route).persist(decision.unroutable);
     }
 
+    await applyOverlapDecision(route, cfg.ship, decision.overlaps, emit, dryRun);
     if (decision.sweep.length) {
       if (dryRun) {
         for (const s of decision.sweep) {
@@ -6983,7 +6991,7 @@ switch (command) {
             }
             await trD.updateTicket(id, patch);
           },
-          postPushed: (id, sha, rem, branch) => trD.postEvent(id, pushedEventBody(sha, rem, branch), memberD, 'pushed', pushedEventExtra(repoD.dir, rem, base, sha)),
+          postPushed: (id, sha, rem, branch) => trD.postEvent(id, pushedEventBody(sha, rem, branch), memberD, 'pushed', pushedEventExtra(repoD.dir, rem, base, sha, branch, repoD.config.release.footprintHolds === true)),
           stopTunnel: (id) => {
             const sc = readSidecars(cfg.ship.stateDir).find((x) => x.ticketRecordId === id);
             return sc && stopRecordedTunnel(sc) ? 1 : 0;
@@ -7375,8 +7383,9 @@ switch (command) {
       // A read that does not see the write yet must not read as "declared nothing".
       if (!evF.declared.has(ticketF.id)) evF.declared.set(ticketF.id, { paths: listed, at: new Date().toISOString() });
     }
-    const verdictF = mustYieldTo(ticketF, { tickets: openF, ...evF, ignoreByRepo: ignoreByRepo(route), holdRepos: holdRepos(route) });
-    process.stdout.write(`${footprintVerdictText(displayKey(ticketF), verdictF)}\n`);
+    // CREW-4967: never a reason to wait; the advice names the active tickets that touch the same files.
+    const adviceF = footprintAdvice(ticketF, { tickets: openF, ...evF, ignoreByRepo: ignoreByRepo(route), holdRepos: holdRepos(route) });
+    process.stdout.write(`${footprintVerdictText(displayKey(ticketF), adviceF)}\n`);
     break;
   }
 
@@ -8328,8 +8337,13 @@ switch (command) {
       const open = await openTicketsOnce(statusTracker);
       const blockerInfo = blockerInfoMap(open, await statusTracker.ticketsByIds(missingBlockerIds(open)));
       heldReleases = describeHeld(heldByBlockers(open, statusTracker.contract.statuses.verified, blockerInfo, new Set(statusTracker.contract.statuses.resolved)));
-      waitViews = [...planFootprintsFor(route, open, await readFootprintEvents(statusTracker), computeBlockedIds(open, blockerInfo, { resolved: new Set(statusTracker.contract.statuses.resolved) })).waits.values()]
-        .map((w) => ({ ticket: displayKey(w.ticket), waitingFor: w.waitingFor, files: w.files }));
+      // CREW-4967: fixed tickets held for a merge conflict with active work, and whether the operator was asked.
+      const fpEvents = await readFootprintEvents(statusTracker);
+      const decided = decideOverlaps(
+        planOverlaps({ tickets: open, pushed: fpEvents.pushed, holdRepos: holdRepos(route) }),
+        await readOverlapQuestions(statusTracker, route, await statusTracker.commentsForTickets(open.map((t) => t.id))),
+      );
+      waitViews = [...decided.held.values()].map((h) => ({ ticket: displayKey(h.ticket), waitingFor: h.waitingFor, files: h.files, asked: h.asked }));
       // CREW-3386: verified branches waiting for a ticket handed back for a conflict.
       const minutes = Math.min(...(await resolvedRepos(route)).map((r) => r.config.release.rightOfWayMinutes ?? DEFAULT_RIGHT_OF_WAY_MINUTES), DEFAULT_RIGHT_OF_WAY_MINUTES);
       if (open.some((t) => t.status === statusTracker.contract.statuses.verified)) {

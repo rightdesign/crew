@@ -6,12 +6,12 @@
 
 import type { Route } from './config.ts';
 import { reposOf, rowSettingsFor } from './config.ts';
-import { gitOk } from './git.ts';
+import { gitOk, trialMergeConflicts } from './git.ts';
 import { loadRepoConfigTolerant, resolveRepoConfig } from './repo-config.ts';
 import type { Ticket, Tracker } from './tracker.ts';
 import {
-  FOOTPRINT_DECLARED_EVENT, declarations, normalizePath, pushedMetadata, planFootprints, pushes,
-  type Declaration, type FootprintPlan, type PushInfo,
+  FOOTPRINT_DECLARED_EVENT, declarations, normalizePath, pushedMetadata, pushes,
+  type Declaration, type PushInfo, type TrialConflict,
 } from './footprint.ts';
 
 export interface FootprintEvents { declared: Map<string, Declaration>; pushed: Map<string, PushInfo> }
@@ -57,13 +57,46 @@ export function holdRepos(route: Route): Set<string> {
   return new Set([...settingsByRepo(route)].filter(([, s]) => s.holds).map(([id]) => id));
 }
 
-export function planFootprintsFor(
-  route: Route, tickets: Ticket[], ev: FootprintEvents, dependencyBlocked?: Set<string>,
-): FootprintPlan {
-  return planFootprints({ tickets, ...ev, ignoreByRepo: ignoreByRepo(route), holdRepos: holdRepos(route), dependencyBlocked });
+/** How many other remote branches one push is trial-merged against, newest first. */
+export const MAX_TRIAL_BRANCHES = 40;
+
+/**
+ * The trial merge at push (CREW-4967): `sha` merged, in memory, against every
+ * other unmerged branch on `<remote>` (newest first, capped), recording the
+ * ones it conflicts with and the files. Which of those branches belong to an
+ * active ticket of the repository is decided later from the board, so this
+ * needs no ticket list. Undefined when no branch could be tried (no remote
+ * branches readable, or `merge-tree --write-tree` unavailable), which leaves
+ * the event as an older crew would have written it: no overlap is ever
+ * invented from a missing result.
+ */
+export function trialMergeAtPush(dir: string, remote: string, base: string, sha: string, self?: string): { conflicts: TrialConflict[] } | undefined {
+  const listed = gitOk(dir, ['for-each-ref', '--no-merged', `${remote}/${base}`, '--sort=-committerdate', '--format=%(refname:short)', `refs/remotes/${remote}/`]);
+  if (listed === null) return undefined;
+  const skip = new Set([`${remote}/${base}`, `${remote}/HEAD`, ...(self ? [`${remote}/${self}`] : [])]);
+  const refs = listed.split('\n').map((r) => r.trim()).filter((r) => r && !skip.has(r)).slice(0, MAX_TRIAL_BRANCHES);
+  const conflicts: TrialConflict[] = [];
+  let tried = 0;
+  for (const ref of refs) {
+    const files = trialMergeConflicts(dir, sha, ref);
+    if (files === null) continue;
+    tried++;
+    if (files.length) conflicts.push({ branch: ref.slice(remote.length + 1), files: files.map(normalizePath) });
+  }
+  return refs.length > 0 && tried === 0 ? undefined : { conflicts };
 }
 
-/** The metadata for a `pushed` event: the paths `sha` changes against `<remote>/<base>` in `dir`. */
-export function pushedEventExtra(dir: string, remote: string, base: string, sha: string): { paths: string[] } | undefined {
-  return pushedMetadata(gitOk(dir, ['diff', '--no-renames', '--name-only', `${remote}/${base}...${sha}`]));
+/**
+ * The metadata for a `pushed` event: the paths `sha` changes against
+ * `<remote>/<base>` in `dir`, the branch, and (when `trial`) the trial merge
+ * result against the other branches. `trial` is false for a repository that
+ * has not turned overlap handling on, so its events stay as before.
+ */
+export function pushedEventExtra(
+  dir: string, remote: string, base: string, sha: string, branch?: string, trial = false,
+): { paths?: string[]; branch?: string; trial?: { conflicts: TrialConflict[] } } | undefined {
+  const paths = pushedMetadata(gitOk(dir, ['diff', '--no-renames', '--name-only', `${remote}/${base}...${sha}`]));
+  const result = trial ? trialMergeAtPush(dir, remote, base, sha, branch) : undefined;
+  if (!paths && !branch) return undefined;
+  return { ...(paths ?? {}), ...(branch ? { branch } : {}), ...(result ? { trial: result } : {}) };
 }

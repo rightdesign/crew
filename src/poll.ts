@@ -28,8 +28,10 @@ import { acceptanceChecklistBlock, acceptanceLines } from './handoff-guard.ts';
 import { buildingDigest, DIRECTION_EVENT_TYPES, STATUS_EVENT_TYPES, qaDigest, type DigestEvent } from './digest.ts';
 import { loadRepoConfigTolerant, resolveRepoConfig, effectiveBranchTemplate } from './repo-config.ts';
 import { dirForRepo, reposOf } from './config.ts';
-import { holdRepos, planFootprintsFor, readFootprintEvents, type FootprintEvents } from './footprint-run.ts';
-import { footprintDigestSection, footprintOf, type FootprintPlan } from './footprint.ts';
+import { holdRepos, readFootprintEvents, type FootprintEvents } from './footprint-run.ts';
+import { planOverlaps, decideOverlaps, heldLine, emptyOverlapDecision, type OverlapDecision } from './overlap.ts';
+import { readOverlapQuestions } from './overlap-run.ts';
+import { footprintDigestSection, footprintOf } from './footprint.ts';
 import { checkCrewFloor } from './crew-floor.ts';
 import { checkTrackerInterface, readForRoute } from './tracker-interface-read.ts';
 import { repairAgentRows } from './agents-auto-sync.ts';
@@ -54,9 +56,10 @@ export interface CycleDecision {
   /** The workspace's Ships rows (CREW-1371), empty when it has no Ships table. */
   ships: ShipRow[];
   blocked: Set<string>;
-  /** Tickets held back for a file shared with active work, and the footprints on record (CREW-3387). */
-  footprints?: FootprintPlan;
+  /** The footprints and pushes on record (CREW-3387, CREW-4967). */
   footprintEvents?: FootprintEvents;
+  /** Fixed tickets held for a merge conflict with active work, and the question writes that follow (CREW-4967). */
+  overlaps?: OverlapDecision;
   info: BlockerInfo;
   sweep: SweepStep[];
   /**
@@ -213,13 +216,20 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   // The app's own resolved set (CREW-3642/3646): a mapped `closed_obsolete` counts everywhere.
   const resolvedStatuses = new Set(tracker.contract.statuses.resolved);
   const blocked = computeBlockedIds(tickets, info, { resolved: resolvedStatuses });
-  // CREW-3387: tickets held back because they would change a file an active
-  // ticket changes. Parked like a dependency-blocked ticket, so they join
-  // `blocked` for selection; a ticket already parked by a dependency takes no
-  // place in line here.
+  // CREW-4967: a `fixed` ticket whose pushed branch conflicts, in a trial
+  // merge, with an active ticket further along is held from QA until that one
+  // is merged, unless its operator chose Continue. It stays `fixed`; joining
+  // `blocked` is what keeps QA from taking it.
   const footprintEvents = await optional('footprint events', readFootprintEvents(tracker), { declared: new Map(), pushed: new Map() });
-  const footprintPlan = planFootprintsFor(route, tickets, footprintEvents, new Set(blocked));
-  for (const id of footprintPlan.waits.keys()) blocked.add(id);
+  let overlaps = emptyOverlapDecision();
+  try {
+    const found = planOverlaps({ tickets, pushed: footprintEvents.pushed, holdRepos: holdRepos(route) });
+    const rows = await readOverlapQuestions(tracker, route, comments);
+    overlaps = decideOverlaps(found, rows, { askable: true });
+  } catch (e) {
+    emit.warn(`could not work out overlaps this cycle: ${(e as Error).message}`);
+  }
+  for (const id of overlaps.held.keys()) blocked.add(id);
 
   emit.enter('sweep');
   const roster = buildRoster(configuredMembers(route), crewRows);
@@ -250,7 +260,7 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   if (diag.selfBlocked.length) {
     emit.warn(`ticket(s) blocking themselves, parked permanently: ${diag.selfBlocked.join(', ')}`);
   }
-  const sweep = planSweep(tickets, info, blocked, workModes, footprintPlan.waits, resolvedStatuses);
+  const sweep = planSweep(tickets, info, blocked, workModes, resolvedStatuses);
   const holdReleases = planHoldReleases(tickets, tracker.contract);
   const stalled = planStalled(tickets, comments, ships, tracker.contract, holds, Date.now(), workModes, stalledEvents);
   const skipped = await skippedCounts(tracker, tickets, projectModes);
@@ -391,7 +401,7 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   const selection = selectRole(selectionInput);
   const actionable = actionableSummary(selectionInput, selection.pending);
   const decision: CycleDecision = {
-    tickets, comments, roster, ships, blocked, footprints: footprintPlan, footprintEvents, info, sweep, epicSync, holdReleases, stalled, stranded, selection, actionable, watermark, directionEvents, statusChanges,
+    tickets, comments, roster, ships, blocked, footprintEvents, overlaps, info, sweep, epicSync, holdReleases, stalled, stranded, selection, actionable, watermark, directionEvents, statusChanges,
     selectionInput, attention: attentionCurrent, unroutable, repoRows,
   };
 
@@ -575,6 +585,7 @@ export function writeDigest(
       },
       blocked: d.blocked,
       blockerInfo: d.info,
+      overlapNotes: new Map([...(d.overlaps?.held ?? [])].map(([id, h]) => [id, heldLine(h)])),
     };
     const fp = d.footprintEvents;
     const recorded = fp ? d.tickets.filter((t) => fp.declared.has(t.id) && !['fixed', 'qa', 'verified'].includes(String(t.status)))
