@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.204.0] — 2026-12-18
+
+- CREW-4967 Overlap detection now holds a ticket only when a trial merge at push finds a real conflict, and asks its operator whether to hold or continue; a shared file no longer holds a start. A ship on an older crew writes pushes with no trial result, so its tickets are neither held nor asked.
+
 ## [0.203.0] — 2026-12-18
 
 - CREW-4966 Footprint holds are now off unless a repository sets release.footprintHolds: true; a shared file no longer holds a start by default, and tickets already parked for one are released. A ship on an older crew keeps holding in a repository that has not opted in until it updates.
