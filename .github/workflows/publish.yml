@@ -1,13 +1,37 @@
-# Publishes @tablation/crew to npm when a v* tag is pushed. The tag push comes
-# from crew's own release phase (`release.mode: ci_auto` in .crew.yaml), which
-# bumps package.json and CHANGELOG.md, commits `Release vX.Y.Z` and pushes
-# main and the annotated tag; nobody runs `npm version` or `git tag` by hand.
+# Publishes @tablation/crew to npm and its compiled binaries to a GitHub Release
+# when a v* tag is pushed. The tag push comes from crew's own release phase
+# (`release.mode: ci_auto` in .crew.yaml), which bumps package.json and
+# CHANGELOG.md, commits `Release vX.Y.Z` and pushes main and the annotated tag;
+# nobody runs `npm version` or `git tag` by hand.
+#
+# npm and the binaries are ONE release. A version on npm without its binaries
+# is incomplete: crew-macos and the app's updater read the GitHub Release feed,
+# not npm. Publishing to npm cannot be undone, so it comes after everything
+# that can fail for a reason outside our code (a macOS runner that is never
+# acquired, a build error):
+#
+#   binaries  (macOS, contents: read)   build + package, upload as an artifact
+#   publish   (ubuntu, id-token: write) needs binaries; npm publish
+#   release   (ubuntu, contents: write) needs binaries + publish; GitHub Release
+#
+# A failed or never-started `binaries` job therefore leaves nothing on npm and
+# no Release. Every step is safe to repeat, so "Re-run failed jobs" on a red
+# run finishes the release whichever job failed (the artifact stays with the
+# run): `publish` skips a version npm already has, and `release` uses
+# `--clobber`. The Release is created last so the feed never advertises a
+# version npm lacks. Permissions are split so the job with the npm OIDC token
+# never holds contents: write, and the reverse.
+#
+# workflow_dispatch (no tag): runs `binaries` and `publish` (a build check plus
+# an npm publish of the checked-out package.json version, skipped if npm
+# already has it); `release` is tag-only and does not run.
 #
 # Auth is npm Trusted Publishing (OIDC): no NPM_TOKEN secret anywhere. The
 # package's npmjs.com Settings page must list this repo + this workflow
 # filename (publish.yml) + the `npm` environment as its trusted publisher.
 # The runner needs npm >= 11.5.1 for OIDC, hence the `npm install -g npm`
 # step — pnpm publish shells out to npm, so that is the version that matters.
+
 name: Publish to npm
 
 on:
@@ -17,12 +41,55 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
+  # Compiled standalone binaries for machines without Node (the Crew macOS app
+  # bundles the darwin ones and updates from the release feed). macOS, not
+  # ubuntu: build-binaries.sh needs `lipo` for the universal darwin binary.
+  # scripts/publish-binaries.sh is the manual equivalent of this job plus
+  # `release`.
+  binaries:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - uses: oven-sh/setup-bun@v2
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check package version matches the tag
+        if: github.ref_type == 'tag'
+        run: |
+          expected="${GITHUB_REF_NAME#v}"
+          actual="$(node -p "require('./package.json').version")"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::package.json is at $actual but the tag is v$expected"
+            exit 1
+          fi
+
+      - run: scripts/build-binaries.sh
+      - run: scripts/package-binaries.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-release
+          path: dist-release/*
+          if-no-files-found: error
+
   publish:
+    needs: binaries
     runs-on: ubuntu-latest
     environment: npm
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4
 
@@ -52,49 +119,33 @@ jobs:
             exit 1
           fi
 
+      # A re-run after npm already took the version must not fail here.
       - name: Publish
-        run: pnpm publish --access public --provenance --no-git-checks
+        run: |
+          name="$(node -p "require('./package.json').name")"
+          version="$(node -p "require('./package.json').version")"
+          if [ "$(npm view "$name@$version" version 2>/dev/null)" = "$version" ]; then
+            echo "$name@$version is already on npm; nothing to publish"
+          else
+            pnpm publish --access public --provenance --no-git-checks
+          fi
 
-  # Compiled standalone binaries for machines without Node (the Crew macOS app
-  # bundles the darwin ones and updates from this release feed). Needs
-  # contents: write to attach assets, so it is its own job rather than widening
-  # the npm job's token. scripts/publish-binaries.sh is the manual equivalent.
-  binaries:
+  release:
     if: github.ref_type == 'tag'
-    # macOS, not ubuntu: build-binaries.sh needs `lipo` for the universal
-    # darwin binary.
-    runs-on: macos-latest
+    needs: [binaries, publish]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version-file: .nvmrc
-          cache: pnpm
-
-      - uses: oven-sh/setup-bun@v2
-
-      - run: pnpm install --frozen-lockfile
-
-      - name: Check package version matches the tag
-        run: |
-          expected="${GITHUB_REF_NAME#v}"
-          actual="$(node -p "require('./package.json').version")"
-          if [ "$actual" != "$expected" ]; then
-            echo "::error::package.json is at $actual but the tag is v$expected"
-            exit 1
-          fi
-
-      - run: scripts/build-binaries.sh
-      - run: scripts/package-binaries.sh
+          name: dist-release
+          path: dist-release
 
       - name: Attach to the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --verify-tag --notes "Release $GITHUB_REF_NAME"

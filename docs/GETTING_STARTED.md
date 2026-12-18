@@ -221,6 +221,15 @@ The binary resolves its prompts and `package.json` from its own directory
 Maintainers can publish the same assets by hand with
 `scripts/publish-binaries.sh` when Actions is unavailable.
 
+A release is complete only with both the npm package and the binaries on its
+GitHub Release. The `Publish to npm` workflow builds the binaries first, then
+publishes to npm, then creates the Release, so a failed or never-started macOS
+job leaves nothing on npm. If a run ends red part-way, open it in GitHub and
+choose "Re-run failed jobs": every step is safe to repeat (a version npm
+already has is skipped, the Release upload overwrites). Without Actions, run
+`scripts/publish-binaries.sh vX.Y.Z` for the Release half and `pnpm publish`
+for npm.
+
 The same tarball is what the Crew app carries inside it. Releases are also
 listed on the [Install](/install) page.
 
