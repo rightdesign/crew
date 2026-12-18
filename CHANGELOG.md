@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.202.0] — 2026-12-18
+
+- CREW-4963 A refused repo contract with an unknown key says updating crew may fix it and carries a `crewUpdate` hint for clients, and `crew doctor` warns when a contract uses a key newer than its `minCrewVersion` and names the value to declare.
+
 ## [0.201.2] — 2026-12-17
 
 - The daemon no longer starts a second run on a ticket while an earlier run on it is still working or finishing (CREW-4954).
