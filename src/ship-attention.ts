@@ -23,7 +23,7 @@ import { INTERVAL_SECONDS, findOnPath, pathFor, dockerPathProblem } from './inst
 import { existsSync, statfsSync } from 'node:fs';
 import type { State } from './state.ts';
 import { baseBranchUnsafe, describeUnsafeBase, refreshBaseBranch, type BaseRefreshOutcome } from './git.ts';
-import { loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, NEWER_CONTRACT_PHRASE, newerContractSummary, type NewerContractNote } from './repo-config.ts';
+import { loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, NEWER_CONTRACT_PHRASE, UPDATE_CREW_PHRASE, newerContractSummary, type NewerContractNote } from './repo-config.ts';
 import { mapFilePath } from './repo-map.ts';
 
 export type ShipAttentionKind = 'role_parked' | 'hook_missing' | 'release_stale' | 'docker_missing' | 'base_unsafe' | 'base_stale' | 'stalled' | 'disk_low' | 'worktree_held' | 'crew_outdated' | 'tracker_unreachable' | 'seat_forbidden' | 'agent_log_refused' | 'periscope_idle' | 'seat_key_unreadable' | 'workspace_auth' | 'workspace_allowance' | 'repo_unservable' | 'sandbox_cache' | 'sandbox_build_failed' | 'repo_contract_refused' | 'repo_contract_newer' | 'tunnel_rejected' | 'relay_control_unsupported' | 'release_merge_failed' | 'deploy_guarded' | 'toolchain_signed_out' | 'seat_cannot_write' | 'noop_runs' | 'sandbox_leak' | 'disk_pressure' | 'disk_full' | 'daemon_start_failed' | 'repo_platform_unreleasable' | 'list_truncated' | 'seat_missing' | 'ci_run_failed' | 'tracker_interface' | 'release_lock_missing' | 'run_failed' | 'release_stopped' | 'release_setup_failing' | 'checkout_failed' | 'route_stopped' | 'tickets_unplaceable' | 'self_repair_failed' | 'connect_incomplete' | 'pr_feedback_unreadable' | 'pr_feedback_reply_failed' | 'pr_feedback_question';
@@ -325,14 +325,18 @@ export function repoContractRefusedItem(repo: string, detail: string, nowIso = n
     return {
       kind: 'repo_contract_refused', key: repoContractRefusedKey(repo), since: nowIso,
       message: `${repo}: this crew is older than its repo contract needs and the repository is skipped — ${stripCommandHint(detail)}`,
-      remedy: { action: 'none', repo, detail: 'upgrade crew to resume; `crew doctor` names the versions' },
+      remedy: { action: 'none', repo, detail: 'upgrade crew to resume; `crew doctor` names the versions', crewUpdate: 'required' },
       blocks: { scope: 'route', repo },
     };
   }
+  // CREW-4963: an unknown key is a mistake or a setting from a newer crew; the file is not necessarily wrong.
+  const maybeNewer = detail.includes(UPDATE_CREW_PHRASE);
   return {
     kind: 'repo_contract_refused', key: repoContractRefusedKey(repo), since: nowIso,
-    message: `${repo}: its repo contract is refused and the repository is skipped — ${stripCommandHint(detail)}. Resumes automatically once the file is valid on its base`,
-    remedy: { action: 'none', repo, detail: 'fix the file; `crew doctor` names the problem' },
+    message: `${repo}: its repo contract is refused and the repository is skipped — ${stripCommandHint(detail)}. Resumes automatically once the file is valid on its base${maybeNewer ? ' or this crew is updated' : ''}`,
+    remedy: maybeNewer
+      ? { action: 'none', repo, detail: 'the file has a key this crew does not know: fix it if it is a typo, otherwise update crew (the Crew app updates it, or `npm install -g @tablation/crew`)', crewUpdate: 'possible' }
+      : { action: 'none', repo, detail: 'fix the file; `crew doctor` names the problem' },
     blocks: { scope: 'route', repo },
   };
 }

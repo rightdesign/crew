@@ -2,6 +2,7 @@ import type { ShipAttentionItem } from './ship-attention.ts';
 import { stripCommandHint, remedyHint, type Blocks, type Remedy } from './remedy.ts';
 import { hookCommand, hookBlocks, normalizeItem, splitUnsafeBase, DOCKER_DAEMON_KEY, DOCKER_REMEDY } from './ship-attention.ts';
 import { formatRowDifference, formatRowProblem, type RepoRowDifference, type RepoRowProblem } from './repo-row-settings.ts';
+import { minVersionGapMessage, type MinVersionGap } from './contract-key-versions.ts';
 import type { StyleGuideFailure } from './style-guide.ts';
 
 /**
@@ -61,6 +62,8 @@ export function repoFindings(o: {
   rowProblems?: RepoRowProblem[];
   /** Settings where the repository's file overrides a different value on its `Repos` row (CREW-4264). A notice only. */
   rowDifferences?: RepoRowDifference[];
+  /** CREW-4963: keys the contract uses that need a newer `minCrewVersion` than it declares. */
+  minVersionGap?: MinVersionGap;
   base: { message: string; failed: boolean; skipRest: boolean };
   hooks: Partial<Record<(typeof HOOK_NAMES)[number], string | undefined>>;
   onPath: (command: string) => boolean;
@@ -86,6 +89,9 @@ export function repoFindings(o: {
   for (const d of o.rowDifferences ?? []) {
     problems.push({ severity: 'note', kind: 'repo_row_overridden', ...at, message: formatRowDifference(o.repo, d), setting: d.setting, appValue: d.appValue, fileValue: d.fileValue, remedy: none() });
   }
+  if (o.minVersionGap) {
+    problems.push({ severity: 'attention', kind: 'repo_contract_min_version', ...at, message: `${o.repo}: ${minVersionGapMessage(o.minVersionGap)}`, remedy: none(`add minCrewVersion: "${o.minVersionGap.needed}" to the repository's .crew.yaml`) });
+  } else passed++;
   if (o.base.skipRest) {
     problems.push({
       severity: 'blocker', kind: 'repo_missing_checkout', ...at, message: `${o.repo}: ${o.base.message}`,

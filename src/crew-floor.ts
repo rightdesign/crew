@@ -31,7 +31,7 @@ export function outdatedItem(have: string, floor: string, nowIso = new Date().to
   return {
     kind: 'crew_outdated', key: CREW_OUTDATED_KEY, since: nowIso,
     message: `crew ${have} is below this workspace's minimum ${floor} — no ticket will be picked until it is updated. Resumes automatically once the version satisfies the floor`,
-    remedy: { action: 'none', detail: 'update crew: the Crew app updates it, or `npm install -g @tablation/crew`' },
+    remedy: { action: 'none', detail: 'update crew: the Crew app updates it, or `npm install -g @tablation/crew`', crewUpdate: 'required' },
     blocks: { scope: 'ship' },
   };
 }

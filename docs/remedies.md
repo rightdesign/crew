@@ -5,7 +5,7 @@
 ## `remedy`
 
 ```ts
-remedy: { action: RemedyAction; route?: string; repo?: string; role?: string; tool?: string; toolchain?: string; detail?: string }
+remedy: { action: RemedyAction; route?: string; repo?: string; role?: string; tool?: string; toolchain?: string; detail?: string; crewUpdate?: 'required' | 'possible' }
 ```
 
 | Action | Meaning |
@@ -22,6 +22,17 @@ remedy: { action: RemedyAction; route?: string; repo?: string; role?: string; to
 The list is closed, but a later crew may add to it: **a client that meets an action it does not know ignores it, shows the message and offers nothing.**
 
 `detail` is meant to be shown by a client only on `needs_admin`. On every other action it is the terminal user's hint, which may name a command. A `needs_admin` detail names no `crew` command.
+
+## `crewUpdate`
+
+A field beside `action`, not a new action: a client that predates it ignores it, which is the same as ignoring an unknown action but keeps the action list closed. It says an update of crew may resolve the item, so a client can offer one without reading the message.
+
+| Value | Meaning | Raised by |
+| --- | --- | --- |
+| `required` | The condition is known to need a newer crew: a repo contract declares a `minCrewVersion` above the running crew, or the workspace's minimum crew version is above it. | `repo_contract_refused` (declared newer contract), `crew_outdated` |
+| `possible` | A refusal a newer crew might not make: the repo contract has an unknown key, which is either a mistake or a setting added by a newer crew. Fixing the file is the other way out. | `repo_contract_refused` (unknown key) |
+
+Absent when updating crew would not help. A client offers an update on `required`, and may offer one alongside "fix the file" on `possible`.
 
 ## `blocks`
 
@@ -49,7 +60,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `checkout_failed` | from the cause (see below) | `route` (repo) |
 | `ci_run_failed` | `none` | `release` while the version is not live |
 | `connect_incomplete` | per step: `needs_admin` for a refused write, a missing table or column, or missing agent rows; `pick_seat` when a person has to choose a row; `sign_in` on a 401 or with no operator; `reconnect` when running connect again can complete it; else `none` | `route`, `seat` or `release` when the missing piece stops it, else nothing |
-| `crew_outdated` | `none` | `ship` |
+| `crew_outdated` | `none`; `crewUpdate: required` | `ship` |
 | `daemon_start_failed` | when no route can run a pass: `reconnect` for a route that has a key but no resolved ids, else `sign_in` for a route with no readable key; any other start failure `none` | `ship` |
 | `disk_full` | `none` | `ship` |
 | `deploy_guarded` | `none` | `release` |
@@ -70,7 +81,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `release_stale` | `install_scheduler` | `release` |
 | `release_stopped` | from the cause (see below) | `release` (repo) |
 | `repo_contract_newer` | `none` | |
-| `repo_contract_refused` | `none` | `route` (repo) |
+| `repo_contract_refused` | `none`; `crewUpdate` is `required` for a contract that declares a newer `minCrewVersion`, `possible` for an unknown key | `route` (repo) |
 | `repo_platform_unreleasable` | `none` | `release` |
 | `repo_unservable` | `none` | `route` (repo) |
 | `role_parked` | `locate_tool` when the binary is not found, else `none` | `seat` |
@@ -155,6 +166,7 @@ Conditions that do not stop a seat or a release (sweeps, heartbeats, comments an
 | `repo_config_invalid` | `none` | `route` (repo) |
 | `repo_missing_checkout` | `none` | `route` (repo) |
 | `repo_row_overridden` | `none` | |
+| `repo_contract_min_version` | `none`; `detail` names the `minCrewVersion` to declare | |
 | `repo_row_setting` | `none` | |
 | `role_cap_above_ship_cap` | `none` | |
 | `route_no_api_key` | `sign_in` | `route` |

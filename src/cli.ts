@@ -183,6 +183,7 @@ import { summarizeOutcomes, summarizeJobs, withFix, describeRunOutcome, type Job
 import { syncSkills, fetchSkillOverrides, skillMarkerWarnings, describeSkillSyncOutcome, SkillSyncError } from './skills.ts';
 import { listLogEntries, showLogEntry, formatBeforeEdit, LogbookError } from './logbook.ts';
 import { readRepoSetupPrompt } from './repo-setup-prompt.ts';
+import { minVersionGapMessage } from './contract-key-versions.ts';
 import { checkRepoSpec, checkHookSyntax, renderRepoCheck } from './repos-check.ts';
 import { parseHooksArgs, repoDirOf, suggestHooks, selectRecipes, parseHookOverrides, planRouteHooks, clearRouteHooks, starterRepoConfig, existingRepoConfig } from './repos-hooks.ts';
 import { runAgentSuggest, AgentSuggestError, type AgentSuggestion } from './repos-hooks-agent.ts';
@@ -8456,7 +8457,7 @@ switch (command) {
         }
         for (const r of repos) {
           const f = repoFindings({
-            route: c.route, repo: r.name, dir: r.dir, notes: validateEffective(r.config), rowProblems: r.config.rowProblems, rowDifferences: r.config.rowDifferences,
+            route: c.route, repo: r.name, dir: r.dir, notes: validateEffective(r.config), rowProblems: r.config.rowProblems, rowDifferences: r.config.rowDifferences, minVersionGap: r.config.minVersionGap,
             base: doctorBaseReport(r, r.config.branch.base, baseHealth), hooks: r.config.hooks,
             onPath: (cmd) => !!findOnPath(cmd, doctorSchedulerPath),
             // CREW-3007: on a sandbox ship the hooks run in the image, so the host PATH is not asked.
@@ -8783,6 +8784,8 @@ switch (command) {
       for (const p2 of validateEffective(config)) {
         R.line(`                   - release readiness: ${p2}\n`);
       }
+      // CREW-4963: a warning only; the contract still loads.
+      if (config.minVersionGap) R.line(`                   WARNING ${minVersionGapMessage(config.minVersionGap)}\n`);
       // CREW-4260: what the Repos row supplies, and what in it crew refused.
       const fromTracker = Object.keys(config.provenance).filter((k) => config.provenance[k] === 'tracker');
       if (fromTracker.length) R.line(`                   from the tracker's Repos row: ${fromTracker.join(', ')}\n`);

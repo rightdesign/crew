@@ -25,6 +25,15 @@ export interface Remedy {
    * any other action, the hint a terminal user is given instead of the default.
    */
   detail?: string;
+  /**
+   * CREW-4963: updating crew may resolve this, for a client that can offer an
+   * update without reading message text. `required`: the condition is known to
+   * need a newer crew (a contract or the workspace floor says so). `possible`:
+   * it is a refusal a newer crew would not make, but the file may also simply
+   * be wrong. Beside `action` rather than a new action, because an older client
+   * ignores a field it does not know and would ignore a new action just the same.
+   */
+  crewUpdate?: 'required' | 'possible';
 }
 
 export interface BlockedSeat { route: string; role: string }

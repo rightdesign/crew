@@ -40,10 +40,10 @@ test('a crew that meets the minimum still refuses an unknown key as a typo', () 
   );
 });
 
-test('an unknown key with no minimum declared is refused with today\'s message', () => {
+test("an unknown key with no minimum declared is refused as a typo or a newer crew's setting, saying so", () => {
   assert.throws(
     () => parseRepoConfig(contract({ release: 'futureKey: true' }), file, { crewVersion: '0.167.0' }),
-    (e: Error) => !(e instanceof NewerContractError) && e instanceof RepoConfigError && /^\/r\/\.crew\.yaml: unknown release key: futureKey \(allowed: .*\)$/.test(e.message),
+    (e: Error) => !(e instanceof NewerContractError) && e instanceof RepoConfigError && /^\/r\/\.crew\.yaml: unknown release key: futureKey \(allowed: .*\) — or a setting from a newer crew than 0\.167\.0; updating crew may fix it$/.test(e.message),
   );
 });
 

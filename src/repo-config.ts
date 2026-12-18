@@ -19,6 +19,7 @@ import { parse } from 'yaml';
 import { gitOk } from './git.ts';
 import { parseSandboxNetwork } from './sandbox-policy.ts';
 import { compareVersions, parseVersion } from './version-compare.ts';
+import { minVersionGap, type MinVersionGap } from './contract-key-versions.ts';
 import { isPlatformRequirement, type PlatformRequirement } from './platform.ts';
 import { REPO_ROW_SETTINGS, parseRowCells, repoPathProblem, rowDifference, type RepoRowCells, type RepoRowDifference, type RepoRowProblem, type RepoRowValues } from './repo-row-settings.ts';
 
@@ -441,6 +442,8 @@ export interface RepoConfig {
   feedback?: RepoFeedback;
   /** Set when an older crew ignored keys of a newer contract and still serves the repository (CREW-3874). */
   newerContract?: NewerContractNote;
+  /** Set when the contract uses keys a crew older than `needed` refuses, and declares no `minCrewVersion` that says so (CREW-4963). */
+  minVersionGap?: MinVersionGap;
   /** Absent means the defaults (`inspector: proxy`). */
   periscope?: RepoPeriscope;
   sandbox?: RepoSandbox;
@@ -540,6 +543,9 @@ export class NewerContractError extends RepoConfigError {}
 /** The words every surface (loader, attention item, `crew doctor`) uses for a repo this crew is too old to serve. */
 export const NEWER_CONTRACT_PHRASE = 'needs a newer crew';
 
+/** Said after an unknown-key refusal that a newer crew may fix (CREW-4963); `repoContractRefusedItem` keys off it. */
+export const UPDATE_CREW_PHRASE = 'updating crew may fix it';
+
 /** What an older crew skipped in a newer contract and still served the repository (CREW-3874). */
 export interface NewerContractNote {
   /** The `minCrewVersion` the contract declares. */
@@ -602,6 +608,9 @@ export type BumpSize = (typeof BUMP_SIZES)[number];
 export const TOP_LEVEL = new Set([
   'version', 'minCrewVersion', 'platform', 'shell', 'branch', 'worktrees', 'docs', 'hooks', 'labels', 'release', 'sandbox', 'periscope', 'feedback',
 ]);
+/** The keys the loader accepts under `feedback` and `docs`; exported for the introduced-version test (CREW-4963). */
+export const FEEDBACK_KEYS = new Set(['enabled', 'quietMinutes', 'autoReviewers']);
+export const DOCS_KEYS = new Set(['triagePolicy', 'designGuide', 'styleGuideCopy']);
 /** The keys the loader accepts under `sandbox`. */
 export const SANDBOX_KEYS = new Set(['image', 'packages', 'setup', 'warm', 'hosts', 'toolchains']);
 const BRANCH_KEYS = new Set(['base', 'name', 'push', 'remote', 'lowercase']);
@@ -635,14 +644,14 @@ export function worktreeNameProblem(template: string): string | null {
   }
   return null;
 }
-const RELEASE_KEYS = new Set([
+export const RELEASE_KEYS = new Set([
   'mode', 'ship', 'ci', 'verify', 'isolateFailures', 'rightOfWayMinutes', 'parallelGates', 'versioning', 'versionFiles', 'changelog', 'tag', 'tagPattern',
   'mode', 'ship', 'ci', 'verify', 'pipeline', 'isolateFailures', 'rightOfWayMinutes', 'rebuildPrimary', 'versioning', 'versionFiles', 'changelog', 'tag', 'tagPattern',
 ]);
 /** Exported so `config.ts` validates a ship's `release:` fallback against the same lists. */
 export const VERSIONINGS: Versioning[] = ['auto', 'none'];
 const CI_KEYS = new Set(['provider', 'ref']);
-const PIPELINE_KEYS = new Set(['qa', 'production', 'pipeline', 'qaTimeoutSeconds', 'qaIntervalSeconds', 'startTimeoutSeconds']);
+export const PIPELINE_KEYS = new Set(['qa', 'production', 'pipeline', 'qaTimeoutSeconds', 'qaIntervalSeconds', 'startTimeoutSeconds']);
 const VERIFY_KEYS = new Set(['match', 'timeoutSeconds', 'intervalSeconds']);
 const ISOLATE_KEYS = new Set(['maxCandidates']);
 /** How many merged branches a failed release build may build one by one. */
@@ -735,7 +744,7 @@ export function findRepoConfig(dir: string): string | null {
  * otherwise mean a suite that silently never runs, which is the worst
  * outcome available for a test hook.
  */
-function rejectUnknown(obj: unknown, allowed: Set<string>, where: string, file: string, newer?: NewerContext): void {
+function rejectUnknown(obj: unknown, allowed: Set<string>, where: string, file: string, newer?: NewerContext, running?: string): void {
   if (!obj || typeof obj !== 'object') return;
   const unknown = Object.keys(obj as object).filter((k) => !allowed.has(k));
   if (unknown.length > 0) {
@@ -750,9 +759,13 @@ function rejectUnknown(obj: unknown, allowed: Set<string>, where: string, file: 
           `this repository ${NEWER_CONTRACT_PHRASE} (${newer.required} or later) and is skipped until crew is upgraded`,
       );
     }
+    // CREW-4963: with no newer minimum declared, an unknown key is a mistake or a
+    // setting from a crew newer than this one; the message says both, so the
+    // reader does not chase a typo in a valid file.
+    const upgrade = running !== undefined ? ` — or a setting from a newer crew than ${running}; ${UPDATE_CREW_PHRASE}` : '';
     throw new RepoConfigError(
       `${file}: unknown ${where} ${unknown.length === 1 ? 'key' : 'keys'}: ${unknown.join(', ')}` +
-        ` (allowed: ${[...allowed].sort().join(', ')})`,
+        ` (allowed: ${[...allowed].sort().join(', ')})${upgrade}`,
     );
   }
 }
@@ -824,19 +837,19 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
     && (compareVersions(running, minRaw) ?? 0) < 0;
   const newer: NewerContext | undefined = newerThanRunning ? { required: (minRaw as string).trim(), running: running as string, ignored: [] } : undefined;
 
-  rejectUnknown(raw, TOP_LEVEL, 'top-level', file, newer);
-  rejectUnknown(raw.hooks, new Set(HOOK_NAMES), 'hooks', file, newer);
-  rejectUnknown(raw.labels, new Set(HOOK_NAMES), 'labels', file, newer);
-  rejectUnknown(raw.release, RELEASE_KEYS, 'release', file, newer);
-  rejectUnknown(raw.release?.ci, CI_KEYS, 'release.ci', file, newer);
-  rejectUnknown(raw.release?.verify, VERIFY_KEYS, 'release.verify', file, newer);
-  rejectUnknown(raw.release?.isolateFailures, ISOLATE_KEYS, 'release.isolateFailures', file, newer);
-  rejectUnknown(raw.branch, BRANCH_KEYS, 'branch', file, newer);
-  rejectUnknown(raw.worktrees, new Set(['copy', 'prefix', 'name']), 'worktrees', file, newer);
-  rejectUnknown(raw.periscope, new Set(['inspector']), 'periscope', file, newer);
-  rejectUnknown(raw.feedback, new Set(['enabled', 'quietMinutes', 'autoReviewers']), 'feedback', file, newer);
-  rejectUnknown(raw.docs, new Set(['triagePolicy', 'designGuide', 'styleGuideCopy']), 'docs', file, newer);
-  rejectUnknown(raw.sandbox, SANDBOX_KEYS, 'sandbox', file, newer);
+  rejectUnknown(raw, TOP_LEVEL, 'top-level', file, newer, running);
+  rejectUnknown(raw.hooks, new Set(HOOK_NAMES), 'hooks', file, newer, running);
+  rejectUnknown(raw.labels, new Set(HOOK_NAMES), 'labels', file, newer, running);
+  rejectUnknown(raw.release, RELEASE_KEYS, 'release', file, newer, running);
+  rejectUnknown(raw.release?.ci, CI_KEYS, 'release.ci', file, newer, running);
+  rejectUnknown(raw.release?.verify, VERIFY_KEYS, 'release.verify', file, newer, running);
+  rejectUnknown(raw.release?.isolateFailures, ISOLATE_KEYS, 'release.isolateFailures', file, newer, running);
+  rejectUnknown(raw.branch, BRANCH_KEYS, 'branch', file, newer, running);
+  rejectUnknown(raw.worktrees, new Set(['copy', 'prefix', 'name']), 'worktrees', file, newer, running);
+  rejectUnknown(raw.periscope, new Set(['inspector']), 'periscope', file, newer, running);
+  rejectUnknown(raw.feedback, FEEDBACK_KEYS, 'feedback', file, newer, running);
+  rejectUnknown(raw.docs, DOCS_KEYS, 'docs', file, newer, running);
+  rejectUnknown(raw.sandbox, SANDBOX_KEYS, 'sandbox', file, newer, running);
 
   const sandboxNetwork = parseSandboxNetwork(raw.sandbox, file, (m) => new RepoConfigError(m));
 
@@ -982,7 +995,7 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
         'the crew never runs a deploy script in this mode. Remove it',
     );
   }
-  rejectUnknown(raw.release?.pipeline, PIPELINE_KEYS, 'release.pipeline', file, newer);
+  rejectUnknown(raw.release?.pipeline, PIPELINE_KEYS, 'release.pipeline', file, newer, running);
   let pipeline: PipelineSettings | undefined;
   if (raw.release?.pipeline !== undefined && raw.release?.pipeline !== null) {
     const pr = raw.release.pipeline;
@@ -1138,12 +1151,14 @@ export function parseRepoConfig(text: string, file: string, opts: { crewVersion?
     throw new RepoConfigError(`${file}: periscope.inspector must be "proxy" or "repo"`);
   }
 
+  const gap = minVersionGap(raw, typeof minRaw === 'string' ? minRaw.trim() : undefined);
   const feedback = parseFeedback(raw.feedback, (m) => new RepoConfigError(`${file}: ${m}`));
 
   return {
     version: SPEC_VERSION,
     ...(feedback ? { feedback } : {}),
     ...(newer && newer.ignored.length > 0 ? { newerContract: { required: newer.required, running: newer.running, keys: newer.ignored } } : {}),
+    ...(gap ? { minVersionGap: gap } : {}),
     branch,
     worktrees,
     ...(inspectorRaw ? { periscope: { inspector: inspectorRaw as PeriscopeInspector } } : {}),
@@ -1456,6 +1471,7 @@ export function resolveRepoConfig(
   const effective: EffectiveRepoConfig = {
     version: SPEC_VERSION,
     ...(repo?.newerContract ? { newerContract: repo.newerContract } : {}),
+    ...(repo?.minVersionGap ? { minVersionGap: repo.minVersionGap } : {}),
     // Repo-only, like platform: what a repo needs installed is a fact about it.
     ...(repo?.sandbox ? { sandbox: repo.sandbox } : {}),
     ...(repo?.feedback ? { feedback: repo.feedback } : {}),
