@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.205.0] — 2026-12-19
+
+- CREW-4980 A verified ticket in a hybrid project on a GitHub repo now gets a pull request and moves to In Review instead of being merged by the crew.
+
 ## [0.204.0] — 2026-12-18
 
 - CREW-4967 Overlap detection now holds a ticket only when a trial merge at push finds a real conflict, and asks its operator whether to hold or continue; a shared file no longer holds a start. A ship on an older crew writes pushes with no trial result, so its tickets are neither held nor asked.
