@@ -144,7 +144,7 @@ import { sandboxImageForRun } from './sandbox-image.ts';
 import { makeSandboxHygiene, diskFullStop } from './sandbox-hygiene.ts';
 import { SandboxCache, type CacheRepo, cacheSettingsOf, makeCachePass, unmirroredRepos, sandboxCacheKey, parseRemote, type PassRepo, type RefreshOutcome } from './sandbox-cache.ts';
 import { buildWhoami, formatWhoami } from './whoami.ts';
-import { projectModeLabels, seatProjectRestrictions, withoutManualVerified } from './work-mode.ts';
+import { modeOf, projectModeLabels, seatProjectRestrictions, withoutManualVerified } from './work-mode.ts';
 import { operatorTodo } from './attention.ts';
 import { operatorAttribution } from './operator-attribution.ts';
 import { probeSeats, mergeSeatAttention, seatMissingKey, seatMissingProblems, type SeatProbe } from './seat-missing.ts';
@@ -3008,6 +3008,13 @@ async function releasePhase(
     }
     const batchCapped = batchCapActive(capEvents, scope);
 
+    // CREW-4980: a ticket in a hybrid project, in a repo on GitHub, is handed to a person as a
+    // pull request instead of being merged by the crew, when the contract has a review status.
+    const hybridReviewIds = new Set<string>();
+    if (tracker.contract.statuses.reviewing && repo.release.mode !== 'external' && forgeDescriptorFor(target.forgeHost).kind === 'github') {
+      for (const t of tickets) if (modeOf(t, releaseModes) === 'hybrid') hybridReviewIds.add(t.id);
+    }
+
     const claimed = new Map<string, string | null>();
     const missingHooks: string[] = [];
     const outcome = await runRelease({
@@ -3021,7 +3028,8 @@ async function releasePhase(
       contract: tracker.contract, tickets, blockerInfo, emit: remit, scope, verifiedShas,
       ...(contractRefusal ? { contractRefusal: (contractRefusal as Error).message } : {}),
       state: state.release(scope),
-      reviewColumns: repo.release.mode === 'external' ? await tracker.reviewColumns() : undefined,
+      reviewColumns: repo.release.mode === 'external' || hybridReviewIds.size ? await tracker.reviewColumns() : undefined,
+      hybridReviewIds,
       forge: { host: target.forgeHost, remote: target.remote },
       ci: (() => {
         if (!isQueryableCiProvider(repo.release.ci.provider) || (repo.release.mode !== 'ci_auto' && repo.release.mode !== 'ci_manual')) return undefined;

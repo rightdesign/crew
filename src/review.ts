@@ -74,11 +74,13 @@ export interface ReviewOutcome {
 
 /**
  * Whether the review hand-off applies to this repo at all: it needs both a
- * repo that hands work off (`external`) and a workspace with somewhere to put
- * it (`statuses.reviewing`). Either missing is simply today's behaviour.
+ * repo that hands work off (`external`, or `hybrid` when the caller says the
+ * tickets in question belong to a hybrid-mode project on a GitHub origin,
+ * CREW-4980) and a workspace with somewhere to put it (`statuses.reviewing`).
+ * Either missing is simply today's behaviour.
  */
-export function reviewApplies(repo: EffectiveRepoConfig, contract: Contract): boolean {
-  return repo.release.mode === 'external' && !!contract.statuses.reviewing;
+export function reviewApplies(repo: EffectiveRepoConfig, contract: Contract, hybrid = false): boolean {
+  return (hybrid || repo.release.mode === 'external') && !!contract.statuses.reviewing;
 }
 
 /**
@@ -90,8 +92,8 @@ export function reviewApplies(repo: EffectiveRepoConfig, contract: Contract): bo
  * ticket's key, number or tag would name every ticket's branch alike (or
  * something `hooks.merged` cannot map back), so it is refused up front.
  */
-export function reviewProblems(repo: EffectiveRepoConfig, contract: Contract): string[] {
-  if (!reviewApplies(repo, contract)) return [];
+export function reviewProblems(repo: EffectiveRepoConfig, contract: Contract, hybrid = false): string[] {
+  if (!reviewApplies(repo, contract, hybrid)) return [];
   const problems: string[] = [];
   const template = repo.branch.push ?? repo.branch.name;
   if (!/\{(key|number|tag|issue)\}/.test(template)) {

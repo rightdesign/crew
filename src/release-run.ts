@@ -152,6 +152,14 @@ export interface ReleaseRunOptions {
    * recorded — the push and the move to `reviewing` still happen.
    */
   reviewColumns?: ReviewColumns;
+  /**
+   * CREW-4980: ids of tickets that go through the pull request hand-off whatever
+   * the repo's release mode: a ticket in a `hybrid` project, in a repo whose origin
+   * is on GitHub, when the contract has a `reviewing` status. At `verified` these are
+   * pushed, get a PR and move to `reviewing` instead of being squash-merged; a person
+   * merges on the forge. Absent or empty: nothing changes.
+   */
+  hybridReviewIds?: Set<string>;
   /** The repo's forge host and `owner/repo` (CREW-3255), to build `pr_url` from a printed pull request number. */
   forge?: { host?: string; remote?: string };
   /**
@@ -176,6 +184,8 @@ export interface ReleaseRunOptions {
   batch?: BatchDeferral;
   /** Filled in by `runRelease`: whether the setup hook ran and passed (CREW-4447). */
   setupLog?: { passed: boolean };
+  /** Internal (CREW-4980): where the hybrid pull request hand-off leaves its findings. */
+  hybrid?: HybridReviewSink;
   /** Clock for the right of way's time limit; tests set it. */
   now?: () => number;
   emit: Emitter;
@@ -662,10 +672,10 @@ async function detectExternalClosures(
  */
 async function reviewHandoff(
   o: ReleaseRunOptions, closures: ExternalClosure[],
-  verifiedCandidates: MergeCandidate[], reviewing: ReviewItem[],
+  verifiedCandidates: MergeCandidate[], reviewing: ReviewItem[], hybrid = false,
 ): Promise<ReviewOutcome | undefined> {
-  if (!reviewApplies(o.repo, o.contract)) return undefined;
-  const problems = reviewProblems(o.repo, o.contract);
+  if (!reviewApplies(o.repo, o.contract, hybrid)) return undefined;
+  const problems = reviewProblems(o.repo, o.contract, hybrid);
   if (problems.length) {
     for (const p of problems) o.emit.error(`${o.scope ?? 'release'}: ${p}`);
     return undefined;
@@ -685,6 +695,40 @@ async function reviewHandoff(
     },
   }, verified, reviewing.filter((r) => open.has(r.ticket.id)));
   return outcome.handoffs.length || outcome.requeues.length ? outcome : undefined;
+}
+
+/**
+ * CREW-4980: the pull request hand-off for tickets in a hybrid project on a
+ * GitHub origin, in a repo that otherwise merges. Those tickets are taken out
+ * of the merge decision, pushed with a PR and moved to `reviewing`; tickets
+ * already under review are watched so a person's merge on the forge is
+ * recorded. Returns the decision without the handed-off tickets.
+ */
+async function hybridReviewStep(
+  o: ReleaseRunOptions, decision: ReleaseDecision,
+): Promise<ReleaseDecision> {
+  const ids = o.hybridReviewIds!;
+  const reviewingStatus = o.contract.statuses.reviewing;
+  if (!reviewingStatus) return decision;
+  const mine = decision.merges.filter((c) => ids.has(c.ticket.id));
+  const reviewing: ReviewItem[] = [];
+  for (const t of o.tickets.filter((x) => x.status === reviewingStatus && ids.has(x.id))) {
+    const branch = locateBranchForTicket(o.cwd, o.repo, t)?.branch;
+    if (branch) reviewing.push({ ticket: t, branch });
+  }
+  if (!mine.length && !reviewing.length) return decision;
+  try {
+    const landed = await detectExternalClosures(o, [...mine, ...reviewing]);
+    const review = await reviewHandoff(o, landed, mine, reviewing, true);
+    if (o.hybrid) {
+      if (review) o.hybrid.review = review;
+      o.hybrid.externalClosures = landed;
+    }
+  } catch (e) {
+    o.emit.warn(`pull request hand-off skipped this cycle: ${(e as Error).message}`, { step: 'release' });
+  }
+  // Whatever happened above, the crew does not merge these.
+  return { ...decision, merges: decision.merges.filter((c) => !ids.has(c.ticket.id)) };
 }
 
 /**
@@ -1275,16 +1319,22 @@ export function reportHeld(o: Pick<ReleaseRunOptions, 'emit' | 'state' | 'dryRun
 /** A verified ticket the release skipped for a reason in this ship's git refs. */
 export interface LocalRefSkip { ticket: Ticket; problem: string }
 
+/** CREW-4980: what the hybrid pull request hand-off found this cycle, merged into the outcome. */
+interface HybridReviewSink { review?: ReviewOutcome; externalClosures?: ExternalClosure[] }
+
 export async function runRelease(o: ReleaseRunOptions): Promise<ReleaseOutcome> {
   const movedPast: ReviewRequeue[] = [];
   const localRefSkips: LocalRefSkip[] = [];
   const rightOfWay: RightOfWayPlan = { deferrals: [], lapsed: [] };
   const batch: BatchDeferral = { deferred: [], left: [], reason: 'capped' };
   const setupLog = { passed: false };
-  const out = await runReleaseCycle({ ...o, batch, setupLog }, movedPast, localRefSkips, rightOfWay);
+  const hybrid: HybridReviewSink = {};
+  const out = await runReleaseCycle({ ...o, batch, setupLog, hybrid }, movedPast, localRefSkips, rightOfWay);
   const gateFailed = out.stopped === 'tests failed' || out.stopped === 'build failed';
   const result: ReleaseOutcome = {
     ...out,
+    ...(hybrid.review ? { review: hybrid.review } : {}),
+    ...(hybrid.externalClosures?.length ? { externalClosures: [...(out.externalClosures ?? []), ...hybrid.externalClosures] } : {}),
     ...(setupLog.passed && out.stopped !== 'setup failed' ? { setupPassed: true } : {}),
     ...(batch.deferred.length ? { batchDeferral: batch } : {}),
     ...(gateFailed && !out.baseRed && !out.buildCulprits?.length && out.merged.length ? { unisolatedFailure: true } : {}),
@@ -1443,6 +1493,10 @@ async function runReleaseCycle(
   }
 
   reportHeld(o, decision.held);
+
+  if (fresh.ok && o.hybridReviewIds?.size) {
+    decision = await hybridReviewStep(o, decision);
+  }
 
   if (!fresh.ok) {
     // Deliberately not `--force`-able: `crew deploy` exists to retry a deploy

@@ -39,6 +39,7 @@ test('two routes can disagree about everything and both be right', () => {
       approved: 'triaged', building: 'doing', handoff: 'built', verifying: 'checking',
       needsHuman: 'waiting', verified: 'done', deployed: 'shipped', wontFix: 'rejected',
       open: ['new', 'triaged', 'blocked', 'doing', 'waiting', 'built', 'checking', 'done'],
+      reviewing: null,
       resolved: ['done', 'shipped', 'rejected'],
     },
     priorityOrder: ['urgent', 'high', 'normal', 'low'],
@@ -105,8 +106,8 @@ test('ranking under the default is unchanged by all of this', () => {
   assert.deepEqual(rank(t, DEFAULT_CONTRACT), [1, Infinity, 1, 1, 42]);
 });
 
-test('a workspace with no review step says so, rather than inventing a status', () => {
-  assert.equal(DEFAULT_CONTRACT.statuses.reviewing, null);
+test('the default contract names the In Review status', () => {
+  assert.equal(DEFAULT_CONTRACT.statuses.reviewing, 'reviewing');
   assert.deepEqual(validateContract(DEFAULT_CONTRACT), []);
 });
 

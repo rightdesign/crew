@@ -223,7 +223,7 @@ test('the default contract is built from the definition and is unchanged', () =>
   assert.equal(DEFAULT_CONTRACT.columns.heldBy, 'held_by_ship_id');
   assert.equal(DEFAULT_CONTRACT.comments.publicReply, 'is_public_reply');
   assert.equal(DEFAULT_CONTRACT.statuses.approved, 'accepted');
-  assert.equal(DEFAULT_CONTRACT.statuses.reviewing, null);
+  assert.equal(DEFAULT_CONTRACT.statuses.reviewing, 'reviewing');
   assert.deepEqual(DEFAULT_CONTRACT.statuses.resolved, [
     'verified', 'closed_deployed', 'closed_wont_fix', 'closed_duplicate', 'closed_completed', 'closed_cant_reproduce',
   ]);

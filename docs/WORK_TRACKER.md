@@ -290,7 +290,7 @@ Which statuses are open and which are resolved belongs to the interface, not to 
 | `handoff` | `fixed` | yes | no | yes | Built, not yet checked. Open and not resolved. |
 | `verifying` | `qa` | yes | no | yes | Being checked. |
 | `verified` | `verified` | yes | yes | yes | Checked and awaiting release. Resolves a blocker but is not closed. |
-| `reviewing` | (none) | yes | no | no | A pull request is open for human review. Only an app with a review step has it. |
+| `reviewing` | `reviewing` | yes | no | no | A pull request is open for human review. Only an app with a review step has it. |
 | `deployed` | `closed_deployed` | no | yes | yes | Released; set by the release phase alone. |
 | `wontFix` | `closed_wont_fix` | no | yes | yes | Called off without merging. |
 | `duplicate` | `closed_duplicate` | no | yes | yes | Closed in favor of another ticket. |

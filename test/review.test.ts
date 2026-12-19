@@ -21,6 +21,8 @@ const CONTRACT: Contract = {
   },
 };
 
+const NO_REVIEW: Contract = { ...DEFAULT_CONTRACT, statuses: { ...DEFAULT_CONTRACT.statuses, reviewing: null } };
+
 const T = (over: Partial<Ticket> = {}): Ticket =>
   ({ id: 'rec-7', issue_id: 'ISSUE-7', title: 'Star records', status: 'verified', updated_at: '2026-10-06T00:00:00Z', ...over }) as Ticket;
 
@@ -102,9 +104,26 @@ test('a ticket that already carries a PR reference does not open a second pull r
 
 test('without a reviewing status the repo behaves as before: nothing is pushed', async () => {
   const p = project(YAML());
-  const out = await run(p, [T()], { contract: DEFAULT_CONTRACT });
+  const out = await run(p, [T()], { contract: NO_REVIEW });
   assert.equal(out.review, undefined);
   assert.deepEqual(p.remoteRefs().filter((r) => r !== 'main'), []);
+});
+
+// CREW-4980: a hybrid project's ticket is handed off as a pull request even in a repo that merges.
+test('a hybrid-project ticket in a merging repo is pushed and handed off, never merged', async () => {
+  const p = project(YAML().replace('mode: external', 'mode: local').replace('  merged: exit 1\n', '  deploy: exit 0\n'));
+  const before = p.g('rev-parse', 'main');
+  const out = await run(p, [T()], { hybridReviewIds: new Set(['rec-7']) });
+  assert.equal(out.review?.handoffs.length, 1);
+  assert.deepEqual(out.merged, []);
+  assert.equal(p.g('rev-parse', 'main'), before);
+  assert.ok(p.remoteRefs().includes('crew/ISSUE-7'));
+});
+
+test('without hybridReviewIds a merging repo does not hand off for review', async () => {
+  const p = project(YAML().replace('mode: external', 'mode: local').replace('  merged: exit 1\n', '  deploy: exit 0\n'));
+  const out = await run(p, [T()]);
+  assert.equal(out.review, undefined);
 });
 
 test('a verified ticket whose branch moved past verified_sha goes back to QA instead of being pushed', async () => {
@@ -185,7 +204,7 @@ test('a dry run pushes nothing', async () => {
 test('a push template naming no ticket is refused', () => {
   const bad = resolveRepoConfig(parseRepoConfig(YAML().replace('crew/{key}', 'crew/{slug}'), '.crew.yaml'), undefined, tmpdir());
   assert.equal(reviewProblems(bad, CONTRACT).length, 1);
-  assert.deepEqual(reviewProblems(bad, DEFAULT_CONTRACT), []);
+  assert.deepEqual(reviewProblems(bad, NO_REVIEW), []);
   const good = resolveRepoConfig(parseRepoConfig(YAML(), '.crew.yaml'), undefined, tmpdir());
   assert.deepEqual(reviewProblems(good, CONTRACT), []);
 });

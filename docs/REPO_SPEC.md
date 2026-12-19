@@ -650,9 +650,13 @@ hooks:
 
 ### Handing work off for review (`external` + `statuses.reviewing`)
 
-When the workspace's contract names a `reviewing` status (the default has none
-— a workspace adopting review adds the status and names it), `external` also
-covers the hand-off itself. Each cycle, for a ticket at `verified` whose
+When the workspace's contract names a `reviewing` status (the default maps the
+app's `reviewing` option, "In Review"; a contract can set it to null), `external` also
+covers the hand-off itself. The same hand-off applies, whatever the repo's
+`release.mode`, to a ticket in a project whose work mode is `hybrid` when the
+repo's origin is on GitHub: its verified branch is pushed, a pull request is
+opened and the ticket moves to `reviewing`; the crew never merges it, a person
+does on the forge. Other tickets in the same repo are merged as usual. Each cycle, for a ticket at `verified` whose
 branch has not landed:
 
 1. The branch is pushed to `branch.remote` as `branch.push` — a plain

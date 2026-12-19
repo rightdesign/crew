@@ -340,7 +340,7 @@ export const STATUS_MEANINGS: readonly StatusMeaning[] = [
   { id: 'handoff', label: 'Handed off', defaultValue: 'fixed', contractKey: 'handoff', open: true, resolved: false, meaning: 'Built, not yet checked. Open and not resolved.' },
   { id: 'verifying', label: 'Verifying', defaultValue: 'qa', contractKey: 'verifying', open: true, resolved: false, meaning: 'Being checked.' },
   { id: 'verified', label: 'Verified', defaultValue: 'verified', contractKey: 'verified', open: true, resolved: true, meaning: 'Checked and awaiting release. Resolves a blocker but is not closed.' },
-  { id: 'reviewing', label: 'Under review', defaultValue: '', contractKey: 'reviewing', open: true, resolved: false, optional: true, meaning: 'A pull request is open for human review. Only an app with a review step has it.' },
+  { id: 'reviewing', label: 'Under review', defaultValue: 'reviewing', contractKey: 'reviewing', open: true, resolved: false, optional: true, meaning: 'A pull request is open for human review. Only an app with a review step has it.' },
   { id: 'deployed', label: 'Deployed', defaultValue: 'closed_deployed', contractKey: 'deployed', open: false, resolved: true, meaning: 'Released; set by the release phase alone.' },
   { id: 'wontFix', label: 'Won’t fix', defaultValue: 'closed_wont_fix', contractKey: 'wontFix', open: false, resolved: true, meaning: 'Called off without merging.' },
   { id: 'duplicate', label: 'Duplicate', defaultValue: 'closed_duplicate', open: false, resolved: true, meaning: 'Closed in favor of another ticket.' },
