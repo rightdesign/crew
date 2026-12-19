@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.206.0] — 2026-12-19
+
+- CREW-5000 A labeled automatic-mode ticket now waits at reviewing after QA verifies it, and the crew merges it only once Copilot approves the verified commit.
+
 ## [0.205.0] — 2026-12-19
 
 - CREW-4980 A verified ticket in a hybrid project on a GitHub repo now gets a pull request and moves to In Review instead of being merged by the crew.
