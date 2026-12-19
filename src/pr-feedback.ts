@@ -122,6 +122,9 @@ export interface RawComment {
   path?: string | null;
   line?: number | null;
   reactions: RawReaction[];
+  /** CREW-5000: on a submitted review only, its verdict (`APPROVED`, `COMMENTED`, ...) and the commit it reviewed. */
+  reviewState?: string;
+  commitOid?: string;
 }
 
 export interface RawPull {
@@ -150,7 +153,7 @@ export const FEEDBACK_QUERY = `query($owner: String!, $name: String!, $number: I
     pullRequest(number: $number) {
       state
       reviewThreads(first: ${PAGE}) { totalCount nodes { isResolved comments(first: ${PAGE}) { totalCount nodes { ${COMMENT} state path line } } } }
-      reviews(first: ${PAGE}, states: [COMMENTED, APPROVED, CHANGES_REQUESTED, DISMISSED]) { totalCount nodes { id url body createdAt submittedAt author { login } ${REACTIONS} } }
+      reviews(first: ${PAGE}, states: [COMMENTED, APPROVED, CHANGES_REQUESTED, DISMISSED]) { totalCount nodes { id url body createdAt submittedAt state commit { oid } author { login } ${REACTIONS} } }
       comments(first: ${PAGE}) { totalCount nodes { ${COMMENT} } }
     }
   }
@@ -173,6 +176,7 @@ interface GqlReactions { totalCount?: number; nodes?: Array<{ content?: string; 
 interface GqlComment {
   id?: string; url?: string; body?: string; createdAt?: string; submittedAt?: string | null; state?: string;
   path?: string | null; line?: number | null; author?: { login?: string } | null; reactions?: GqlReactions | null;
+  commit?: { oid?: string } | null;
 }
 interface GqlList<T> { totalCount?: number; nodes?: Array<T | null> | null }
 
@@ -232,7 +236,9 @@ export async function fetchPullFeedback(
   return {
     state: (pr.state as RawPull['state']) ?? 'OPEN',
     threads,
-    reviews: list<GqlComment>(pr.reviews).map(comment),
+    reviews: list<GqlComment>(pr.reviews).map((c) => ({
+      ...comment(c), ...(c.state ? { reviewState: c.state } : {}), ...(c.commit?.oid ? { commitOid: c.commit.oid } : {}),
+    })),
     conversation: list<GqlComment>(pr.comments).map(comment),
     truncated,
   };

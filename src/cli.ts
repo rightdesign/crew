@@ -99,6 +99,7 @@ import { remoteOf } from './remote-dir.ts';
 import { sweepPipelineRoute } from './pipeline-sweep.ts';
 import { planStamp, applyStamp, RELEASE_CLAIMED_EVENT, applyMergeStamp, applyExternalClosures } from './stamp.ts';
 import { applyReview, reviewApplies } from './review.ts';
+import { REVIEW_APPROVED_EVENT, approvedVerifiedIds, gatedTicketIds, reviewGateApplies, sweepReviewGate } from './review-gate.ts';
 import { runFeedbackCycle } from './feedback-round.ts';
 import { postPendingAnswers, reconcileQuestions } from './feedback-answer.ts';
 import { postChangeReplies } from './feedback-reply.ts';
@@ -129,7 +130,7 @@ import { startLaunchdDaemon } from './launchd-start.ts';
 import { probeDaemonUnit, readDaemonStamp, daemonLineText, daemonKnownDead, reloadRequestText, daemonProblem, type DaemonLiveness } from './daemon-liveness.ts';
 import { Tracker, type Ticket, displayKey, referenceKeys } from './tracker.ts';
 import { discoverForRoute, linkDoctorLines } from './pr-links.ts';
-import { reviewDoctorLines } from './pr-review.ts';
+import { reviewDoctorLines, REVIEW_CLOSED_EVENT, REVIEW_OPENED_EVENT, unclosedTicketIds } from './pr-review.ts';
 import { copyRepoConfig, copyRepoId, fileCopyTicketsForRoute, writeStyleGuideCopy } from './style-guide-copy.ts';
 import { recordOverriddenSettings } from './repo-settings-overridden.ts';
 import { reportStartFailure, clearStartFailure, fallbackStateDir, unreadyRemedy, type UnreadyRoute } from './daemon-start-failure.ts';
@@ -3015,6 +3016,33 @@ async function releasePhase(
       for (const t of tickets) if (modeOf(t, releaseModes) === 'hybrid') hybridReviewIds.add(t.id);
     }
 
+    // CREW-5000: an automatic-mode ticket the route's `prReview` selects is not merged at `verified`
+    // until the reviewer approves what QA verified (review-gate.ts). Until then it takes the same
+    // hand-off as a hybrid one; an approved one is left out of it and merged as usual.
+    let gatedIds = new Set<string>();
+    if (c.prReview && reviewGateApplies(repo, tracker.contract, target.forgeHost, (await tracker.reviewColumns()).verifiedSha)) {
+      try {
+        gatedIds = await gatedTicketIds({
+          settings: c.prReview, contract: tracker.contract, tickets, modes: releaseModes, labelNames: (ids) => tracker.labelNames(ids),
+        });
+        if (gatedIds.size) {
+          const gated = tickets.filter((t) => gatedIds.has(t.id));
+          const approved = approvedVerifiedIds(gated, tracker.contract, await tracker.events(REVIEW_APPROVED_EVENT));
+          for (const t of gated) if (!approved.has(t.id)) hybridReviewIds.add(t.id);
+          await sweepReviewGate({
+            settings: c.prReview, contract: tracker.contract, tracker, seat: releaseSeat(c),
+            tickets: gated.filter((t) => t.status === tracker.contract.statuses.reviewing),
+            forges: cfg.ship.forges, stateDir: cfg.ship.stateDir, dryRun,
+            warn: (m) => remit.warn(m, { step: 'review' }),
+            emit: (m, t) => remit.emit(m, { ticket: t.issue_id, step: 'review' }),
+          });
+        }
+      } catch (e) {
+        remit.warn(`review gate skipped this cycle: ${(e as Error).message}; gated tickets are not merged without it`, { step: 'review' });
+        for (const t of tickets) if (gatedIds.has(t.id)) hybridReviewIds.add(t.id);
+      }
+    }
+
     const claimed = new Map<string, string | null>();
     const missingHooks: string[] = [];
     const outcome = await runRelease({
@@ -3238,11 +3266,23 @@ async function releasePhase(
         tracker, tracker.contract, outcome.review, repo.branch.remote, remit, releaseSeat(c),
         await tracker.reviewColumns(), dryRun,
       );
+      // CREW-5000: the pull request of a gated ticket is closed after the release like one opened before QA.
+      const handedOff = outcome.review.handoffs.filter((h) => gatedIds.has(h.ticket.id) && h.prUrl);
+      if (handedOff.length && !dryRun) {
+        try {
+          const unclosed = new Set(unclosedTicketIds(await tracker.events(REVIEW_OPENED_EVENT), await tracker.events(REVIEW_CLOSED_EVENT)));
+          for (const h of handedOff.filter((x) => !unclosed.has(x.ticket.id))) {
+            await tracker.postEvent(h.ticket.id, `Review pull request ${h.prUrl} is held open until the release merges the ticket.`, releaseSeat(c), REVIEW_OPENED_EVENT, { pr: h.prUrl });
+          }
+        } catch (e) {
+          remit.warn(`could not record the review pull requests: ${(e as Error).message}`, { step: 'review' });
+        }
+      }
     }
 
     // CREW-4681: approved pull request feedback on a ticket under review becomes a round for the dev lane.
     // Non-fatal: whatever happened above has happened.
-    if (reviewApplies(repo, tracker.contract)) {
+    if (reviewApplies(repo, tracker.contract, hybridReviewIds.size > 0)) {
       try {
         await runFeedbackCycle({
           tracker, contract: tracker.contract, emit: remit, seat: releaseSeat(c), devSeat: c.resolved?.seats.dev,

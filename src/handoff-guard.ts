@@ -56,6 +56,8 @@ import { pushedEventExtra } from './footprint-run.ts';
 import { resolveSeatKey } from './seat-keys.ts';
 import { settleRound } from './feedback-answer.ts';
 import { reviewAtHandoff } from './pr-review.ts';
+import { reviewGateApplies } from './review-gate.ts';
+import { modeOf } from './work-mode.ts';
 import { pushedBranchForTicket } from './ticket-branch.ts';
 import { runScript, resolveShell } from './shell.ts';
 
@@ -896,7 +898,12 @@ async function reviewAfterPush(
   try {
     const fresh = await tracker.ticket(ticket.id);
     const cols = await tracker.linkColumns();
+    // CREW-5000: an automatic-mode ticket the gate covers is reviewed after `verified`, not here.
+    const forgeHost = target.forgeHost ?? (ticket.repo_id ? route.resolved?.repoForgeHosts?.[ticket.repo_id] : undefined);
+    const gated = reviewGateApplies(cfg, tracker.contract, forgeHost, (await tracker.reviewColumns()).verifiedSha)
+      && modeOf(fresh, { modes: await tracker.projectWorkModes(), agentAssignees: new Set<string>() }) === 'automatic';
     const res = await reviewAtHandoff({
+      gated,
       settings: route.prReview, contract: tracker.contract, ticket: fresh, hasPrUrlColumn: cols.prUrl, writer: tracker, labelNames: (ids) => tracker.labelNames(ids), seatId,
       forges: ship.forges, stateDir: ship.stateDir,
       host: target.forgeHost ?? (ticket.repo_id ? route.resolved?.repoForgeHosts?.[ticket.repo_id] : undefined),

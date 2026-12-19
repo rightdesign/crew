@@ -243,3 +243,10 @@ test('pull request text names a tagged ticket by its tag (CREW-4929)', async () 
   assert.equal(bodies.length, 1);
   assert.equal(warnings.length, 1);
 });
+
+test('a ticket the review gate covers is not reviewed before QA (CREW-5000)', async () => {
+  const h = harness();
+  const res = await reviewAtHandoff({ ...h.input, gated: true });
+  assert.deepEqual(res, { kind: 'off' });
+  assert.deepEqual(h.calls, []);
+});

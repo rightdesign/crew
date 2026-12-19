@@ -215,6 +215,11 @@ export interface ReviewHandoffInput {
   rest?: Rest;
   fetcher?: Parameters<typeof listPulls>[4];
   env?: NodeJS.ProcessEnv;
+  /**
+   * CREW-5000: the ticket is covered by the review gate (review-gate.ts), which reviews after
+   * `verified` instead: a selected ticket gets no review before QA.
+   */
+  gated?: boolean;
 }
 
 export type ReviewHandoffResult =
@@ -238,6 +243,7 @@ export async function reviewAtHandoff(i: ReviewHandoffInput): Promise<ReviewHand
     }
     return { kind: 'off' };
   }
+  if (i.gated) return { kind: 'off' };
   const s = i.settings!;
   const notes: string[] = [];
   let prUrl: string | null = null;

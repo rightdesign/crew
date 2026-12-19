@@ -780,6 +780,34 @@ pass to miss things and QA to reject some of them. The step supports GitHub
 only. A review comment's time is compared with the request time, not matched to
 a commit, so a late comment on an earlier head can appear in a later brief.
 
+### Review gate after `verified` (automatic-mode projects)
+
+A selected ticket (the `prReview` opt-in label, or every ticket under
+`default: all`, minus `optOutLabel`) in a project whose work mode is
+**automatic**, in a repository that merges (not `release.mode: external`) with a
+GitHub origin, a `reviewing` status and a `verified_sha` column, is not merged at
+`verified` until the reviewer approves what QA verified. This **replaces**
+the review before QA above for those tickets: no draft pull request is opened at
+hand-off.
+
+1. At `verified` the branch is pushed, a pull request is opened (`hooks.pr`) and
+   the ticket moves to `reviewing`, as for a hybrid project. The crew requests
+   the review (`reviewers`, default `copilot`) of the `verified_sha` once.
+2. Feedback rounds run on the pull request as for any `reviewing` ticket
+   (below), and a commit that moves the branch past `verified_sha` returns the
+   ticket to QA; the gate starts over for the new sha.
+3. A review by `copilot` (or a login in `reviewers`) that is an **approval of
+   `verified_sha`** moves the ticket back to `verified` with a `review_approved`
+   event, and the release merges it as usual and closes the pull request.
+4. **Silence is never approval.** With no approval the ticket stays at
+   `reviewing`, however long. After `waitMinutes` the crew records one
+   `review_gate_waiting` event on the ticket so the stall is visible. A later
+   change request by the same reviewer withdraws an earlier approval; a later
+   plain comment does not.
+
+Tickets the route does not select, and tickets in hybrid projects (a person
+merges on the forge), are unchanged.
+
 ### Pull request feedback
 
 A ticket at `reviewing` is not waiting on a reviewer's commit alone. The crew

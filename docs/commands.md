@@ -286,7 +286,7 @@ While a declared app does not conform, or declares a version this crew does not 
 
 ## Pull request review
 
-A route with `prReview:` in `crew.yaml` opens a draft pull request at hand-off, requests an automated review, holds QA for it for up to `waitMinutes`, and closes the pull request after release. The setting, the two labels and what a repository owner has to set up are in [Pull request review before QA](/REPO_SPEC#pull-request-review-before-qa). `crew doctor` prints a `pull request review:` line for such a route, and names a repository on a host that is not GitHub, a missing forge token (store one with `crew forge`) and a missing `pr_url` or `labels` column.
+A route with `prReview:` in `crew.yaml` opens a draft pull request at hand-off, requests an automated review, holds QA for it for up to `waitMinutes`, and closes the pull request after release. The setting, the two labels and what a repository owner has to set up are in [Pull request review before QA](/REPO_SPEC#pull-request-review-before-qa). `crew doctor` prints a `pull request review:` line for such a route, and names a repository on a host that is not GitHub, a missing forge token (store one with `crew forge`) and a missing `pr_url` or `labels` column. For a ticket in an automatic-mode project the review happens after QA's `verified` instead, and the crew merges only on the reviewer's approval ([Review gate](/REPO_SPEC#review-gate-after-verified-automatic-mode-projects)).
 
 ## Forge credentials
 
