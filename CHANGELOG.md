@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.207.0] — 2026-12-20
+
+- CREW-5004 A forge host can read its token from the GitHub CLI (`source: gh`), so a ship where `gh` is signed in needs no separately stored token.
+
 ## [0.206.0] — 2026-12-19
 
 - CREW-5000 A labeled automatic-mode ticket now waits at reviewing after QA verifies it, and the crew merges it only once Copilot approves the verified commit.
