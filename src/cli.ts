@@ -138,7 +138,7 @@ import { buildRoutesAvailable, formatRoutesAvailable } from './routes-available.
 import { buildProjectsReport, formatProjectsReport, createProject, offerFirstProject, ProjectsError } from './projects-cmd.ts';
 import { runCredential, runForge } from './forge-cmd.ts';
 import { repositoryEnvCount } from './repo-env.ts';
-import { gitCredentialEnv, crewCommandLine, isCompiledCrew, hasForgeToken, forgeOfRemote, readForgeToken, forgeFor, forgeDescriptorFor } from './forges.ts';
+import { forgeTokenProblem, gitCredentialEnv, crewCommandLine, isCompiledCrew, hasForgeToken, forgeOfRemote, readForgeToken, forgeFor, forgeDescriptorFor } from './forges.ts';
 import { judgeServable, explainRefusal, lacksCheckout, cacheRepoOfTarget, mirrorRepoOfTarget, readMirrorContract, readMirrorWarmFiles, noCheckoutReleaseNote, releasesFromSandbox, skipsHostCheckout, firstReport, repoContractFor } from './mirror-contract.ts';
 import { openReleaseSandbox } from './release-sandbox.ts';
 import { sandboxImageForRun } from './sandbox-image.ts';
@@ -541,7 +541,7 @@ function usage(problem?: string, requested = false): never {
                                  (CREW_POOL_URL, CREW_POOL_TOKEN also read; docs/pool-member.md)
   crew deprovision [--dry-run] [--json]   wipe everything a lease left on this host: runs, sandboxes, Ships-row state, seat keys, forge tokens,
                                  checkouts, labeled cache volumes and image layers, state directory, crew.yaml; exits non-zero listing what remains
-  crew forge [set|rotate <host>] [--token T | --token-stdin] [--source file|keychain|env]   this ship's git-forge tokens (ship.forges)
+  crew forge [set|rotate <host>] [--token T | --token-stdin] [--source file|keychain|env|gh]   this ship's git-forge tokens (ship.forges)
   crew credential get|store|erase   git credential helper answering from ship.forges (git runs it; not for hand use)
   crew whoami [route] [--json]   the signed-in identity, key role, operator Crew row and credential source per route
   crew reload                    make the running daemon re-read crew.yaml (--now: restart it immediately)
@@ -9179,6 +9179,12 @@ switch (command) {
     }
     // CREW-3005: with forges configured, git calls crew back as its credential helper; prove that command runs.
     if (cfg.ship.forges) R.line(formatPushAuth('credential helper', probeCredentialHelper(crewCommandLine())).replace('push auth credential helper:', 'credential helper:'.padEnd(19)));
+    // CREW-5004: a host whose token comes from the GitHub CLI says so, and why the read fails when it does.
+    for (const h of Object.keys(cfg.ship.forges ?? {})) {
+      if (forgeFor(cfg.ship.forges, h)?.entry.token.source !== 'gh') continue;
+      const problem = forgeTokenProblem(cfg.ship.forges, h, cfg.ship.stateDir);
+      R.line(`${`forge ${h}:`.padEnd(19)}token from the GitHub CLI — ${problem ?? 'readable'}\n`);
+    }
     for (const p of pushAuth) R.line(formatPushAuth(`${p.repo}`, p.result), { repo: p.repo });
     for (const t of toolRows) R.line(formatToolCheck(t));
     // CREW-3332: finding git on PATH does not mean it runs (a broken macOS shim is found and exits non-zero).

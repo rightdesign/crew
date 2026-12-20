@@ -72,6 +72,16 @@ ship:
   # User-Agent before it reaches the tracker API. Set this only to identify
   # a specific ship in the tracker's own request logs.
   # userAgent: "Mozilla/5.0 CrewAgent/1.0"
+  # Git forge tokens, per host. `source` is file | keychain | env | gh.
+  # `gh` reads the token from the GitHub CLI (`gh auth token --hostname <host>`)
+  # on every use, so a ship where `gh` is signed in needs no stored token. It is
+  # opt-in per host (no other source consults `gh`) and crew cannot write it.
+  # The token is whatever `gh` was signed in with, usually broader than the pull
+  # request review step needs, and crew exports its forge token to agent runs
+  # (GH_TOKEN, GITHUB_TOKEN, CREW_FORGE_TOKEN). `gh` must be on the PATH crew runs with.
+  # forges:
+  #   github.com:
+  #     token: { source: gh }
 
   # Where a repo's checkout lives when a route's own `repos:` doesn't say so
   # explicitly (see `repos:` below) — defaults to "~/Crew" if omitted here

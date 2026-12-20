@@ -780,6 +780,21 @@ pass to miss things and QA to reject some of them. The step supports GitHub
 only. A review comment's time is compared with the request time, not matched to
 a commit, so a late comment on an earlier head can appear in a later brief.
 
+**A token from the GitHub CLI.** On a ship where `gh` is signed in, a host can
+read its forge token from it instead of a stored one:
+`forges.github.com.token: { source: gh }` in `ship:` (or
+`crew forge set github.com --source gh`). Crew runs
+`gh auth token --hostname <host>` on every use (nothing is cached, so a
+refreshed `gh` login applies to the next git operation); only a host
+configured this way ever runs `gh`. A missing `gh` (it must be on the PATH crew
+runs with), a host `gh` is not signed in to, a failed or timed-out call and
+empty output each read as no token, with a miss recorded as for any other
+source, and `crew doctor` prints a `forge <host>:` line saying which. Crew
+cannot write or rotate this token. It has whatever scopes `gh` was signed in
+with, usually broader than the review step needs, and crew exports its forge
+token to every agent run (`GH_TOKEN`, `GITHUB_TOKEN`, `CREW_FORGE_TOKEN`), so
+agents get that wider token too. Details: [commands](commands.md#forge-credentials).
+
 ### Review gate after `verified` (automatic-mode projects)
 
 A selected ticket (the `prReview` opt-in label, or every ticket under

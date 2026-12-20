@@ -298,14 +298,14 @@ ship:
     github.com:
       # username: x-access-token   # the default; GitHub accepts any non-empty name for a PAT
       token:
-        source: file              # file | keychain | env
+        source: file              # file | keychain | env | gh
         # path: ~/secrets/gh.token   (file; default <stateDir>/forges/<host>.token)
         # service: crew-forge        (keychain)
         # var: GH_PAT                (env)
 ```
 
-- A **file** source is created with mode 0600 and refused when group- or world-readable. **keychain** uses the macOS Keychain or `secret-tool` on Linux. **env** reads a variable and cannot be written by crew.
-- `crew forge set <host>` configures the entry (first time: `--source file|keychain|env`, plus `--var` for `env`) and stores the token from `--token T`, `--token-stdin` or `CREW_FORGE_TOKEN`. `crew forge rotate <host>` replaces it. `crew forge` lists hosts and whether a token is present.
+- A **file** source is created with mode 0600 and refused when group- or world-readable. **keychain** uses the macOS Keychain or `secret-tool` on Linux. **env** reads a variable and cannot be written by crew. **gh** (opt-in per host) runs `gh auth token --hostname <host>` and uses what it prints, so a ship where the GitHub CLI is signed in needs no stored token. Every read asks `gh` again (nothing is cached, so a refreshed `gh` login is used by the next git operation), and only a host configured with `source: gh` ever runs `gh`. A missing `gh` (it must be on the PATH crew runs with), a host `gh` is not signed in to, a failed or timed-out call and empty output each read as no token and record a miss like any other source; `crew doctor` prints a `forge <host>:` line naming the case. Crew cannot write or rotate it (`crew forge set <host> --token …` fails with "crew cannot write"). The token has whatever scopes `gh` was signed in with, usually broader than the pull request review step needs, and crew exports its forge token to agent runs (see below).
+- `crew forge set <host>` configures the entry (first time: `--source file|keychain|env|gh`, plus `--var` for `env`; `--source gh` writes the entry and needs no token) and stores the token from `--token T`, `--token-stdin` or `CREW_FORGE_TOKEN`. `crew forge rotate <host>` replaces it. `crew forge` lists hosts and whether a token is present.
 - Which forge a repository lives on comes from the Repos row's `forge_host` column (blank means `github.com`; `crew connect` copies it into the route's resolved block). Clone URLs for `crew repos clone`, the lazy clone before a ticket, and the Host Passengers checkout are built for that host: `https://<host>/<remote>.git` or `git@<host>:<remote>.git`. A host with a token in `ship.forges` is always cloned over HTTPS; otherwise the checkout's origin scheme, then `ship.cloneScheme`, decides. A GitLab host (`gitlab.com`, or any host name containing `gitlab`, including self-hosted) has `oauth2` as its default credential username; GitHub keeps `x-access-token`. `crew doctor` prefixes a push failure with the host.
 - Crew's own git commands and every agent run get `crew credential` as git's credential helper through `GIT_CONFIG_COUNT` environment. No `.gitconfig`, `.git-credentials`, remote URL or argv carries the token. Agent runs also get it as `GH_TOKEN`, `GITHUB_TOKEN` and `CREW_FORGE_TOKEN`.
 - With a token for `github.com`, clones use HTTPS regardless of `ship.cloneScheme` or the checkout's `origin`.

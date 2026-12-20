@@ -6,7 +6,7 @@
 
 import { parseDocument } from 'yaml';
 import {
-  answerCredential, describeForgeSource, forgeDescriptorFor, forgeFor, hasForgeToken, noteForgeMiss, parseCredentialInput, storeForgeToken,
+  answerCredential, describeForgeSource, forgeTokenProblem, forgeDescriptorFor, forgeFor, hasForgeToken, noteForgeMiss, parseCredentialInput, storeForgeToken,
   ForgeError, TOKEN_SOURCES, type ForgesConfig, type ForgeTokenSource,
 } from './forges.ts';
 
@@ -60,6 +60,7 @@ function sourceFromArgs(a: ForgeArgs): ForgeTokenSource | string {
   if (!(source in TOKEN_SOURCES)) return `--source must be one of: ${Object.keys(TOKEN_SOURCES).join(', ')}`;
   if (source === 'env') return a.var ? { source: 'env', var: a.var } : '--source env needs --var NAME';
   if (source === 'file') return a.path ? { source: 'file', path: a.path } : { source: 'file' };
+  if (source === 'gh') return { source: 'gh' };
   return a.service ? { source: 'keychain', service: a.service } : { source: 'keychain' };
 }
 
@@ -77,7 +78,7 @@ export function runForge(a: ForgeArgs, io: ForgeIo): CmdResult {
   }
 
   if (sub !== 'set' && sub !== 'rotate') return fail(`unknown subcommand "${sub}" (have: set, rotate, list)`);
-  if (!a.host) return fail(`crew forge ${sub} <host> [--token T | --token-stdin] [--source file|keychain|env] [--var NAME] [--path P] [--service S]`);
+  if (!a.host) return fail(`crew forge ${sub} <host> [--token T | --token-stdin] [--source file|keychain|env|gh] [--var NAME] [--path P] [--service S]`);
   const host = a.host.toLowerCase();
 
   let existing = forgeFor(io.forges, host);
@@ -97,6 +98,12 @@ export function runForge(a: ForgeArgs, io: ForgeIo): CmdResult {
 
   if (existing!.entry.token.source === 'env') {
     return { code: 0, out: `forges.${host} reads ${describeForgeSource(io.forges, host, io.stateDir)}; export it where crew runs\n`, err: '' };
+  }
+
+  // CREW-5004: a `gh` entry has nothing to store; with no token given, writing the entry was the whole job.
+  if (existing!.entry.token.source === 'gh' && !a.token && !a.tokenStdin && !io.env.CREW_FORGE_TOKEN?.trim()) {
+    const problem = forgeTokenProblem(io.forges, host, io.stateDir, io.env);
+    return { code: 0, out: `forges.${host} reads its token from ${describeForgeSource(io.forges, host, io.stateDir)}${problem ? `; right now: ${problem}` : ''}\n`, err: '' };
   }
 
   // The token never comes from a positional argument; the flag, stdin and the environment all work non-interactively.

@@ -237,3 +237,92 @@ test('probeCredentialHelper: a miss is ok, a rejected command is reported (CREW-
   assert.equal(bad.state, 'failed');
   assert.equal(probeCredentialHelper('x', () => ({ status: 127, stderr: '' })).state, 'failed');
 });
+
+// --- CREW-5004: source: gh ---------------------------------------------------
+
+import { mkdirSync } from 'node:fs';
+import { forgeTokenProblem } from '../src/forges.ts';
+
+/** A fake `gh` first on PATH. It logs its argv to `<dir>/calls` and runs `body`. */
+function fakeGh(body: string): { env: NodeJS.ProcessEnv; calls: () => string } {
+  const d = dir();
+  mkdirSync(join(d, 'bin'));
+  writeFileSync(join(d, 'bin', 'gh'), `#!/bin/sh\necho "$@" >> "${d}/calls"\n${body}\n`, { mode: 0o755 });
+  return { env: { PATH: `${join(d, 'bin')}:/usr/bin:/bin` }, calls: () => (existsSync(join(d, 'calls')) ? readFileSync(join(d, 'calls'), 'utf8') : '') };
+}
+const ghForges = (): ForgesConfig => parseForges({ 'github.com': { token: { source: 'gh' } }, 'gitlab.com': { token: { source: 'env', var: 'GL' } } })!;
+const SECRET = 'gho_supersecret123';
+
+test('gh source: parses, and reads the token for the configured host', () => {
+  const g = fakeGh(`echo ${SECRET}`);
+  assert.deepEqual(ghForges()['github.com']!.token, { source: 'gh' });
+  assert.equal(readForgeToken(ghForges(), 'github.com', dir(), g.env), SECRET);
+  assert.equal(g.calls().trim(), 'auth token --hostname github.com');
+});
+
+test('gh source: every failure reads as no token, and the credential helper records a miss', () => {
+  const cases: Array<[string, NodeJS.ProcessEnv, RegExp]> = [
+    ['not signed in', fakeGh('echo "not logged in" >&2; exit 1').env, /not signed in to github\.com/],
+    ['empty output', fakeGh('exit 0').env, /printed no token/],
+    ['gh missing', { PATH: '/nonexistent' }, /not found/],
+  ];
+  for (const [name, env, why] of cases) {
+    const state = dir();
+    assert.equal(readForgeToken(ghForges(), 'github.com', state, env), null, name);
+    assert.match(forgeTokenProblem(ghForges(), 'github.com', state, env)!, why, name);
+    const r = runCredential('get', 'protocol=https\nhost=github.com\n\n', ghForges(), state, env);
+    assert.equal(r.out, '', name);
+    assert.equal(readForgeMisses(state).map((m) => m.host).join(), 'github.com', name);
+  }
+});
+
+test('gh source: a host with another source never runs gh', () => {
+  const g = fakeGh(`echo ${SECRET}`);
+  assert.equal(readForgeToken(ghForges(), 'gitlab.com', dir(), { ...g.env, GL: 'gl-token' }), 'gl-token');
+  assert.equal(readForgeToken(ghForges(), 'gitlab.com', dir(), g.env), null);
+  assert.equal(readForgeToken(ghForges(), 'example.org', dir(), g.env), null);
+  assert.equal(g.calls(), '');
+});
+
+test('gh source: a changed gh token is picked up on the next read', () => {
+  const d = dir();
+  const g = fakeGh(`cat "${d}/tok"`);
+  writeFileSync(join(d, 'tok'), 'one\n');
+  assert.equal(readForgeToken(ghForges(), 'github.com', d, g.env), 'one');
+  writeFileSync(join(d, 'tok'), 'two\n');
+  assert.equal(readForgeToken(ghForges(), 'github.com', d, g.env), 'two');
+});
+
+test('gh source: the token is absent from problems, descriptions and thrown messages', () => {
+  const g = fakeGh(`echo ${SECRET} >&2; exit 1`);
+  const state = dir();
+  const text = [
+    forgeTokenProblem(ghForges(), 'github.com', state, g.env),
+    runForge({ sub: 'set', host: 'github.com', tokenStdin: false }, forgeIo(state, g.env)).out,
+  ].join('\n');
+  assert.doesNotMatch(text, new RegExp(SECRET));
+  assert.match(text, /GitHub CLI/);
+  const ok = fakeGh(`echo ${SECRET}`);
+  const listed = runForge({ sub: 'list', tokenStdin: false }, forgeIo(state, ok.env));
+  assert.doesNotMatch(listed.out + listed.err, new RegExp(SECRET));
+  assert.match(listed.out, /token present\s+the GitHub CLI/);
+  const w = runForge({ sub: 'set', host: 'github.com', token: SECRET, tokenStdin: false }, forgeIo(state, ok.env));
+  assert.equal(w.code, 1);
+  assert.match(w.err, /crew cannot write/);
+  assert.doesNotMatch(w.err, new RegExp(SECRET));
+});
+
+function forgeIo(stateDir: string, env: NodeJS.ProcessEnv, forges: ForgesConfig | undefined = ghForges()) {
+  return { forges, stateDir, configFile: '/unused', readFile: () => '', writeFile: () => {}, stdin: () => '', env };
+}
+
+test('crew forge set --source gh writes the entry and stores nothing', () => {
+  const g = fakeGh(`echo ${SECRET}`);
+  let written = '';
+  const io = { ...forgeIo(dir(), g.env, {}), readFile: () => 'ship:\n  stateDir: /x\n', writeFile: (_p: string, t: string) => { written = t; } };
+  const r = runForge({ sub: 'set', host: 'github.com', source: 'gh', tokenStdin: false }, io);
+  assert.equal(r.code, 0, r.err);
+  assert.match(written, /source: gh/);
+  assert.match(r.out, /the GitHub CLI/);
+  assert.doesNotMatch(r.out + written, new RegExp(SECRET));
+});

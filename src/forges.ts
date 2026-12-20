@@ -20,7 +20,8 @@ export class ForgeError extends Error {}
 export type ForgeTokenSource =
   | { source: 'env'; var: string }
   | { source: 'file'; path?: string }
-  | { source: 'keychain'; service?: string };
+  | { source: 'keychain'; service?: string }
+  | { source: 'gh' };
 
 export interface ForgeEntry {
   /** The HTTP username git sends with the token. GitHub accepts any non-empty one for a PAT. */
@@ -119,6 +120,8 @@ export interface TokenSourceImpl<S extends ForgeTokenSource = ForgeTokenSource> 
   write?(s: S, token: string, ctx: SourceContext): void;
   /** Removes the stored token (CREW-2882, `crew deprovision`). Absent for a source crew does not own. */
   erase?(s: S, ctx: SourceContext): void;
+  /** Why `read` came back empty, for `crew doctor` (CREW-5004). Never contains a token. Absent when every miss means the same thing. */
+  problem?(s: S, ctx: SourceContext): string | null;
   /** One line for `crew doctor` / `crew forge`: where the token comes from, never the token. */
   describe(s: S, ctx: SourceContext): string;
 }
@@ -211,10 +214,50 @@ const keychainSource: TokenSourceImpl<Extract<ForgeTokenSource, { source: 'keych
   describe: (s) => `OS secret store (service ${keychainService(s)})`,
 };
 
+/** How long `gh auth token` may take; it reads a keychain entry or a file and should answer at once. */
+const GH_TIMEOUT_MS = 10_000;
+
+/**
+ * Asks the GitHub CLI for its token for `host` (CREW-5004). Returns the token
+ * or the reason there is none; the reason never includes `gh`'s output, which
+ * could echo a credential.
+ */
+function readFromGh(host: string, env: NodeJS.ProcessEnv): { token: string } | { problem: string } {
+  try {
+    const out = execFileSync('gh', ['auth', 'token', '--hostname', host],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env, timeout: GH_TIMEOUT_MS });
+    const token = out.trim();
+    return token ? { token } : { problem: `gh printed no token for ${host}` };
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { status?: number | null };
+    if (err.code === 'ENOENT') return { problem: 'gh was not found on the PATH crew runs with' };
+    if (err.code === 'ETIMEDOUT') return { problem: `gh did not answer within ${GH_TIMEOUT_MS / 1000}s (a locked keychain or a prompt?)` };
+    return { problem: `gh is not signed in to ${host} (run \`gh auth login --hostname ${host}\`)` };
+  }
+}
+
+/**
+ * The GitHub CLI's own token (CREW-5004). Opt-in per host: no other source
+ * ever consults `gh`. Not cached: every read asks `gh`, so a refreshed login
+ * is picked up by the next git operation. Crew cannot write or erase it.
+ */
+const ghSource: TokenSourceImpl<Extract<ForgeTokenSource, { source: 'gh' }>> = {
+  read(_s, c) {
+    const r = readFromGh(c.host, c.env);
+    return 'token' in r ? r.token : null;
+  },
+  problem(_s, c) {
+    const r = readFromGh(c.host, c.env);
+    return 'problem' in r ? r.problem : null;
+  },
+  describe: () => 'the GitHub CLI (gh auth token)',
+};
+
 export const TOKEN_SOURCES: Record<ForgeTokenSource['source'], TokenSourceImpl<never>> = {
   env: envSource as TokenSourceImpl<never>,
   file: fileSource as TokenSourceImpl<never>,
   keychain: keychainSource as TokenSourceImpl<never>,
+  gh: ghSource as TokenSourceImpl<never>,
 };
 
 function impl(s: ForgeTokenSource): TokenSourceImpl {
@@ -248,6 +291,16 @@ export function readForgeToken(
 export function describeForgeSource(forges: ForgesConfig | undefined, host: string, stateDir: string): string | null {
   const f = forgeFor(forges, host);
   return f ? impl(f.entry.token).describe(f.entry.token, { host: f.host, stateDir, env: process.env }) : null;
+}
+
+/** Why the host's token cannot be read right now, or null when it can (or the source has no specific reason). For `crew doctor`. */
+export function forgeTokenProblem(
+  forges: ForgesConfig | undefined, host: string, stateDir: string, env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const f = forgeFor(forges, host);
+  const i = f ? impl(f.entry.token) : undefined;
+  if (!f || !i?.problem) return null;
+  return i.problem(f.entry.token, { host: f.host, stateDir, env });
 }
 
 /** True when a token for `host` is configured AND readable. Never throws. */
@@ -484,6 +537,8 @@ export function parseForges(raw: unknown): ForgesConfig | undefined {
       token = typeof tok.path === 'string' && tok.path ? { source: 'file', path: tok.path } : { source: 'file' };
     } else if (source === 'keychain') {
       token = typeof tok.service === 'string' && tok.service ? { source: 'keychain', service: tok.service } : { source: 'keychain' };
+    } else if (source === 'gh') {
+      token = { source: 'gh' };
     } else {
       throw new ForgeError(`${where}.token.source must be one of: ${Object.keys(TOKEN_SOURCES).join(', ')}`);
     }
