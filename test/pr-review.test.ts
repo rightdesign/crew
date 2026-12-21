@@ -244,6 +244,19 @@ test('pull request text names a tagged ticket by its tag (CREW-4929)', async () 
   assert.equal(warnings.length, 1);
 });
 
+test('the draft pull request hook gets CREW_TICKET_TAG, the tag or else the key (CREW-5006)', async () => {
+  for (const [row, tag] of [[{ issue_tag: 'ADS-7' }, 'ADS-7'], [{}, 'ISSUE-7']] as const) {
+    const h = harness({ row });
+    const seen: Record<string, string>[] = [];
+    await reviewAtHandoff({
+      ...h.input,
+      runPrHook: async (e: Record<string, string>) => { seen.push(e); return { code: 0, output: 'https://github.com/o/r/pull/12' }; },
+    });
+    assert.equal(seen[0]?.CREW_TICKET, 'ISSUE-7');
+    assert.equal(seen[0]?.CREW_TICKET_TAG, tag);
+  }
+});
+
 test('a ticket the review gate covers is not reviewed before QA (CREW-5000)', async () => {
   const h = harness();
   const res = await reviewAtHandoff({ ...h.input, gated: true });

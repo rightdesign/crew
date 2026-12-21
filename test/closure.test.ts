@@ -151,7 +151,14 @@ test('the repo\'s merged hook is authoritative, and the heuristics are not consu
   assert.equal(truth.state, 'merged');
   assert.equal(truth.confidence, 'definitive');
   assert.equal(truth.mergedAt, undefined);   // rewritten subject — nothing to resolve
-  assert.deepEqual(seen[0], { CREW_TICKET: 'ISSUE-500', CREW_BRANCH: 'issue-500', CREW_BASE: 'main' });
+  assert.deepEqual(seen[0], { CREW_TICKET: 'ISSUE-500', CREW_BRANCH: 'issue-500', CREW_BASE: 'main', CREW_TICKET_TAG: 'ISSUE-500' });
+
+  await detectClosure({
+    cwd: work, key: 'ISSUE-500', name: 'ADS-6873', pushedBranch: 'issue-500',
+    mergedHook: async (env) => { seen.push(env); return 0; },
+  });
+  assert.equal(seen[1]!.CREW_TICKET, 'ISSUE-500');
+  assert.equal(seen[1]!.CREW_TICKET_TAG, 'ADS-6873');
 });
 
 test('the merged hook is authoritative about STATE, but the sha still comes from the base — same as the heuristic path', async () => {

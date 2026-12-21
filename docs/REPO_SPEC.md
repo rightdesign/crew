@@ -132,8 +132,15 @@ hooks:
     npm version "$CREW_BUMP" --no-git-tag-version >/dev/null
     node -p "require('./package.json').version"
 
+  # Opens the pull request for the pushed branch and prints its URL.
+  # CREW_TICKET is the stable key (the issue_id); CREW_TICKET_TAG is what a person
+  # reads (see "What names the ticket in a hook").
+  pr: |
+    gh pr create --head "$CREW_BRANCH" --base "$CREW_BASE" \
+      --title "$CREW_TITLE" --body "Worked by the crew for $CREW_TICKET_TAG."
+
   # Did this ticket's work land? Exit 0 for yes, non-zero for no.
-  # Receives CREW_TICKET, CREW_BRANCH and CREW_BASE in its environment.
+  # Receives CREW_TICKET, CREW_TICKET_TAG, CREW_BRANCH and CREW_BASE in its environment.
   #
   # Define this wherever closure matters. Without it the crew falls back to
   # searching the base branch for the ticket key, which a squash merge keeps
@@ -238,8 +245,8 @@ release:
 | `docs.styleGuideCopy` | no | — | Where the repository keeps a committed copy of its style guide. Repo-relative; an absolute path or `..` is a config error. Absent means no copy. Crew files a ticket when the copy on the base branch is [behind the guide](GETTING_STARTED.md#a-committed-copy). |
 | `hooks.version` | no | reads `versionFiles[0]` | Prints the current version. |
 | `hooks.bump` | no | rewrites `versionFiles` | Applies `CREW_BUMP` (`major`/`minor`/`patch`) and prints the new version. Replaces `versionFiles`. |
-| `hooks.pr` | `external` + a `reviewing` status: after the branch is pushed | — | Opens the pull request. Receives `CREW_TICKET`, `CREW_BRANCH` (the pushed name), `CREW_BASE`, `CREW_TITLE`; what it prints (one line, a URL or number) is stored on the ticket's `pr_ref`, and as a full URL on `pr_url`. A pull request a person opens instead is discovered from the forge and recorded in `pr_url` (see `docs/CONTRACT.md`). Optional — without it the crew pushes and leaves the PR to a person. |
-| `hooks.merged` | when a human merges | — | Did this ticket's work land? Exit 0 = yes. The only *definitive* closure signal; without it the crew guesses from commit subjects. |
+| `hooks.pr` | `external` + a `reviewing` status: after the branch is pushed | — | Opens the pull request. Receives `CREW_TICKET`, `CREW_TICKET_TAG` ([what each holds](#what-names-the-ticket-in-a-hook)), `CREW_BRANCH` (the pushed name), `CREW_BASE`, `CREW_TITLE`; what it prints (one line, a URL or number) is stored on the ticket's `pr_ref`, and as a full URL on `pr_url`. A pull request a person opens instead is discovered from the forge and recorded in `pr_url` (see `docs/CONTRACT.md`). Optional — without it the crew pushes and leaves the PR to a person. |
+| `hooks.merged` | when a human merges | — | Did this ticket's work land? Exit 0 = yes. The only *definitive* closure signal; without it the crew guesses from commit subjects. Receives `CREW_TICKET`, `CREW_TICKET_TAG`, `CREW_BRANCH`, `CREW_BASE`, and `CREW_PR` when the ticket carries a pull request reference. |
 | `hooks.released` | for `ci_*`; optional for `external` | — | Prints what is live now, on one line. The only way the crew can observe a release it did not perform. For `ci_*` this is matched against the crew's own release by prefix; for `external` it confirms each landed ticket by ancestry instead, since a batched external build commonly reports a later commit than any one ticket's own merge. |
 | `labels.*` | no | the script | Readable names for log lines and filed tickets. |
 | `release.mode` | no | `local` | `local` / `integrate` / `ci_manual` / `ci_auto` / `external` / `pipeline` |
@@ -269,6 +276,24 @@ release:
 | `feedback.autoReviewers` | no | `[]` | GitHub account names of automated reviewers (for example GitHub Copilot's pull request reviewer) whose feedback the crew takes up without waiting for a person's approval. Matching ignores letter case, a leading `@` and a trailing `[bot]`. An item written by a listed account has the standing `automated` unless a qualifying person's thumbs-up, thumbs-down or reply settles it first; a thumbs-up from an outside author counts for nothing. With a list, a pull request is read even when nobody qualifies for the ticket's project. Empty or absent: every item needs a qualifying person, as before. Not a list of non-empty strings: refused at load. |
 | `sandbox.hosts` | no | `[]` | Extra hosts (`host` or `host:port`) a sandboxed run may reach, for a test that calls a public API. Everything else, package registries included, is denied. Loopback, private and cloud-metadata addresses are refused. Recorded in the run's event stream. |
 | `sandbox.toolchains` | no | `[]` | Toolchains whose run-time downloads the policy must allow: `corepack`, `pnpm`, `yarn`, `npm`, `prisma`, `playwright`, `pip`, `cargo`, `go`, `swift`. |
+
+### What names the ticket in a hook
+
+A ticket has a stable key (its `issue_id`) and, in most projects, a tag
+people use for it (`issue_tag`). Which one `CREW_TICKET` holds
+depends on who runs the hook:
+
+| Hook | `CREW_TICKET` | `CREW_TICKET_TAG` |
+| --- | --- | --- |
+| `pr`, `merged` | The stable key. Use it for lookups. | The tag, or the key when the ticket has none. Use it in text a person reads. |
+| `ports`, `isolate`, `handoff`, `preview` run for a periscope | The tag (the key when the ticket has none). | Not set. |
+| `ports`, `intel` run by `crew worktree` | The tag (the key when the ticket has none). | Not set. |
+
+`released` is run for a release, not a ticket, and receives neither.
+
+A ship running an older crew does not set `CREW_TICKET_TAG`. While a
+repository is worked by mixed versions, write
+`${CREW_TICKET_TAG:-$CREW_TICKET}` to fall back to the key.
 
 ### A contract written for a newer crew
 

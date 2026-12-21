@@ -267,6 +267,7 @@ export async function reviewAtHandoff(i: ReviewHandoffInput): Promise<ReviewHand
     if (!number) {
       const hook = i.runPrHook ? await i.runPrHook({
         CREW_TICKET: i.ticket.issue_id, CREW_BRANCH: i.branch, CREW_BASE: i.base, CREW_TITLE: i.title, CREW_DRAFT: '1',
+        CREW_TICKET_TAG: displayKey(i.ticket),
       }) : null;
       if (hook) {
         if (hook.code !== 0) throw new Error(`\`hooks.pr\` exited ${hook.code}`);

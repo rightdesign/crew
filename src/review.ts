@@ -209,7 +209,7 @@ export async function runReview(r: ReviewRun, verified: ReviewItem[], reviewing:
     } else {
       const res = await r.runPrHook({
         CREW_TICKET: ticket.issue_id, CREW_BRANCH: pushedAs, CREW_BASE: r.repo.branch.base,
-        CREW_TITLE: `${displayKey(ticket)}: ${ticket.title ?? ''}`.trim(),
+        CREW_TITLE: `${displayKey(ticket)}: ${ticket.title ?? ''}`.trim(), CREW_TICKET_TAG: displayKey(ticket),
       });
       if (res && res.code !== 0) handoff.prFailure = { code: res.code, tail: lastLines(res.output, 5).trim() };
       else if (res) handoff.prRef = parsePrRef(res.output);

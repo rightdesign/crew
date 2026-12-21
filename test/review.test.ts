@@ -71,7 +71,7 @@ const run = (p: ReturnType<typeof project>, tickets: Ticket[], over: Record<stri
 test('a verified ticket is pushed under branch.push and its PR hook runs with the ticket environment', async () => {
   const envFile = join(tmpdir(), `crew-review-env-${process.pid}`);
   const p = project(YAML(`  pr: |
-    echo "$CREW_TICKET|$CREW_BRANCH|$CREW_BASE|$CREW_TITLE" > ${envFile}
+    echo "$CREW_TICKET|$CREW_BRANCH|$CREW_BASE|$CREW_TITLE|$CREW_TICKET_TAG" > ${envFile}
     echo https://forge.example/pr/12
 `));
   const out = await run(p, [T()]);
@@ -80,8 +80,15 @@ test('a verified ticket is pushed under branch.push and its PR hook runs with th
   assert.equal(out.review?.handoffs.length, 1);
   assert.equal(out.review?.handoffs[0]?.prRef, 'https://forge.example/pr/12');
   assert.equal(out.review?.handoffs[0]?.head, p.built);
-  assert.equal(readFileSync(envFile, 'utf8').trim(), 'ISSUE-7|crew/ISSUE-7|main|ISSUE-7: Star records');
+  assert.equal(readFileSync(envFile, 'utf8').trim(), 'ISSUE-7|crew/ISSUE-7|main|ISSUE-7: Star records|ISSUE-7');
   assert.equal(out.merged.length, 0, 'the crew still merges nothing');
+});
+
+test('the PR hook reads a tagged ticket\'s tag in CREW_TICKET_TAG, with CREW_TICKET still the key (CREW-5006)', async () => {
+  const envFile = join(tmpdir(), `crew-review-tag-${process.pid}`);
+  const p = project(YAML(`  pr: echo "$CREW_TICKET|$CREW_TICKET_TAG" > ${envFile}\n`));
+  await run(p, [T({ issue_tag: 'ADS-6873' })]);
+  assert.equal(readFileSync(envFile, 'utf8').trim(), 'ISSUE-7|ADS-6873');
 });
 
 test('a failing PR hook still hands the branch off, recording the failure rather than a reference', async () => {

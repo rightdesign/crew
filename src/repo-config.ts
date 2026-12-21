@@ -190,10 +190,13 @@ export interface RepoHooks {
    * Opens a pull request for the pushed branch. Optional: without it the crew
    * pushes and prints where to open one by hand.
    *
-   * Receives CREW_TICKET, CREW_BRANCH, CREW_BASE and CREW_TITLE. Typically:
+   * Receives CREW_TICKET, CREW_TICKET_TAG, CREW_BRANCH, CREW_BASE and
+   * CREW_TITLE. CREW_TICKET is the stable key (the `issue_id`);
+   * CREW_TICKET_TAG is what a person reads (the ticket's tag, or the
+   * `issue_id` when it has none). Typically:
    *
    *   gh pr create --head "$CREW_BRANCH" --base "$CREW_BASE" \
-   *     --title "$CREW_TITLE" --body "Worked by the crew for $CREW_TICKET."
+   *     --title "$CREW_TITLE" --body "Worked by the crew for $CREW_TICKET_TAG."
    *
    * A hook rather than built-in forge support, for the same reason as the
    * rest: the repo knows its forge and the crew must not.
@@ -202,7 +205,8 @@ export interface RepoHooks {
   /**
    * Answers "did this ticket's work land?" — exit 0 for yes, non-zero for no.
    *
-   * Receives CREW_TICKET (ISSUE-326), CREW_BRANCH (the pushed branch) and
+   * Receives CREW_TICKET (ISSUE-326), CREW_TICKET_TAG (the ticket's tag, or
+   * the `issue_id` when it has none), CREW_BRANCH (the pushed branch) and
    * CREW_BASE in its environment.
    *
    * This exists because the crew's own detection is a heuristic and the repo

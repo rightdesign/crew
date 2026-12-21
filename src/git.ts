@@ -778,7 +778,7 @@ export async function detectClosure(o: ClosureOptions): Promise<ClosureCheck> {
   const name = o.name ?? o.key;
   if (o.mergedHook) {
     const code = await o.mergedHook({
-      CREW_TICKET: o.key, CREW_BRANCH: o.pushedBranch, CREW_BASE: base,
+      CREW_TICKET: o.key, CREW_BRANCH: o.pushedBranch, CREW_BASE: base, CREW_TICKET_TAG: name,
       ...(o.pr ? { CREW_PR: o.pr } : {}),
     });
     if (code === 0) {
