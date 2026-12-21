@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.209.0] — 2026-12-21
+
+- CREW-5009 A ticket sent back from review is picked up by the design or dev lane you assign it to.
+
 ## [0.208.0] — 2026-12-21
 
 - `crew status` (and `--json`) now says, for each ticket under review with a pull request, why no feedback round has started (CREW-5010)
