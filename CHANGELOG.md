@@ -17,6 +17,12 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.208.0] — 2026-12-21
+
+- `crew status` (and `--json`) now says, for each ticket under review with a pull request, why no feedback round has started (CREW-5010)
+- A ticket whose pull request feedback waits for a person's approval now says so once, naming the reviewers and what releases them (CREW-5010)
+- In a repository that merges its own work, hybrid tickets under review now get feedback rounds even when nothing else is waiting to release (CREW-5010)
+
 ## [0.207.2] — 2026-12-21
 
 - CREW-5005 In a hybrid project, a ticket assigned to one ship's seat is now checked and turned into a pull request by that ship, and another takes over only if it stops checking in.
