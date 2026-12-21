@@ -84,6 +84,7 @@ import { recordOverriddenSettings } from './repo-settings-overridden.ts';
 import { briefMapFor } from './map-brief.ts';
 import { briefPatternFor } from './pattern-brief.ts';
 import { openRoundFor, feedbackRoundBrief } from './feedback-answer.ts';
+import { sentBackBrief, SENT_BACK_EVENT } from './sent-back.ts';
 import { decideCycle, rosterFor, writeDigest, type CycleDecision } from './poll.ts';
 import { claimStatuses, parkReplyAt, rankedCandidates, roleTopTicket, withHoldCheck } from './select.ts';
 import { applyHoldReleases, shipIdByName, noteReaccepted, noteTakeover, originBranchSha } from './ship-affinity.ts';
@@ -1511,6 +1512,17 @@ async function runRoleAgentLocked(
       const feedbackBrief = role !== 'qa' && runTicket.status === contract.statuses.building
         ? await openRoundFor(tracker, runTicket).then((r) => (r ? feedbackRoundBrief(runTicket, r) : null)).catch(() => null)
         : null;
+      // CREW-5009: a ticket a person sent back from review to this seat carries its comments, beside the round's items.
+      const sentBack = role !== 'qa' && runTicket.status === contract.statuses.building
+        ? await tracker.events(SENT_BACK_EVENT)
+          .then(async (ev) => {
+            if (!ev.some((e) => e.record_id === runTicket.id)) return null;
+            const [cm, statusChanges] = await Promise.all([tracker.commentsForTickets([runTicket.id]), tracker.statusChanges()]);
+            const seatIds = Object.values(route.resolved?.seats ?? {}).filter((x): x is string => typeof x === 'string');
+            return sentBackBrief(runTicket, ev, cm, seatIds, { building: contract.statuses.building, statusChanges });
+          })
+          .catch(() => null)
+        : null;
       const rs = reviewStates.get(result.ticket.id) ?? null;
       const reviewBriefText = role === 'qa' && route.prReview && rs ? reviewBrief(rs, route.prReview.waitMinutes) : null;
       writeDigest({ route, ship, state: ctx.state, emit }, decision, role, ship.stateDir, runId, {
@@ -1519,7 +1531,7 @@ async function runRoleAgentLocked(
         inFlight: (id) => ctx.state.ticketInFlight(id),
         mapBrief,
         patternBrief,
-        feedbackBrief,
+        feedbackBrief: [sentBack, feedbackBrief].filter(Boolean).join('\n\n') || null,
       });
       hooks?.ready(true);
       ticketHint = result.ticket.issue_id;

@@ -427,6 +427,8 @@ export interface FeedbackInput {
   autoReviewers?: readonly string[];
   /** CREW-4847: items the crew asked a person about (item id -> when it asked); a free-form reply after the question is direction on them alone. */
   asked?: ReadonlyMap<string, string>;
+  /** CREW-5009: read the pull request even when nobody could approve anything on it (a person sent the ticket back from review). */
+  anyApprover?: boolean;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   /** A pull request read less than this long ago is not asked for again. Default one minute. */
@@ -476,7 +478,7 @@ export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
   const skipAll = (why: string) => { for (const { ticket } of candidates) skip(ticket, 'not_read', why); return out; };
 
   let rows: GithubCrewRow[] | null;
-  try { rows = await i.crewRows(); } catch (e) {
+  try { rows = await i.crewRows() ?? (i.anyApprover ? [] : null); } catch (e) {
     i.log?.(`pull request feedback skipped: Crew rows unreadable: ${(e as Error).message}`);
     return skipAll('the Crew table could not be read');
   }
@@ -495,8 +497,8 @@ export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
     // CREW-5010: once anyone has a GitHub username, a project where nobody qualifies is still read,
     // so the ticket can be told its feedback cannot be approved by anyone.
     const adopted = rows.some((r) => normalizeGithubLogin(r[columns.githubLogin]) !== '');
-    if (!autoNamed && !adopted) { skip(ticket, 'not_read', 'no Crew row has a GitHub username and no automated reviewer is named'); continue; }
-    if (!autoNamed && !projectId) { skip(ticket, 'not_read', 'the ticket has no project, so nobody can approve its feedback'); continue; }
+    if (!i.anyApprover && !autoNamed && !adopted) { skip(ticket, 'not_read', 'no Crew row has a GitHub username and no automated reviewer is named'); continue; }
+    if (!i.anyApprover && !autoNamed && !projectId) { skip(ticket, 'not_read', 'the ticket has no project, so nobody can approve its feedback'); continue; }
     const key = prFeedbackKey(i.routeName, pr.remote);
     if (failed.has(key)) { skip(ticket, 'unreadable', failed.get(key)!); continue; }
     const cacheKey = `${pr.host}/${pr.remote}#${pr.number}`;

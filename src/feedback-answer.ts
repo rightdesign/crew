@@ -77,10 +77,13 @@ const quote = (text: string): string => text.trim().split('\n').map((l) => `> ${
 export function feedbackRoundBrief(ticket: Pick<Ticket, 'issue_id' | 'issue_tag'>, r: OpenRound): string {
   const tag = displayKey(ticket as Ticket);
   const hasAutomated = r.items.some((it) => it.detail.automated === true);
+  const sentBack = r.items.some((it) => it.detail.sentBack === true);
   const lines = [
     `### Pull request feedback round on ${tag}`,
     '',
-    hasAutomated
+    sentBack
+      ? `A person sent this ticket back from review, so the round holds the pull request's unresolved items, approved or not. Resume its existing branch; do not start a new one. Verify each against the code, and do not make a change you can show to be wrong. For **each** item below do exactly one of:`
+      : hasAutomated
       ? `This ticket came back from review with pull request feedback: items a person approved and items an automated reviewer wrote that no person has approved. Resume its existing branch; do not start a new one. Approval makes an item your business, not an order: verify each against the code, and do not make a change you can show to be wrong. For **each** item below do exactly one of:`
       : `This ticket came back from review with approved pull request feedback. Resume its existing branch; do not start a new one. Approval makes an item your business, not an order: verify each against the code, and do not make a change you can show to be wrong. For **each** item below do exactly one of:`,
     '',
@@ -118,7 +121,7 @@ export function feedbackRoundBrief(ticket: Pick<Ticket, 'issue_id' | 'issue_tag'
   r.items.forEach((it, n) => {
     const d = it.detail;
     const where = d.path ? ` on \`${d.path}${typeof d.line === 'number' ? `:${d.line}` : ''}\`` : '';
-    const standing = d.automated ? `an automated reviewer's suggestion that no person has approved` : `approved by ${d.approvedBy.map((a) => `@${a}`).join(', ') || 'a person assigned to the project'}`;
+    const standing = d.sentBack ? 'taken on the person\'s assignment' : d.automated ? `an automated reviewer's suggestion that no person has approved` : `approved by ${d.approvedBy.map((a) => `@${a}`).join(', ') || 'a person assigned to the project'}`;
     lines.push('', `${n + 1}. ${d.kind} by ${d.author ? `@${d.author}` : 'a deleted account'}${where}, ${standing}`, `   Link: ${d.url}`, '', quote(d.body).replace(/^/gm, '   '));
     for (const rep of d.approvingReplies) lines.push('', `   Approving reply from @${rep.author}:`, '', quote(rep.body).replace(/^/gm, '   '));
   });

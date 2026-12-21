@@ -68,6 +68,8 @@ export interface RoundItemDetail {
   kind: FeedbackItem['kind'];
   /** CREW-4846: an automated reviewer's suggestion that no person approved. */
   automated?: boolean;
+  /** CREW-5009: taken because a person sent the ticket back from review; no approval on the pull request. */
+  sentBack?: boolean;
   /** The link the item's ticket comment carries: the newest approving reply, else the item. */
   url: string;
   author: string | null;
@@ -224,13 +226,16 @@ const AUTOMATED_PHRASE = `an automated reviewer's suggestion that no person has 
 const quote = (text: string): string => text.trim().split('\n').map((l) => `> ${l}`).join('\n');
 
 /** The ticket comment for one approved item (Map §9). Carries a `Link:` line the next cycle checks. */
-export function itemComment(ticket: Ticket, it: FeedbackItem, taken: TakenMap): string {
-  const automated = it.standing === 'automated';
+export function itemComment(ticket: Ticket, it: FeedbackItem, taken: TakenMap, sentBack = false): string {
+  const unapproved = sentBack && it.standing !== 'approved';
+  const automated = !unapproved && it.standing === 'automated';
   const where = it.path ? ` on \`${it.path}${typeof it.line === 'number' ? `:${it.line}` : ''}\`` : '';
   const seen = taken.get(it.id);
   const fresh = it.approvingReplies.filter((r) => !seen || !seen.has(r.url));
   const author = it.author ? `@${it.author}` : 'a deleted account';
-  const approver = automated
+  const approver = unapproved
+    ? 'taken because a person sent the ticket back from review'
+    : automated
     ? AUTOMATED_PHRASE
     : it.approvedBy.some((a) => a.toLowerCase() === (it.author ?? '').toLowerCase())
     ? `${author} is a person assigned to the project, so this is approved as written`
@@ -292,6 +297,37 @@ async function postLimitNotice(c: RoundContext, ticket: Ticket, tag: string): Pr
 }
 
 /**
+ * Puts the items on the ticket as comments (skipping a link already there) and records the round.
+ * The caller moves the ticket. `sentBack` (CREW-5009) marks items a person's assignment took without an approval.
+ */
+export async function recordRound(
+  c: Pick<RoundContext, 'tracker' | 'seat' | 'nowMs'>, t: Ticket, items: FeedbackItem[], history: RoundHistory, sentBack = false,
+): Promise<string> {
+  const round = String(c.nowMs);
+  const existing = await c.tracker.commentsForTickets([t.id]);
+  for (const it of items) {
+    if (hasLink(existing, itemLinkKey(it, history.taken), history.automatedOnly.has(it.id) && it.standing === 'approved')) continue;
+    await c.tracker.postComment(t.id, itemComment(t, it, history.taken, sentBack), c.seat);
+  }
+  await c.tracker.postEvent(t.id, `Pull request feedback round ${round} took ${items.length} item(s).`, c.seat, ROUND_EVENT, {
+    round,
+    items: items.map((it): TakenItem => {
+      const unapproved = sentBack && it.standing !== 'approved';
+      const automated = !unapproved && it.standing === 'automated';
+      return {
+        id: it.id, replies: it.approvingReplies.map((r) => r.url), ...(automated ? { automated: true } : {}),
+        detail: {
+          kind: it.kind, ...(automated ? { automated: true } : {}), ...(unapproved ? { sentBack: true } : {}), url: it.url, author: it.author, approvedBy: it.approvedBy,
+          ...(it.path ? { path: it.path } : {}), ...(typeof it.line === 'number' ? { line: it.line } : {}),
+          body: it.body, approvingReplies: it.approvingReplies.map((r) => ({ author: r.author, body: r.body })),
+        },
+      };
+    }),
+  });
+  return round;
+}
+
+/**
  * One cycle's decisions for the tickets whose feedback was read. Non-fatal per
  * ticket: a failure leaves a state the next cycle completes.
  */
@@ -340,23 +376,7 @@ export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Pr
       }
       if (d.kind === 'limit') { await postLimitNotice(c, t, tag); continue; }
 
-      const round = String(c.nowMs);
-      const existing = await c.tracker.commentsForTickets([t.id]);
-      for (const it of d.items) {
-        if (hasLink(existing, itemLinkKey(it, history.taken), history.automatedOnly.has(it.id) && it.standing === 'approved')) continue;
-        await c.tracker.postComment(t.id, itemComment(t, it, history.taken), c.seat);
-      }
-      await c.tracker.postEvent(t.id, `Pull request feedback round ${round} took ${d.items.length} item(s).`, c.seat, ROUND_EVENT, {
-        round,
-        items: d.items.map((it): TakenItem => ({
-          id: it.id, replies: it.approvingReplies.map((r) => r.url), ...(it.standing === 'automated' ? { automated: true } : {}),
-          detail: {
-            kind: it.kind, ...(it.standing === 'automated' ? { automated: true } : {}), url: it.url, author: it.author, approvedBy: it.approvedBy,
-            ...(it.path ? { path: it.path } : {}), ...(typeof it.line === 'number' ? { line: it.line } : {}),
-            body: it.body, approvingReplies: it.approvingReplies.map((r) => ({ author: r.author, body: r.body })),
-          },
-        })),
-      });
+      const round = await recordRound(c, t, d.items, history);
       await moveToBuilding(c, t, mode, round);
       out.started.push(tag);
       // The limit may have kept some automated items out of this same round.

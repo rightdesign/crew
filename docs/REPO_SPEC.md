@@ -920,6 +920,20 @@ while a round is with a lane wait for the next one.
    `automatic` project, assigned to the dev seat in a `hybrid` one. A `manual`
    project gets no rounds.
 
+**Sending a ticket back by hand.** In a `hybrid` project a person can assign a
+`reviewing` ticket to a ship's dev (or design) seat. That ship moves it to
+`building` on its next release cycle, without waiting for the quiet period, and
+takes every unresolved item that is not declined and no round has taken into a
+round, including items nobody has approved: the assignment is the approval.
+Comments on the ticket since it went to review are in that lane's brief. If
+the ship cannot read the pull request, the ticket moves anyway and the brief
+says so. An `automatic` project does not use the assignee this way.
+`needs_design` is set to match the seat chosen (`true` for design, `false` for
+dev), so that seat's lane picks the ticket up; a board without the column gives
+it to the dev seat. In a repository that names `release.ship`, only that ship
+runs release cycles, so assigning another ship's seat does nothing: assign the
+releasing ship's seat.
+
 **What the dev lane does.** It resumes the ticket's existing branch. For each
 item it reports one of: *change* (make it), *answer* (reply on the thread with an
 answer, or with its reasons for not changing something it judges wrong) or

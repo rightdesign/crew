@@ -102,6 +102,7 @@ import { planStamp, applyStamp, RELEASE_CLAIMED_EVENT, applyMergeStamp, applyExt
 import { applyReview, reviewApplies } from './review.ts';
 import { REVIEW_APPROVED_EVENT, approvedVerifiedIds, gatedTicketIds, reviewGateApplies, sweepReviewGate } from './review-gate.ts';
 import { runFeedbackCycle } from './feedback-round.ts';
+import { runSentBack } from './sent-back.ts';
 import { postPendingAnswers, reconcileQuestions } from './feedback-answer.ts';
 import { postChangeReplies } from './feedback-reply.ts';
 import { parsePullUrl, readFeedback, reportFeedbackAttention } from './pr-feedback.ts';
@@ -3311,6 +3312,26 @@ async function releasePhase(
       }
     }
 
+    // CREW-5009: a person's assignment of a hybrid ticket under review to this ship's own building seat sends it back
+    // to the dev lane. Run first, so a ticket moved here is not also taken by a feedback round below. Non-fatal.
+    let sentBack = new Set<string>();
+    if (tracker.contract.statuses.reviewing) {
+      try {
+        sentBack = await runSentBack({
+          tracker, contract: tracker.contract, emit: remit, seat: releaseSeat(c),
+          seats: { dev: c.resolved?.seats.dev, design: c.resolved?.seats.design }, tickets, repo, dryRun,
+          // Every open ticket, not only those this ship built: the seat assignment names the ship.
+          read: (input) => readFeedback({
+            ...input, contract: tracker.contract, routeName: c.route, forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
+            log: (m) => remit.emit(m, { step: 'release' }),
+          }),
+          report: (result) => reportFeedbackAttention({ state, emit: remit, route: c, ship: cfg.ship }, result),
+        });
+      } catch (e) {
+        remit.warn(`could not send tickets back from review: ${(e as Error).message}`, { step: 'review' });
+      }
+    }
+
     // CREW-4681: approved pull request feedback on a ticket under review becomes a round for the dev lane.
     // Non-fatal: whatever happened above has happened.
     if (reviewApplies(repo, tracker.contract, hybridReviewIds.size > 0)) {
@@ -3318,11 +3339,11 @@ async function releasePhase(
         const ownTickets = tickets.filter((t) => !ownership.elsewhere.has(t.id));
         const round = await runFeedbackCycle({
           tracker, contract: tracker.contract, emit: remit, seat: releaseSeat(c), devSeat: c.resolved?.seats.dev,
-          tickets: ownTickets, repo, dryRun,
+          tickets: ownTickets.filter((t) => !sentBack.has(t.id)), repo, dryRun,
           // CREW-5010: what `crew status` reports per reviewing ticket.
           record: (states) => {
             if (dryRun) return;
-            const elsewhere = tickets.filter((t) => ownership.elsewhere.has(t.id) && t.status === tracker.contract.statuses.reviewing)
+            const elsewhere = tickets.filter((t) => ownership.elsewhere.has(t.id) && !sentBack.has(t.id) && t.status === tracker.contract.statuses.reviewing)
               .map((t): TicketFeedbackState => ({ ticket: displayKey(t), prUrl: String(t[tracker.contract.columns.prUrl] ?? ''), state: 'built_elsewhere', checkedAt: new Date().toISOString() }));
             try { saveFeedbackStates(cfg.ship.stateDir, c.route, target.name, [...states, ...elsewhere]); } catch (e) {
               remit.warn(`could not record the pull request feedback state: ${(e as Error).message}`, { step: 'release' });
