@@ -95,3 +95,13 @@ If you opened a worktree for a spike, leave it as an unfinished, unmerged
 experiment — don't commit it as this ticket's fix, and don't run Steps
 3.6–3.10 against it. Throwaway scripts still go to a scratch directory outside
 the repository.
+
+### A pull request feedback round is the one exception
+
+When your brief has a "Pull request feedback round" section, the ticket came
+back from review with remarks on its existing branch. That section overrides
+"you do not implement the fix" and "you never produce a `fixed` ticket" for
+this run, and only for it: resume the existing branch (never cut a new one),
+make or answer each item as the section says, post the one outcome comment it
+describes, and hand off exactly as it says (`fixed`, with or without a commit).
+Never post on GitHub yourself. Without that section, everything above holds.

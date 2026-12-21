@@ -200,6 +200,13 @@ test('the default design lane checks its hand-off for unfiled needed work (CREW-
   assert.match(design, /must not name needed-but-unfiled\s+work/);
 });
 
+test('every design lane brief says how to work a pull request feedback round (CREW-5013)', () => {
+  // The dev-qa preset's design brief is "do nothing": it has no design lane to brief.
+  const design = readFileSync(join(PROMPTS, 'default', 'personas', 'lane-design.md'), 'utf8');
+  assert.match(design, /Pull request feedback round/);
+  assert.match(design, /overrides\s+"you do not implement the fix"/);
+});
+
 // CREW-1534. The shared lane policy is a skill the building briefs include by
 // marker, so an admin edit to a brief never forks it.
 for (const preset of ['default', 'dev-qa']) {
