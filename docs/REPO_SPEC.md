@@ -917,7 +917,8 @@ while a round is with a lane wait for the next one.
    qualifying person later approves it (a reply or a thumbs-up the record does
    not hold); an item taken as automated is then taken as approved.
 3. The ticket moves from `reviewing` to `building`: unassigned in an
-   `automatic` project, assigned to the dev seat in a `hybrid` one. A `manual`
+   `automatic` project; in a `hybrid` one assigned to the seat of the lane that
+   owns it (the design seat when it needs design, else the dev seat). A `manual`
    project gets no rounds.
 
 **Sending a ticket back by hand.** In a `hybrid` project a person can assign a

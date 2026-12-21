@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_CONTRACT } from '../src/contract.ts';
 import { decideRound, eligibleItems, itemComment, roundHistory, runFeedbackCycle, runRounds, ROUND_EVENT, ROUND_MOVED_EVENT, QUESTION_EVENT, type RoundContext } from '../src/feedback-round.ts';
+import { withinWorkMode } from '../src/work-mode.ts';
+import { buildingSlice } from '../src/select.ts';
 import { parseRepoConfig, DEFAULT_FEEDBACK_QUIET_MINUTES } from '../src/repo-config.ts';
 import type { FeedbackItem, TicketFeedback } from '../src/pr-feedback.ts';
 import type { RunnerEvent, Ticket } from '../src/tracker.ts';
@@ -35,7 +37,7 @@ function ctx(over: Partial<RoundContext> = {}, mode = 'automatic') {
       commentsForTickets: async () => comments.map((x, n) => ({ id: String(n), ticket_id: 't1', body: x.body, created_at: '' })),
     } as unknown as RoundContext['tracker'],
     contract, emit: { emit: () => {}, warn: (m: string) => log.push(['warn', m]), error: () => {}, info: () => {} } as never,
-    seat: 'dev', devSeat: 'devseat', workModes: { modes: new Map([['p1', mode as 'automatic']]), agentAssignees: new Set() },
+    seat: 'dev', devSeat: 'devseat', designSeat: 'designseat', workModes: { modes: new Map([['p1', mode as 'automatic']]), agentAssignees: new Set() },
     nowMs: NOW, quietMinutes: 10, rounds: [], moved: [], unaddressed: [], statusChanges: [], ...over,
   };
   return { c, log, comments, events };
@@ -89,6 +91,36 @@ test('hybrid assigns the dev seat; manual does nothing', async () => {
   const m = ctx({}, 'manual');
   await runRounds(m.c, [fb([item('a')])]);
   assert.equal(m.log.length, 0);
+});
+
+test('a round on a needs-design ticket goes to the design seat in a hybrid project (CREW-5011)', async () => {
+  const h = ctx({}, 'hybrid');
+  await runRounds(h.c, [fb([item('a')], { ticket: ticket({ needs_design: true }) })]);
+  const patch = h.log.find((l) => l[0] === 'update')![1] as Record<string, unknown>;
+  assert.equal(patch[contract.columns.assignee], 'designseat');
+
+  // The ticket as the round left it is selected by the design lane and not by dev.
+  const moved = ticket({ needs_design: true, status: patch[contract.columns.status], assignee_id: patch[contract.columns.assignee] });
+  const wm = { modes: h.c.workModes.modes, agentAssignees: new Set(['devseat', 'designseat']) };
+  const selectedBy = (role: 'dev' | 'design') => withinWorkMode(buildingSlice([moved], role), wm)
+    .filter((t) => !t.assignee_id || t.assignee_id === `${role}seat`).length;
+  assert.deepEqual([selectedBy('design'), selectedBy('dev')], [1, 0]);
+
+  // A ship with no design seat leaves it unassigned rather than handing it to a lane that never sees it.
+  const none = ctx({ designSeat: undefined }, 'hybrid');
+  await runRounds(none.c, [fb([item('a')], { ticket: ticket({ needs_design: true }) })]);
+  assert.equal((none.log.find((l) => l[0] === 'update')![1] as Record<string, unknown>)[contract.columns.assignee], null);
+});
+
+test('the feedback cycle hands the design seat on to the round (CREW-5011)', async () => {
+  const h = ctx();
+  const design = ticket({ needs_design: true });
+  await runFeedbackCycle({
+    tracker: { ...h.c.tracker, projectWorkModes: async () => new Map([['p1', 'hybrid' as const]]), events: async () => [], statusChanges: async () => [] } as never,
+    contract, emit: h.c.emit, seat: 's', devSeat: 'devseat', designSeat: 'designseat', tickets: [design], repo: {}, now: () => NOW,
+    read: async () => ({ read: [fb([item('a')], { ticket: design })], attention: [], clear: [], requests: 0 }), report: async () => {},
+  });
+  assert.equal((h.log.find((l) => l[0] === 'update')![1] as Record<string, unknown>)[contract.columns.assignee], 'designseat');
 });
 
 test('a merged pull request lists outstanding approved items once and starts nothing', async () => {

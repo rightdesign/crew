@@ -6,7 +6,8 @@
  * person approved. This acts on that: when the pull request has been quiet
  * long enough it puts the approved items on the ticket as comments, records
  * which items were taken, and moves the ticket from the review status back to
- * in progress by the project's work mode. A dev lane then resumes the branch.
+ * in progress by the project's work mode. The dev lane, or the design lane for a
+ * `needs_design` ticket, then resumes the branch.
  *
  * Order, so that a failure part-way never loses or repeats an item:
  *
@@ -262,8 +263,9 @@ export interface RoundContext {
   contract: Contract;
   emit: Emitter;
   seat: string;
-  /** The dev seat's Crew row id, for a hybrid project. */
+  /** The building seats' Crew row ids, for a hybrid project. */
   devSeat?: string;
+  designSeat?: string;
   workModes: WorkModes;
   dryRun?: boolean;
   nowMs: number;
@@ -284,9 +286,12 @@ export interface RoundSummary { started: string[]; completed: string[]; unaddres
 
 async function moveToBuilding(c: RoundContext, ticket: Ticket, mode: WorkMode, round: string): Promise<void> {
   const patch: Record<string, unknown> = { [c.contract.columns.status]: c.contract.statuses.building };
-  patch[c.contract.columns.assignee] = mode === 'hybrid' ? (c.devSeat ?? null) : null;
+  // CREW-5011: the lanes split on `needs_design` and take only their own seat or nobody,
+  // so another lane's seat would leave the ticket selected by neither.
+  const lane = ticket.needs_design === true ? 'design' : 'dev';
+  patch[c.contract.columns.assignee] = mode === 'hybrid' ? ((lane === 'design' ? c.designSeat : c.devSeat) ?? null) : null;
   await c.tracker.updateTicket(ticket.id, patch, ticket.updated_at);
-  await c.tracker.postEvent(ticket.id, `Pull request feedback round ${round} moved ${displayKey(ticket)} back to ${c.contract.statuses.building} for the dev lane.`, c.seat, ROUND_MOVED_EVENT, { round });
+  await c.tracker.postEvent(ticket.id, `Pull request feedback round ${round} moved ${displayKey(ticket)} back to ${c.contract.statuses.building} for the ${lane} lane.`, c.seat, ROUND_MOVED_EVENT, { round });
 }
 
 /** The once-per-ticket comment saying automated remarks now need a person's approval (Map v2 §9). */
@@ -395,6 +400,7 @@ export interface FeedbackCycle {
   emit: Emitter;
   seat: string;
   devSeat?: string;
+  designSeat?: string | undefined;
   /** The repository's open tickets. */
   tickets: Ticket[];
   repo: { feedback?: { enabled?: boolean; quietMinutes?: number; autoReviewers?: string[] } };
@@ -443,7 +449,7 @@ export async function runFeedbackCycle(i: FeedbackCycle): Promise<RoundSummary |
     i.tracker.events(WAITING_EVENT),
   ]);
   const summary = await runRounds({
-    tracker: i.tracker, contract: i.contract, emit: i.emit, seat: i.seat, ...(i.devSeat ? { devSeat: i.devSeat } : {}),
+    tracker: i.tracker, contract: i.contract, emit: i.emit, seat: i.seat, ...(i.devSeat ? { devSeat: i.devSeat } : {}), ...(i.designSeat ? { designSeat: i.designSeat } : {}),
     workModes, ...(i.dryRun ? { dryRun: true } : {}), nowMs: (i.now ?? Date.now)(),
     quietMinutes: i.repo.feedback?.quietMinutes ?? DEFAULT_FEEDBACK_QUIET_MINUTES,
     rounds, moved, unaddressed, statusChanges, limit, questions, waitingPosted,

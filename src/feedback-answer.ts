@@ -243,7 +243,7 @@ export async function settleRound(i: SettleInput): Promise<Settlement> {
   const unchanged = !!verified && (i.tip.startsWith(verified) || verified.startsWith(i.tip));
   const summary = parsed.items.map((o) => `- ${o.action} — ${o.url}${o.change ? `: ${o.change}` : ''}`).join('\n');
   await i.writer.postEvent(i.ticket.id,
-    `Pull request feedback round ${round.round} answered by the dev lane:\n\n${summary}`, i.seatId, OUTCOME_EVENT,
+    `Pull request feedback round ${round.round} answered by the ${i.ticket.needs_design === true ? 'design' : 'dev'} lane:\n\n${summary}`, i.seatId, OUTCOME_EVENT,
     { round: round.round, commits: !unchanged, items: parsed.items });
   if (!unchanged) return { kind: 'changed' };
   const reviewing = i.contract.statuses.reviewing;

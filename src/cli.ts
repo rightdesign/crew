@@ -3358,6 +3358,8 @@ async function releasePhase(
           settleQuestions: (read, questions) => reconcileQuestions({
             questions, read, openTicketIds: new Set(tickets.map((t) => t.id)), routeName: c.route, attention: { state, emit: remit, route: c, ship: cfg.ship },
           }),
+          // CREW-5011: a round on a `needs_design` ticket in a hybrid project goes to this seat.
+          designSeat: c.resolved?.seats.design,
         });
         for (const t of ownTickets.filter((x) => round?.started.includes(displayKey(x)))) await takeOver(t, undefined);
         // CREW-4682: the answers the dev lane gave to feedback items go to GitHub, signed; a failed post is retried next cycle.
