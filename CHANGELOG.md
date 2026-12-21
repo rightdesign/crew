@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.207.2] — 2026-12-21
+
+- CREW-5005 In a hybrid project, a ticket assigned to one ship's seat is now checked and turned into a pull request by that ship, and another takes over only if it stops checking in.
+- CREW-5006 The `pr` and `merged` hooks now receive `CREW_TICKET_TAG`, the ticket's tag (or its `issue_id` when it has none), so a pull request body can name the ticket as people know it. `CREW_TICKET` is unchanged.
+
 ## [0.207.1] — 2026-12-21
 
 - CREW-5007 A ship whose seat keys were minted before they named the seat's own Crew row now gets new keys on its next cycle or sync, so events it writes show its own seat; where that cannot happen, status and doctor name the commands to rotate them.
