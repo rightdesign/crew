@@ -3492,6 +3492,9 @@ async function releasePhase(
     // can fix it (ISSUE-346 failed six times in an hour that way), and a
     // ticket the release cannot place at all is flagged and, if it repeats,
     // escalated to a person (ISSUE-379).
+    // CREW-5012: a release hand-back in a hybrid project names a building seat.
+    const handBackLanes = { workModes: releaseModes, devSeat: c.resolved?.seats.dev, designSeat: c.resolved?.seats.design };
+
     if (outcome.buildCulprits?.length) {
       const seat = releaseSeat(c);
       const prior = [...await tracker.events('build_failed'), ...await tracker.events('pushed')];
@@ -3501,6 +3504,7 @@ async function releasePhase(
           const r = await applyBuildFailureBounce(
             tracker, bounce, tracker.contract, seat, remit, dryRun,
             { count: priorBuildFailures(cu.ticket, prior), operatorId: c.resolved?.operator, previousNote: priorFailureNote(cu.ticket, prior) },
+            handBackLanes,
           );
           if (r.kind === 'failed') {
             remit.warn(`could not hand back ${displayKey(cu.ticket)}: ${r.why}`, { step: 'release' });
@@ -3555,7 +3559,7 @@ async function releasePhase(
             outcome.merged.filter((m) => m.branch).map((m) => ({ key: displayKey(m.ticket), branch: m.branch!, sha: m.sha })),
             repo.branch.remote,
           );
-          const r = await applyConflictBounce(tracker, bounce, tracker.contract, seat, remit, dryRun);
+          const r = await applyConflictBounce(tracker, bounce, tracker.contract, seat, remit, dryRun, handBackLanes);
           if (r.kind === 'failed') {
             remit.warn(`could not hand back ${displayKey(f.candidate.ticket)}: ${r.why}`, { step: 'merge' });
           }

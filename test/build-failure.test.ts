@@ -468,3 +468,25 @@ test('reportedFailingFiles reads the color form of the project badge', () => {
   const output = ['\u001b[41m FAIL \u001b[49m \u001b[30m\u001b[43m logic \u001b[49m\u001b[39m src/a.test.ts > x', ...BADGED.slice(1)].join('\n');
   assert.deepEqual(reportedFailingFiles(output, '/work/co'), ['src/a.test.ts']);
 });
+
+// CREW-5012
+for (const [name, needsDesign, mode, want] of [
+  ['hybrid', false, 'hybrid', 'dev-seat'],
+  ['hybrid needs-design', true, 'hybrid', 'design-seat'],
+  ['automatic', true, 'automatic', null],
+] as const) {
+  test(`a build-failure hand-back in a ${name} project assigns ${want ?? 'nobody'}`, async () => {
+    const patches: Array<Record<string, unknown>> = [];
+    const w = {
+      updateTicket: async (_id: string, p: Record<string, unknown>) => { patches.push(p); return {}; },
+      postEvent: async () => {},
+    };
+    const bounce = planBuildFailureBounce('/nonexistent', {
+      ticket: { ...T('ISSUE-8'), project_id: 'p', needs_design: needsDesign }, branch: 'issue-8', hook: 'build', tail: 'x', how: 'files',
+    }, 'main', 'origin');
+    await applyBuildFailureBounce(w, bounce, DEFAULT_CONTRACT, 'm', silent, false, { count: 0 }, {
+      workModes: { modes: new Map([['p', mode]]) }, devSeat: 'dev-seat', designSeat: 'design-seat',
+    });
+    assert.equal(patches[0]!.assignee_id, want);
+  });
+}

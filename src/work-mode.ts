@@ -150,6 +150,26 @@ export function withinWorkMode<T extends { project_id?: string | null; assignee_
   });
 }
 
+/** What a release hand-back to the building status needs to pick its assignee. */
+export interface HandBackLanes {
+  workModes: Pick<WorkModes, 'modes'>;
+  devSeat?: string | undefined;
+  designSeat?: string | undefined;
+}
+
+/**
+ * Who a release hand-back (merge conflict, failed gate) assigns (CREW-5012):
+ * nobody, except in a hybrid project, where an unassigned ticket is selected by
+ * no lane, so it goes to the seat of the lane that owns it by `needs_design`.
+ */
+export function handBackAssignee(
+  t: { project_id?: string | null; needs_design?: boolean | null },
+  lanes: HandBackLanes | undefined,
+): string | null {
+  if (!lanes || !t.project_id || lanes.workModes.modes.get(t.project_id) !== 'hybrid') return null;
+  return (t.needs_design === true ? lanes.designSeat : lanes.devSeat) ?? null;
+}
+
 /** Whether a ticket's project is automatic (triage works only those). Absent `wm` is permissive. */
 export function isAutomatic(t: { project_id?: string | null }, wm: WorkModes | undefined): boolean {
   if (!wm || wm.modes.size === 0) return true;

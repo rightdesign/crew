@@ -50,6 +50,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { git, gitOk, worktrees, isAncestor, GitError } from './git.ts';
 import { StaleWriteError } from '@tablation/client';
+import { handBackAssignee, type HandBackLanes } from './work-mode.ts';
 import type { Contract } from './contract.ts';
 import { displayKey, type Ticket, type RunnerEvent } from './tracker.ts';
 import { calloutHeader } from './callout.ts';
@@ -382,6 +383,7 @@ export async function applyConflictBounce(
   memberId: string,
   log: ConflictLog,
   dryRun: boolean,
+  lanes?: HandBackLanes,
 ): Promise<ConflictOutcome> {
   const t = { ticket: b.ticket.issue_id, step: 'merge' };
   const from = b.from ?? b.base;
@@ -462,9 +464,10 @@ export async function applyConflictBounce(
   }
 
   try {
-    // Assignee cleared, not set to a seat: `in_progress` with no assignee is
-    // what `buildingRoleHasWork` reads as "back up for grabs", and it is the
-    // only claim signal every ship in the water can see.
+    // Assignee cleared: `in_progress` with no assignee is what
+    // `buildingRoleHasWork` reads as "back up for grabs", and it is the only
+    // claim signal every ship in the water can see. A hybrid project is the
+    // exception (`handBackAssignee`).
     //
     // Conditioned on the `updated_at` this run read the ticket at — never on
     // a bare guess that it's still `verified` (ISSUE-821): a stamp landing on
@@ -473,7 +476,7 @@ export async function applyConflictBounce(
     // can surface from a stale re-attempt of a branch already carried by an
     // earlier squash) must never be clobbered back to `building`.
     const w = await writeUnlessMoved(
-      writer, b.ticket, { status: contract.statuses.building, assignee_id: null }, contract, memberId,
+      writer, b.ticket, { status: contract.statuses.building, assignee_id: handBackAssignee(b.ticket, lanes) }, contract, memberId,
     );
     if (!w.ok) {
       log.emit(`${displayKey(b.ticket)} changed on the board since this run read it (${w.moved}) — not handing it back over it`, t);

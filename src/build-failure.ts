@@ -27,6 +27,7 @@ import { join } from 'node:path';
 import { StaleWriteError } from '@tablation/client';
 import { worktreeForBranch, writeUnlessMoved } from './conflict.ts';
 import type { ConflictWriter, ConflictLog } from './conflict.ts';
+import { handBackAssignee, type HandBackLanes } from './work-mode.ts';
 import type { Contract } from './contract.ts';
 import { displayKey, type RunnerEvent, type Ticket } from './tracker.ts';
 import { verifiedShaFor } from './verified-tip.ts';
@@ -464,11 +465,13 @@ ${c.tail.trimEnd()}
 /**
  * Hand a culprit back to the dev lane. Non-fatal and stale-write-safe for the
  * same reasons as `applyConflictBounce`; the assignee is cleared so
- * `in_progress` + unassigned reads as "up for grabs" on every ship.
+ * `in_progress` + unassigned reads as "up for grabs" on every ship, except in a
+ * hybrid project (`handBackAssignee`).
  */
 export async function applyBuildFailureBounce(
   writer: ConflictWriter, b: BuildFailureBounce, contract: Contract, memberId: string,
   log: ConflictLog, dryRun: boolean, prior: { count: number; operatorId?: string; previousNote?: string } = { count: 0 },
+  lanes?: HandBackLanes,
 ): Promise<BuildFailureOutcome> {
   const t = { ticket: b.ticket.issue_id, step: 'release' };
   // Same file, same tip: the seat was not shown enough the first time, so one
@@ -508,7 +511,7 @@ export async function applyBuildFailureBounce(
   }
   try {
     const w = await writeUnlessMoved(
-      writer, b.ticket, { status: contract.statuses.building, assignee_id: null }, contract, memberId,
+      writer, b.ticket, { status: contract.statuses.building, assignee_id: handBackAssignee(b.ticket, lanes) }, contract, memberId,
     );
     if (!w.ok) {
       log.emit(`${displayKey(b.ticket)} changed on the board since this run read it (${w.moved}) — not handing it back over it`, t);

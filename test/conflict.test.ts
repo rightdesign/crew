@@ -332,3 +332,21 @@ test('the third consecutive overtaken conflict escalates', async () => {
   assert.match(notes[0]!, /2 times/);
   assert.match(notes[0]!, /moved underneath/);
 });
+
+// CREW-5012: a hybrid lane only takes a ticket assigned to an agent, so the hand-back names a seat.
+for (const [name, needsDesign, mode, want] of [
+  ['hybrid', null, 'hybrid', 'dev-seat'],
+  ['hybrid needs-design', true, 'hybrid', 'design-seat'],
+  ['automatic', true, 'automatic', null],
+] as const) {
+  test(`a conflict hand-back in a ${name} project assigns ${want ?? 'nobody'}`, async () => {
+    const { dir, g } = conflictingRepo();
+    moveBase(g, dir);
+    const { w, patches } = writer();
+    const b = planConflictBounce(dir, ticket({ project_id: 'p', needs_design: needsDesign }), 'issue-9', 'main', ['f.txt'], []);
+    await applyConflictBounce(w, b, DEFAULT_CONTRACT, 'seat', silent, false, {
+      workModes: { modes: new Map([['p', mode]]) }, devSeat: 'dev-seat', designSeat: 'design-seat',
+    });
+    assert.equal(patches[0]!.patch.assignee_id, want);
+  });
+}
