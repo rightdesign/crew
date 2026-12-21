@@ -84,6 +84,16 @@ export function heldByLiveOtherShip(t: Ticket, a: AffinityContext): boolean {
   return shipIsAlive(owner, now) || shipEngagedOn(owner, t, now);
 }
 
+/**
+ * Whether ship `shipId` still owns what it is named on (CREW-5005): alive, or
+ * engaged on `t`. With no Ships rows at all nothing can be judged, so it does.
+ */
+export function shipStillOwns(ships: ShipRow[], shipId: string, t: Ticket | undefined, now: number): boolean {
+  if (ships.length === 0) return true;
+  const owner = ships.find((s) => s.id === shipId);
+  return shipIsAlive(owner, now) || (!!t && shipEngagedOn(owner, t, now));
+}
+
 /** A run longer than this is not trusted to still be going on the strength of `engaged` alone. */
 const ENGAGED_TRUST_MS = 6 * 60 * 60 * 1000;
 
@@ -182,7 +192,7 @@ export async function applyHoldReleases(
  * yet); a failed comment never blocks the work.
  */
 export async function noteTakeover(
-  tracker: { postEvent(ticketId: string, body: string, memberId: string, type?: string): Promise<void> },
+  tracker: { postEvent(ticketId: string, body: string, memberId: string, type?: string, extra?: Record<string, unknown>): Promise<void> },
   result: { ticket: Ticket | null; tookOverFrom: string | null },
   seat: string,
   ships: ShipRow[],
@@ -203,6 +213,8 @@ export async function noteTakeover(
         (sha ? `continuing from \`${sha}\` on origin.` : 'no branch commit was found on origin to continue from.'),
       seat,
       'taken_over',
+      // CREW-5005: who it was taken from, so `builderShipId` can follow the ownership.
+      { from: result.tookOverFrom },
     );
   } catch {
     // an audit comment; the takeover itself already happened

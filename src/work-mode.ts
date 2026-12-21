@@ -8,8 +8,9 @@
  *   triage — selects, claims or wakes for the project's tickets.
  * - `hybrid`: a lane considers a ticket only when it is assigned to an agent
  *   (a Crew row with a linked `agent_id` that is not a hold row of this ship).
- *   Matching is by the row's Agent, not by seat id, so a ticket assigned to
- *   another ship's Developer row is eligible on this ship too.
+ *   A seat assignment names a ship (CREW-5005): a ticket assigned to another
+ *   ship's seat is that ship's while it is alive, in every lane. Once it is
+ *   dead, its QA seat's tickets may be taken over (`seat-owner.ts`).
  *
  * An archived project (CREW-4262, the Projects row's optional `archived` flag)
  * is read as `manual` whatever its stored mode: no lane selects its tickets,
@@ -36,6 +37,11 @@ export interface WorkModes {
    * Only rows with a non-empty list appear; absent or empty restricts nothing.
    */
   seatProjects?: Map<string, Set<string>>;
+  /** Which hybrid tickets another ship's seat owns (CREW-5005, `seat-owner.ts`). Absent pins nothing. */
+  seatPins?: {
+    ownedElsewhere(t: { assignee_id?: string | null }): boolean;
+    takeoverFrom(t: { assignee_id?: string | null }): string | null;
+  };
 }
 
 /** The ids a Crew row's multi-link holds, tolerating a missing column, null, a bare id or `{id}` objects. */
@@ -139,6 +145,7 @@ export function withinWorkMode<T extends { project_id?: string | null; assignee_
     // A parked ticket awaiting a person's reply is in scope whoever it is
     // assigned to (ISSUE-4155); the caller has already limited it to `needs_info`.
     if (opts.parkedReplies) return true;
+    if (wm.seatPins?.ownedElsewhere(t)) return false;
     return !!t.assignee_id && wm.agentAssignees.has(t.assignee_id);
   });
 }

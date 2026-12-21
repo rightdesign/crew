@@ -55,6 +55,11 @@ export interface ClaimAffinity {
    * falls back to `isHeldElsewhere`.
    */
   isLiveHoldElsewhere?: (t: Ticket) => boolean;
+  /**
+   * The dead ship whose seat `t` is still assigned to (CREW-5005), else null.
+   * The claim then takes the assignment too, and reports the takeover.
+   */
+  seatTakenFrom?: (t: Ticket) => string | null;
 }
 
 export interface ClaimResult {
@@ -121,11 +126,11 @@ type Stamp =
  * establish (no `ticket()` to re-read with, a failed re-read, a second lost
  * race) is `unknown`, which the caller treats as contended, never as claimable.
  */
-async function stampResumption(tracker: ClaimableTracker, t: Ticket, affinity: ClaimAffinity): Promise<Stamp> {
+async function stampResumption(tracker: ClaimableTracker, t: Ticket, affinity: ClaimAffinity, extra: Record<string, unknown>): Promise<Stamp> {
   let current = t;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const stamped = await tracker.updateTicket(current.id, { [affinity.column]: affinity.shipId }, current.updated_at);
+      const stamped = await tracker.updateTicket(current.id, { [affinity.column]: affinity.shipId, ...extra }, current.updated_at);
       return { outcome: 'stamped', ticket: { ...current, ...stamped } };
     } catch (e) {
       if (!(e instanceof StaleWriteError)) throw e;
@@ -251,9 +256,10 @@ async function resolveOne(
       return { ticket: t, claimed: false, contended, unservable, held, reaccepted: false, tookOverFrom: null };
     }
     if (affinity && t[affinity.column] !== affinity.shipId) {
-      const stamp = await stampResumption(tracker, t, affinity);
+      const orphan = affinity.seatTakenFrom?.(t) ?? null;
+      const stamp = await stampResumption(tracker, t, affinity, orphan ? { assignee_id: seat } : {});
       if (stamp.outcome === 'stamped') {
-        return { ticket: stamp.ticket, claimed: false, contended, unservable, held, reaccepted: false, tookOverFrom: displacedHolder(t, affinity) };
+        return { ticket: stamp.ticket, claimed: false, contended, unservable, held, reaccepted: false, tookOverFrom: displacedHolder(t, affinity) ?? orphan };
       }
       // Lost the race and someone else now holds it (or we could not tell
       // who): returning it here is how two ships built CREW-1386's own
@@ -274,7 +280,7 @@ async function resolveOne(
       t.updated_at,
     );
     const reaccepted = !!affinity && t[affinity.column] === affinity.shipId;
-    return { ticket: { ...t, ...claimed }, claimed: true, contended, unservable, held, reaccepted, tookOverFrom: displacedHolder(t, affinity) };
+    return { ticket: { ...t, ...claimed }, claimed: true, contended, unservable, held, reaccepted, tookOverFrom: displacedHolder(t, affinity) ?? affinity?.seatTakenFrom?.(t) ?? null };
   } catch (e) {
     if (e instanceof StaleWriteError) {
       contended.push(t.issue_id);

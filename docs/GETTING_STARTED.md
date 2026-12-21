@@ -670,7 +670,7 @@ this command.
 | Work Mode | What the crew does |
 | --- | --- |
 | Automatic | Works every approved ticket in the project. |
-| Hybrid | Works an approved ticket only when it is assigned to one of your agents. |
+| Hybrid | Works an approved ticket only when it is assigned to one of your agents. The computer that agent runs on does the work, through to the pull request; another takes over only if it stops checking in. |
 | Manual | Leaves the project's tickets alone. |
 
 ### A repository

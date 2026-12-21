@@ -160,6 +160,11 @@ export interface ReleaseRunOptions {
    * merges on the forge. Absent or empty: nothing changes.
    */
   hybridReviewIds?: Set<string>;
+  /**
+   * CREW-5005: ticket ids another living ship built. This ship neither pushes
+   * them for review nor opens their pull request; it still records a merge.
+   */
+  builtElsewhereIds?: Set<string>;
   /** The repo's forge host and `owner/repo` (CREW-3255), to build `pr_url` from a printed pull request number. */
   forge?: { host?: string; remote?: string };
   /**
@@ -683,7 +688,7 @@ async function reviewHandoff(
   // A landed ticket has nothing left to review.
   const open = new Set(closures.filter((c) => c.closure.state !== 'merged').map((c) => c.ticket.id));
   const verified: ReviewItem[] = verifiedCandidates
-    .filter((c): c is MergeCandidate & { branch: string } => !!c.branch && open.has(c.ticket.id))
+    .filter((c): c is MergeCandidate & { branch: string } => !!c.branch && open.has(c.ticket.id) && !o.builtElsewhereIds?.has(c.ticket.id))
     .map((c) => ({ ticket: c.ticket, branch: c.branch }));
   const outcome = await runReview({
     cwd: o.cwd, repo: o.repo, contract: o.contract, emit: o.emit, dryRun: o.dryRun,
@@ -693,7 +698,7 @@ async function reviewHandoff(
       const r = await hook(o, 'pr', env);
       return r ? { code: r.code, output: r.output } : null;
     },
-  }, verified, reviewing.filter((r) => open.has(r.ticket.id)));
+  }, verified, reviewing.filter((r) => open.has(r.ticket.id) && !o.builtElsewhereIds?.has(r.ticket.id)));
   return outcome.handoffs.length || outcome.requeues.length ? outcome : undefined;
 }
 

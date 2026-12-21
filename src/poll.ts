@@ -46,6 +46,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { State } from './state.ts';
 import { planHoldReleases, shipIdByName } from './ship-affinity.ts';
+import { seatPins } from './seat-owner.ts';
 import { planStalled, type Stalled } from './stalled.ts';
 import type { Emitter } from './events.ts';
 
@@ -155,9 +156,11 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   // CREW-3689: a seat left idle by an earlier version still names its last ticket.
   await clearStaleIdleSeats(tracker, route, crewRows, liveRuns(state.dir), emit);
   const scopeHolds = new Set(holdIds(buildRoster(configuredMembers(route), crewRows)));
+  // CREW-5005: a hybrid ticket on another ship's seat is that ship's; a dead ship's QA seat is up for takeover.
+  const pins = seatPins({ crewRows, ships, myShipId: shipIdByName(ships, ship.name), seats: route.resolved?.seats ?? {} });
   const scope: TicketScope = {
     modes: projectModes,
-    agentAssignees: agentAssigneeIds(crewRows, (id) => scopeHolds.has(id)),
+    agentAssignees: new Set([...agentAssigneeIds(crewRows, (id) => scopeHolds.has(id)), ...pins.orphanedQaSeats]),
     triageSeat: route.resolved?.seats.triage,
   };
   const [tickets, epicRows, stalledEvents] = await Promise.all([
@@ -236,7 +239,8 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
   const holds = new Set(holdIds(roster));
   const workModes: WorkModes = {
     modes: projectModes,
-    agentAssignees: agentAssigneeIds(crewRows, (id) => holds.has(id)),
+    agentAssignees: new Set([...agentAssigneeIds(crewRows, (id) => holds.has(id)), ...pins.orphanedQaSeats]),
+    seatPins: pins,
     seatProjects: seatProjectRestrictions(crewRows, tracker.contract.crew.projects, (id) => holds.has(id)),
   };
   // CREW-4261: a seat's project list takes effect the moment a ship runs this

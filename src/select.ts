@@ -16,7 +16,7 @@ import { DEFAULT_CONTRACT, type Contract } from './contract.ts';
 import type { Ticket, StatusChange, Comment } from './tracker.ts';
 import type { RoleName } from './config.ts';
 import type { ShipRow } from './tracker.ts';
-import { isAutomatic, withinSeatProjects, withinWorkMode, type WorkModes } from './work-mode.ts';
+import { isAutomatic, modeOf, withinSeatProjects, withinWorkMode, type WorkModes } from './work-mode.ts';
 import { heldByLiveOtherShip, heldByOtherShip } from './ship-affinity.ts';
 
 export interface SelectionInput {
@@ -140,11 +140,16 @@ function affinityContext(i: SelectionInput) {
 export function withHoldCheck<A extends object>(
   affinity: A | undefined,
   i: SelectionInput,
-): (A & { isHeldElsewhere?: (t: Ticket) => boolean; isLiveHoldElsewhere?: (t: Ticket) => boolean }) | undefined {
+): (A & { isHeldElsewhere?: (t: Ticket) => boolean; isLiveHoldElsewhere?: (t: Ticket) => boolean; seatTakenFrom?: (t: Ticket) => string | null }) | undefined {
   if (!affinity) return undefined;
   const a = affinityContext(i);
   return a
-    ? { ...affinity, isHeldElsewhere: (t: Ticket) => heldByOtherShip(t, a), isLiveHoldElsewhere: (t: Ticket) => heldByLiveOtherShip(t, a) }
+    ? {
+        ...affinity,
+        isHeldElsewhere: (t: Ticket) => heldByOtherShip(t, a),
+        isLiveHoldElsewhere: (t: Ticket) => heldByLiveOtherShip(t, a),
+        seatTakenFrom: (t: Ticket) => seatTakenFrom(t, i),
+      }
     : affinity;
 }
 
@@ -332,7 +337,16 @@ export function buildingRoleHasWork(
  */
 export function qaCandidates(i: SelectionInput): Ticket[] {
   return withinSeatProjects(withinWorkMode(notHeldByOtherShip(qaSlice(i.tickets), i), i.workModes), i.workModes, i.seats.qa)
-    .filter((t) => !isHeld(t, i.holds) && !i.blocked.has(t.id));
+    .filter((t) => (!isHeld(t, i.holds) || seatTakenFrom(t, i) !== null) && !i.blocked.has(t.id));
+}
+
+/** The dead ship whose seat a hybrid ticket awaiting verification is taken from (CREW-5005), else null. */
+function seatTakenFrom(t: Ticket, i: SelectionInput): string | null {
+  const c = i.contract ?? DEFAULT_CONTRACT;
+  const wm = i.workModes;
+  if (!wm?.seatPins || modeOf(t, wm) !== 'hybrid') return null;
+  if (t.status !== c.statuses.handoff && t.status !== c.statuses.verifying) return null;
+  return wm.seatPins.takeoverFrom(t);
 }
 
 /**

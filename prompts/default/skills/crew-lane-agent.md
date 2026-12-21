@@ -322,7 +322,9 @@ to, so a person's reply on it can be seen (Step 1). The digest already applies
 this; do not go looking for a ticket it leaves out. **One hand-off rule:** in a `hybrid` project, hand a
 ticket to the next lane by assigning that lane's seat on this ship (ids under
 "Seats on this ship" in the Environment section, else the roster); in an
-`automatic` project, clear `assignee_id`. If there is no seat for the target
+`automatic` project, clear `assignee_id`. A seat assignment names a ship: that
+ship does the work, through to the pull request, and another takes over only
+when it has stopped checking in. If there is no seat for the target
 role, assign any Crew row with that role's Agent; if there is none, clear it
 and say so in the hand-off comment. Parks (`needs_info`, `needs_planning` →
 the person in the digest's `park to` cell) are the same in every mode.
@@ -505,8 +507,8 @@ branch as for any hand-back.
    Then, in one write, set `status` to `fixed` and hand the ticket to QA: in
    an `automatic` project **clear `assignee_id`**; in a `hybrid` project set
    `assignee_id` to this ship's QA seat. If the Issues table has a
-   `held_by_ship_id` column, clear it in the same write (QA on any ship may
-   take a `fixed` ticket).
+   `held_by_ship_id` column, clear it in the same write (in an `automatic` project QA on any ship
+   may take a `fixed` ticket).
 
    The runner checks the push when your session ends: if the ticket is at
    `fixed` and `<remote>/<branch>` is missing or not at your worktree's

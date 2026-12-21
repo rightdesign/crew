@@ -1563,6 +1563,20 @@ export class Tracker {
     return (await this.events(type)).find((e) => e.record_id === ticketId);
   }
 
+  /**
+   * One ticket's `types` events, read from the record's own log so an old
+   * ticket is not lost past the table-wide window `events()` reads. Unlike
+   * `events()` a failed read THROWS: the caller decides ownership on it
+   * (CREW-5005). No event log reads as none.
+   */
+  async ticketEvents(ticketId: string, types: string[]): Promise<RunnerEvent[]> {
+    const filters = encodeURIComponent(JSON.stringify([{ columnName: 'event_type', operator: 'IN', value: types }]));
+    const res = await this.eventsFetch('GET', `/records/${ticketId}/events?limit=500&filters=${filters}`);
+    if (res.status === 404) return [];
+    if (!res.ok) throw new Error(`reading a ticket's events failed: HTTP ${res.status}`);
+    return ((await res.json()) as RunnerEvent[]).filter((e) => types.includes(e.event_type ?? ''));
+  }
+
   /** The event-log routes hang off the Issues data model; @tablation/client has no resource for them yet. */
   private eventsFetch(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
     return fetch(`${this.route.baseUrl}/api/data-models/${this.models.issues}${path}`, {

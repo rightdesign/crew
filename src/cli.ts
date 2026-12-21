@@ -59,7 +59,8 @@ import { belowFloor, readCrewFloor, sentVersion } from './crew-floor.ts';
 import { decideCycle, rosterFor, writeDigest } from './poll.ts';
 import { claimStatuses, parkReplyAt, rankedCandidates, roleTopTicket, withHoldCheck } from './select.ts';
 import { DEFAULT_NOOP_REPEATS, settleParkRun } from './noop-runs.ts';
-import { applyHoldReleases, noteReaccepted, holdWarnings, noteTakeover, originBranchSha } from './ship-affinity.ts';
+import { applyHoldReleases, noteReaccepted, holdWarnings, noteTakeover, originBranchSha, shipIdByName } from './ship-affinity.ts';
+import { buildOwnership, type Ownership } from './seat-owner.ts';
 import { namesOf, resolveTopCandidate } from './claim.ts';
 import { markCrewAssistedAtLaunch } from './crew-assisted.ts';
 import { refreshUnknownRepos, persistRepoRows, repoSettingsOf, repoStyleGuidesOf, refreshRepoRows } from './repo-refresh.ts';
@@ -128,7 +129,7 @@ const TRACKER_BLOCKS = [
 import { anyRunAcceptsInput, COMMENT_DELIVERY_BACKOFF_MS, runCommentDeliveryPass } from './comment-delivery.ts';
 import { startLaunchdDaemon } from './launchd-start.ts';
 import { probeDaemonUnit, readDaemonStamp, daemonLineText, daemonKnownDead, reloadRequestText, daemonProblem, type DaemonLiveness } from './daemon-liveness.ts';
-import { Tracker, type Ticket, displayKey, referenceKeys } from './tracker.ts';
+import { Tracker, type ShipRow, type Ticket, displayKey, referenceKeys } from './tracker.ts';
 import { discoverForRoute, linkDoctorLines } from './pr-links.ts';
 import { reviewDoctorLines, REVIEW_CLOSED_EVENT, REVIEW_OPENED_EVENT, unclosedTicketIds } from './pr-review.ts';
 import { copyRepoConfig, copyRepoId, fileCopyTicketsForRoute, writeStyleGuideCopy } from './style-guide-copy.ts';
@@ -3043,6 +3044,33 @@ async function releasePhase(
       }
     }
 
+    // CREW-5005: a hybrid ticket's pull request belongs to the ship that built it.
+    const underReview = [tracker.contract.statuses.verified, tracker.contract.statuses.reviewing];
+    const pinned = tickets.filter((t) => underReview.includes(t.status) && modeOf(t, releaseModes) === 'hybrid'
+      && (repo.release.mode === 'external' || hybridReviewIds.has(t.id)));
+    let ownership: Ownership = { elsewhere: new Set(), takeover: new Map() };
+    let shipRows: ShipRow[] = [];
+    if (pinned.length) {
+      try {
+        shipRows = await tracker.shipRows();
+        ownership = await buildOwnership({
+          tickets: pinned, ships: shipRows, myShipId: shipIdByName(shipRows, cfg.ship.name),
+          events: (id) => tracker.ticketEvents(id, ['pushed', 'taken_over']),
+        });
+      } catch (e) {
+        remit.warn(`could not tell which ship built the hybrid tickets; leaving them this cycle: ${(e as Error).message}`, { step: 'release' });
+        ownership = { elsewhere: new Set(pinned.map((t) => t.id)), takeover: new Map() };
+      }
+    }
+    const takeOver = async (t: Ticket, branch: string | undefined) => {
+      const from = ownership.takeover.get(t.id);
+      if (!from || dryRun) return;
+      await noteTakeover(
+        tracker, { ticket: t, tookOverFrom: from }, releaseSeat(c), shipRows, cfg.ship.name,
+        () => (branch ? gitResolve(target.dir, `${repo.branch.remote}/${branch}`)?.slice(0, 7) ?? null : originBranchSha(target.dir, t, gitResolve)),
+      );
+    };
+
     const claimed = new Map<string, string | null>();
     const missingHooks: string[] = [];
     const outcome = await runRelease({
@@ -3058,6 +3086,7 @@ async function releasePhase(
       state: state.release(scope),
       reviewColumns: repo.release.mode === 'external' || hybridReviewIds.size ? await tracker.reviewColumns() : undefined,
       hybridReviewIds,
+      builtElsewhereIds: ownership.elsewhere,
       forge: { host: target.forgeHost, remote: target.remote },
       ci: (() => {
         if (!isQueryableCiProvider(repo.release.ci.provider) || (repo.release.mode !== 'ci_auto' && repo.release.mode !== 'ci_manual')) return undefined;
@@ -3266,6 +3295,7 @@ async function releasePhase(
         tracker, tracker.contract, outcome.review, repo.branch.remote, remit, releaseSeat(c),
         await tracker.reviewColumns(), dryRun,
       );
+      if (!dryRun) for (const h of outcome.review.handoffs) await takeOver(h.ticket, h.pushedAs);
       // CREW-5000: the pull request of a gated ticket is closed after the release like one opened before QA.
       const handedOff = outcome.review.handoffs.filter((h) => gatedIds.has(h.ticket.id) && h.prUrl);
       if (handedOff.length && !dryRun) {
@@ -3284,9 +3314,10 @@ async function releasePhase(
     // Non-fatal: whatever happened above has happened.
     if (reviewApplies(repo, tracker.contract, hybridReviewIds.size > 0)) {
       try {
-        await runFeedbackCycle({
+        const ownTickets = tickets.filter((t) => !ownership.elsewhere.has(t.id));
+        const round = await runFeedbackCycle({
           tracker, contract: tracker.contract, emit: remit, seat: releaseSeat(c), devSeat: c.resolved?.seats.dev,
-          tickets, repo, dryRun,
+          tickets: ownTickets, repo, dryRun,
           read: (input) => readFeedback({
             ...input, contract: tracker.contract, routeName: c.route, forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
             log: (m) => remit.emit(m, { step: 'release' }),
@@ -3297,17 +3328,18 @@ async function releasePhase(
             questions, read, openTicketIds: new Set(tickets.map((t) => t.id)), routeName: c.route, attention: { state, emit: remit, route: c, ship: cfg.ship },
           }),
         });
+        for (const t of ownTickets.filter((x) => round?.started.includes(displayKey(x)))) await takeOver(t, undefined);
         // CREW-4682: the answers the dev lane gave to feedback items go to GitHub, signed; a failed post is retried next cycle.
         if (repo.feedback?.enabled !== false) {
           await postPendingAnswers({
             tracker, contract: tracker.contract, emit: remit, routeName: c.route, seat: releaseSeat(c), role: 'dev',
-            ticketIds: new Set(tickets.map((t) => t.id)), forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
+            ticketIds: new Set(ownTickets.map((t) => t.id)), forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
             attention: { state, emit: remit, route: c, ship: cfg.ship }, dryRun,
           });
           // CREW-4683: once the round's commits are pushed for review, each item changed gets a reply naming the commit.
           await postChangeReplies({
             tracker, contract: tracker.contract, emit: remit, routeName: c.route, seat: releaseSeat(c), role: 'dev',
-            ticketIds: new Set(tickets.map((t) => t.id)), forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
+            ticketIds: new Set(ownTickets.map((t) => t.id)), forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
             attention: { state, emit: remit, route: c, ship: cfg.ship }, dryRun,
           });
         }
@@ -3318,9 +3350,10 @@ async function releasePhase(
 
     // Verified tickets whose branch moved past what QA verified were left out
     // of the release above: send them back to QA (CREW-1637).
-    if (outcome.movedPast?.length) {
+    const movedHere = (outcome.movedPast ?? []).filter((q) => !ownership.elsewhere.has(q.ticket.id));
+    if (movedHere.length) {
       await applyReview(
-        tracker, tracker.contract, { handoffs: [], requeues: outcome.movedPast }, repo.branch.remote, remit,
+        tracker, tracker.contract, { handoffs: [], requeues: movedHere }, repo.branch.remote, remit,
         releaseSeat(c), { verifiedSha: false, prRef: false }, dryRun,
       );
     }

@@ -656,7 +656,9 @@ covers the hand-off itself. The same hand-off applies, whatever the repo's
 `release.mode`, to a ticket in a project whose work mode is `hybrid` when the
 repo's origin is on GitHub: its verified branch is pushed, a pull request is
 opened and the ticket moves to `reviewing`; the crew never merges it, a person
-does on the forge. Other tickets in the same repo are merged as usual. Each cycle, for a ticket at `verified` whose
+does on the forge. In a hybrid project the push, the pull request and its feedback
+rounds belong to the ship that built the ticket; another ship takes them over only
+when that ship has stopped checking in. Other tickets in the same repo are merged as usual. Each cycle, for a ticket at `verified` whose
 branch has not landed:
 
 1. The branch is pushed to `branch.remote` as `branch.push` — a plain

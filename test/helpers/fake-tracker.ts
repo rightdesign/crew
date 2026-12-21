@@ -108,8 +108,9 @@ export class FakeTracker {
           .map((e, i) => ({
             id: `event-${i + 1}`, record_id: e.recordId, event_type: e.body.type, message: e.body.message,
             occurred_at: new Date(Date.UTC(2026, 9, 12) + i * 1000).toISOString(),
+            ...(e.body.metadata ? { metadata: e.body.metadata } : {}),
           }))
-          .filter((e) => (wanted === undefined || e.event_type === wanted) && (scope === undefined || e.record_id === scope))
+          .filter((e) => (wanted === undefined || (Array.isArray(wanted) ? wanted.includes(e.event_type) : e.event_type === wanted)) && (scope === undefined || e.record_id === scope))
           .reverse());
       }
 
