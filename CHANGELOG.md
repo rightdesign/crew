@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.207.1] — 2026-12-21
+
+- CREW-5007 A ship whose seat keys were minted before they named the seat's own Crew row now gets new keys on its next cycle or sync, so events it writes show its own seat; where that cannot happen, status and doctor name the commands to rotate them.
+
 ## [0.207.0] — 2026-12-20
 
 - CREW-5004 A forge host can read its token from the GitHub CLI (`source: gh`), so a ship where `gh` is signed in needs no separately stored token.
