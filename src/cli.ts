@@ -4695,7 +4695,7 @@ switch (command) {
       // CREW-1802: minting is gated by the server (an admin, write access to the
       // project's seats table, or the "Mint agent keys" capability), so a
       // member key attempts it and reads a 403.
-      for (const o of await mintMissingSeatKeys(target, { userAgent: cfg.ship.userAgent, dryRun, shipName: cfg.ship.name })) {
+      for (const o of await mintMissingSeatKeys(target, { userAgent: cfg.ship.userAgent, dryRun, shipName: cfg.ship.name, restamp: true })) {
         process.stdout.write(`${describeMintOutcome(o)}\n`);
       }
       if (!dryRun) {
@@ -5981,7 +5981,7 @@ switch (command) {
       };
       if (!dryRun && previous?.agentPersonas && existingRoute?.resolved) {
         try {
-          mintOutcomes = await mintMissingSeatKeys(withFoundSeats(existingRoute, found, previous.releaseAgentId), { userAgent: cfg.ship.userAgent, shipName: cfg.ship.name });
+          mintOutcomes = await mintMissingSeatKeys(withFoundSeats(existingRoute, found, previous.releaseAgentId), { userAgent: cfg.ship.userAgent, shipName: cfg.ship.name, restamp: true });
           for (const o of mintOutcomes) emit.note(describeMintOutcome(o));
           const reads = await probeSeatReads({ ...existingRoute, resolved: { ...existingRoute.resolved, seats: found.seats } }, { userAgent: cfg.ship.userAgent });
           for (const p of reads) {
@@ -6234,7 +6234,7 @@ switch (command) {
               say: (l) => emit.note(l),
               warn: (l) => emit.warn(`agents sync: ${l}`),
             });
-            const minted = await mintMissingSeatKeys(syncRoute, { userAgent: cfg.ship.userAgent, shipName: cfg.ship.name });
+            const minted = await mintMissingSeatKeys(syncRoute, { userAgent: cfg.ship.userAgent, shipName: cfg.ship.name, restamp: true });
             for (const m of minted) emit.note(describeMintOutcome(m));
             const reads = await probeSeatReads(syncRoute, { userAgent: cfg.ship.userAgent });
             for (const p of reads) {

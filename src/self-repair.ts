@@ -25,7 +25,7 @@ import { refreshable, refreshInterfaceSnapshot } from './interface-refresh.ts';
 import { ensureMachineId, matchShipRows } from './machine-id.ts';
 import { isTransientError } from './outage.ts';
 import type { Remedy } from './remedy.ts';
-import { SEAT_KEY_ROLES, mayMintFor, mintMissingSeatKeys, mintRefusalDetail, seatAgentId, seatKeySlug, type MintOutcome } from './seat-keys.ts';
+import { SEAT_KEY_ROLES, mayMintFor, mintMissingSeatKeys, mintRefusalDetail, seatAgentId, seatKeySlug, staleSeatKeys, type MintOutcome } from './seat-keys.ts';
 import { getSessionStore } from './secret-store.ts';
 import { clearShipAttention, raiseShipAttention, type ShipAttentionItem } from './ship-attention.ts';
 import { ensureShipSshKeypair } from './ssh-keys.ts';
@@ -535,6 +535,39 @@ async function repairSeatKeys(o: RowRepairInput, agents: () => Promise<AgentRows
   });
 }
 
+/**
+ * CREW-5007: a seat key stored without its seat row (minted before CREW-2950)
+ * makes the tracker guess which ship's row signs the seat's events. It is
+ * minted again with the row and the old one revoked, whatever the key's role.
+ * When the tracker will not issue it, the item names the route and the two
+ * commands, which `crew status` and `crew doctor` both print.
+ */
+async function repairStaleSeatKeys(o: RowRepairInput): Promise<void> {
+  const route = o.route.route;
+  const condition = 'seat_key_actor';
+  let stale: Awaited<ReturnType<typeof staleSeatKeys>>;
+  try { stale = await staleSeatKeys(o.route); } catch { return; } // an unreadable key store has its own item (CREW-2785)
+  if (stale.length === 0) { settleCondition(o.state, route, condition); return; }
+  const roles = stale.map((s) => s.role).join(', ');
+  await attemptRepair(o, {
+    condition, signature: stale.map((s) => `${s.role}:${s.agentId}:${s.actorRecordId}`).join(' '),
+    what: `the ${roles} agent keys`, cause: 'they were minted without naming this ship’s seat, so the tracker could attribute their writes to another ship’s seat',
+    failure: `the ${roles} agent keys name no seat of this ship, so events they write may show another ship’s seat`,
+    failureItem: () => selfRepairItem(route, condition, `the ${roles} agent keys name no seat of this ship, so events they write may show another ship’s seat`, {
+      action: 'needs_admin', route,
+      detail: `rotate this ship’s seat keys with: crew agents sync --revoke-seat-keys ${route}, then crew agents sync ${route}`,
+    }),
+    run: async () => {
+      const outcomes = await mintMissingSeatKeys(o.route, { userAgent: o.ship.userAgent, shipName: o.ship.name, restamp: true });
+      const unanswered = outcomes.find((m) => m.transient);
+      if (unanswered) throw Object.assign(new Error(`${unanswered.role}: ${unanswered.detail}`), { status: 503 });
+      const refused = outcomes.find((m) => m.action === 'forbidden' || m.action === 'failed');
+      if (refused) throw Object.assign(new Error(`${refused.role}: ${refused.detail ?? 'the tracker refused to issue a key'}`), { status: refused.action === 'forbidden' ? 403 : undefined });
+      if ((await staleSeatKeys(o.route)).length > 0) throw new Error('the new keys were issued and not kept by the key store');
+    },
+  });
+}
+
 /** Write access to the Crew table came back: drop its item and let the refused repairs run again. */
 async function settleCrewWrite(o: RowRepairInput): Promise<void> {
   const key = connectIncompleteKey(o.route.route, CREW_WRITE_FAILURE.step);
@@ -634,6 +667,7 @@ export async function repairRows(o: RowRepairInput): Promise<void> {
     () => repairReleaseLink(o, agents, mine?.row.id),
     () => repairSeatKeys(o, agents, mine?.row.id),
     () => settleSeatKeySteps(o),
+    () => repairStaleSeatKeys(o),
     () => repairOperatorLink(o),
     () => repairShipKey(o, mine),
     async () => settleConnectSteps(o, mine),

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { getSessionStore } from '@tablation/client';
 import type { SessionStore, StoredSession } from '@tablation/client';
 import type { Route } from '../src/config.ts';
-import { canMintAgentKeys, describeMintOutcome, mintMissingSeatKeys, revokeSeatKeys, resolveReleaseKey, resolveSeatKey, seatKeySlug, withFoundSeats } from '../src/seat-keys.ts';
+import { canMintAgentKeys, describeMintOutcome, mintMissingSeatKeys, revokeSeatKeys, resolveReleaseKey, resolveSeatKey, seatKeySlug, staleSeatKeys, withFoundSeats } from '../src/seat-keys.ts';
 
 delete process.env.CREW_API_KEY;
 
@@ -364,4 +364,37 @@ test('revokeSeatKeys without a ship name never lists server keys (CREW-2984)', a
   const seen: string[] = [];
   await revokeSeatKeys(route(), { getStore: () => memoryStore(), fetchImpl: async (url) => { seen.push(String(url)); return new Response('[]', { status: 200 }); } });
   assert.deepEqual(seen, []);
+});
+
+test('CREW-5007: a stored key with no actorRecordId is replaced, recorded with its seat, and the old one revoked', async () => {
+  const store = memoryStore();
+  const old = (agent: string, keyId?: string): StoredSession & { keyId?: string } => ({ apiKey: `sk_old_${agent}`, workspaceId: 'ws-1', identityId: agent, createdAt: 'x', ...(keyId ? { keyId } : {}) });
+  await store.set('example.test', seatKeySlug('issues', 'agent-dev'), old('dev', 'old-dev'));
+  await store.set('example.test', seatKeySlug('issues', 'agent-qa'), old('qa'));
+  assert.deepEqual((await staleSeatKeys(route(), () => store)).map((s) => s.role), ['dev', 'qa']);
+  const calls: Array<{ method: string; url: string }> = [];
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    calls.push({ method: init.method ?? 'GET', url });
+    return init.method === 'DELETE' ? new Response(null, { status: 204 }) : new Response(JSON.stringify({ key: `sk_new_${calls.length}`, id: `new-${calls.length}` }), { status: 201 });
+  }) as unknown as typeof fetch;
+  // Without the option nothing changes.
+  assert.deepEqual((await mintMissingSeatKeys(route(), { getStore: () => store, fetchImpl })).map((o) => o.action), ['already_stored', 'already_stored']);
+  assert.equal(calls.length, 0);
+  const out = await mintMissingSeatKeys(route(), { getStore: () => store, fetchImpl, restamp: true });
+  assert.deepEqual(out.map((o) => o.action), ['minted', 'minted']);
+  assert.ok(calls.some((c) => c.method === 'DELETE' && c.url.endsWith('/agents/agent-dev/api-keys/old-dev')));
+  assert.match(out[1]!.detail ?? '', /revoke it from the seat/); // qa's old key id was never recorded
+  assert.equal((await staleSeatKeys(route(), () => store)).length, 0);
+  assert.ok(!JSON.stringify(out).includes('sk_'), 'no raw key is reported');
+  const again = await mintMissingSeatKeys(route(), { getStore: () => store, fetchImpl, restamp: true });
+  assert.deepEqual(again.map((o) => o.action), ['already_stored', 'already_stored']);
+});
+
+test('CREW-5007: a refused re-mint leaves the old key in place', async () => {
+  const store = memoryStore();
+  await store.set('example.test', seatKeySlug('issues', 'agent-dev'), { apiKey: 'sk_old', workspaceId: 'ws-1', identityId: 'agent-dev', createdAt: 'x' });
+  const fetchImpl = (async () => new Response('no', { status: 403 })) as unknown as typeof fetch;
+  const out = await mintMissingSeatKeys(route({ dev: 'agent-dev' }), { getStore: () => store, fetchImpl, restamp: true });
+  assert.equal(out[0]!.action, 'forbidden');
+  assert.equal((await store.get('example.test', seatKeySlug('issues', 'agent-dev')))?.apiKey, 'sk_old');
 });

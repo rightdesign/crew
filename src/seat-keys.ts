@@ -32,7 +32,15 @@ function keyIsAdmin(route: Route): boolean {
 }
 
 /** What the keychain holds for a seat: the ship-login session shape plus the server id of the key, so this ship can revoke it. */
-type SeatSession = StoredSession & { keyId?: string };
+type SeatSession = StoredSession & {
+  keyId?: string;
+  /**
+   * CREW-5007: the Crew row the key was minted to sign events as. A key stored
+   * without it predates CREW-2950, so the server cannot tell this ship's seat
+   * from another ship's and guesses.
+   */
+  actorRecordId?: string;
+};
 
 export type SeatIdentity =
   /** The seat writes as its own agent principal. */
@@ -182,6 +190,36 @@ export function describeStoreError(e: unknown, kind: 'os' | 'file' = 'os'): stri
   return 'keychain unavailable (could not write to the OS keychain)';
 }
 
+/** One seat's stored key that does not name this ship's own seat row (CREW-5007). */
+export interface StaleSeatKey { role: RoleName | 'release'; agentId: string; actorRecordId: string; keyId?: string }
+
+/**
+ * The stored seat keys that must be minted again: a key with no recorded
+ * `actorRecordId` (minted before CREW-2950, or by a crew that did not record
+ * it), or one recorded for another row. The tracker's key list does not return
+ * the actor record, so the record kept beside the key is the evidence. A seat
+ * with no stored key is not stale: it is simply missing. Throws when the store
+ * cannot be read.
+ */
+export async function staleSeatKeys(route: Route, getStore: () => SessionStore = getSessionStore): Promise<StaleSeatKey[]> {
+  const resolved = route.resolved;
+  if (!resolved) return [];
+  const store = getStore();
+  const host = hostFromUrl(route.baseUrl);
+  const targets = [
+    ...SEAT_KEY_ROLES.filter((r) => resolved.seats[r]).map((role) => ({ role: role as RoleName | 'release', agentId: seatAgentId(route, role), actorRecordId: resolved.seats[role] })),
+    ...(resolved.releaseSeat ? [{ role: 'release' as const, agentId: resolved.releaseAgentId, actorRecordId: resolved.releaseSeat }] : []),
+  ];
+  const out: StaleSeatKey[] = [];
+  for (const t of targets) {
+    if (!t.agentId || !t.actorRecordId) continue;
+    const session = (await store.get(host, slugFor(route, t.agentId))) as SeatSession | undefined;
+    if (!session?.apiKey || session.actorRecordId === t.actorRecordId) continue;
+    out.push({ role: t.role, agentId: t.agentId, actorRecordId: t.actorRecordId, ...(session.keyId ? { keyId: session.keyId } : {}) });
+  }
+  return out;
+}
+
 export interface MintOutcome {
   role: RoleName | 'release';
   action: 'minted' | 'already_stored' | 'no_agent' | 'failed' | 'forbidden';
@@ -211,7 +249,11 @@ export function mintRefusalDetail(refused: readonly MintOutcome[]): string {
  */
 export async function mintMissingSeatKeys(
   route: Route,
-  o: { userAgent?: string; dryRun?: boolean; shipName?: string; getStore?: () => SessionStore; fetchImpl?: typeof fetch },
+  o: {
+    userAgent?: string; dryRun?: boolean; shipName?: string; getStore?: () => SessionStore; fetchImpl?: typeof fetch;
+    /** CREW-5007: also replace a stored key that does not name the seat's own Crew row, then revoke the old one. */
+    restamp?: boolean;
+  },
 ): Promise<MintOutcome[]> {
   const out: MintOutcome[] = [];
   if (!route.resolved) return out;
@@ -252,8 +294,11 @@ export async function mintMissingSeatKeys(
     if (!agentId) { out.push({ role, action: 'no_agent' }); continue; }
     const slug = slugFor(route, agentId);
     try {
-      if ((await store.get(host, slug))?.apiKey) { out.push({ role, action: 'already_stored' }); continue; }
-      if (o.dryRun) { out.push({ role, action: 'minted', detail: 'dry run' }); continue; }
+      const stored = (await store.get(host, slug)) as SeatSession | undefined;
+      // CREW-5007: the old key stays in place until its replacement is stored.
+      const replacing = !!stored?.apiKey && !!o.restamp && !!actorRecordId && stored.actorRecordId !== actorRecordId ? stored : undefined;
+      if (stored?.apiKey && !replacing) { out.push({ role, action: 'already_stored' }); continue; }
+      if (o.dryRun) { out.push({ role, action: 'minted', detail: replacing ? 'dry run; would replace a key that names no seat' : 'dry run' }); continue; }
       const res = await doFetch(`${base}/api/workspaces/${resolved.workspaceId}/agents/${agentId}/api-keys`, {
         method: 'POST',
         headers: {
@@ -283,6 +328,7 @@ export async function mintMissingSeatKeys(
           identityId: agentId,
           createdAt: new Date().toISOString(),
           ...(body.id ? { keyId: body.id } : {}),
+          ...(actorRecordId ? { actorRecordId } : {}),
         };
         await store.set(host, slug, session);
       } catch (e) {
@@ -305,7 +351,21 @@ export async function mintMissingSeatKeys(
         });
         continue;
       }
-      out.push({ role, action: 'minted' });
+      if (!replacing) { out.push({ role, action: 'minted' }); continue; }
+      // The replaced key is revoked on the server; failing to is reported, never fatal (a member's key may not own it).
+      let detail = 'replaced a key that named no seat';
+      if (replacing.keyId) {
+        try {
+          const del = await doFetch(`${base}/api/workspaces/${resolved.workspaceId}/agents/${agentId}/api-keys/${replacing.keyId}`, {
+            method: 'DELETE',
+            headers: { Authorization: `Bearer ${resolveApiKey(route)}`, 'User-Agent': o.userAgent ?? 'Mozilla/5.0 TablationCrewAgent/1.0' },
+          });
+          if (!del.ok && del.status !== 404) detail += `; the old key could not be revoked (${del.status}), revoke it from the seat's Agents row`;
+        } catch { detail += "; the old key could not be revoked, revoke it from the seat's Agents row"; }
+      } else {
+        detail += "; the old key's id was not recorded, revoke it from the seat's Agents row";
+      }
+      out.push({ role, action: 'minted', detail });
     } catch (e) {
       // Redacted: a network/keychain error message can carry argv or key material.
       out.push({
