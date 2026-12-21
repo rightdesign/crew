@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.209.1] — 2026-12-21
+
+- A pull request feedback round on a needs-design ticket in a hybrid project now goes to the design seat instead of being left where neither lane picks it up (CREW-5011).
+
 ## [0.209.0] — 2026-12-21
 
 - CREW-5009 A ticket sent back from review is picked up by the design or dev lane you assign it to.
