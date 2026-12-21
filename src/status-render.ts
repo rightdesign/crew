@@ -69,6 +69,8 @@ export interface StatusView {
   waits?: StatusWait[];
   /** Verified tickets waiting for a ticket handed back for a merge conflict (CREW-3386). */
   deferredReleases?: string[];
+  /** CREW-5010: the pull request feedback read of each ticket under review; absent or empty when none is. */
+  feedback?: Array<{ repo: string; ticket: string; summary: string; checkedAt?: string }>;
   /** The fairness line: a ticket passed over cycle after cycle. */
   starved?: { ticket: string; since: string; streak: number };
   ships: StatusShip[];
@@ -153,6 +155,11 @@ export function renderStatus(v: StatusView, opts: { verbose: boolean; now?: numb
   // Overlap holds (CREW-4967).
   for (const w of v.waits ?? []) {
     out.push(`held:      ${w.ticket} — waits for ${w.waitingFor.join(', ')} to merge, conflicts in ${describeFiles(w.files)}${w.asked ? '; question to the operator open' : ''}`);
+  }
+
+  // Pull request feedback (CREW-5010): why a ticket under review has no round yet.
+  for (const f of v.feedback ?? []) {
+    out.push(`feedback:   ${f.ticket} (${f.repo}) — ${f.summary}${f.checkedAt ? `; checked ${since(f.checkedAt, now)} ago` : ''}`);
   }
 
   // Releases.

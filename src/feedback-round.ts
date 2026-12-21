@@ -39,12 +39,15 @@ import type { TicketFeedback, FeedbackItem, FeedbackInput, FeedbackResult } from
 import type { GithubCrewRow } from './github-people.ts';
 import { DEFAULT_FEEDBACK_QUIET_MINUTES } from './repo-config.ts';
 import { modeOf, type WorkMode, type WorkModes } from './work-mode.ts';
+import { countStandings, type TicketFeedbackState } from './feedback-state.ts';
 import { displayKey, type Comment, type RunnerEvent, type Ticket, type Tracker, type StatusChange } from './tracker.ts';
 
 export const ROUND_EVENT = 'feedback_round';
 export const ROUND_MOVED_EVENT = 'feedback_round_moved';
 export const UNADDRESSED_EVENT = 'feedback_unaddressed';
 export const LIMIT_EVENT = 'feedback_limit';
+/** CREW-5010: a pull request's feedback waits for a person's approval, said once per pull request. */
+export const WAITING_EVENT = 'feedback_waiting';
 /** CREW-4847: the crew asked a person about an item (`feedback-answer.ts` posts it). */
 export const QUESTION_EVENT = 'feedback_question_posted';
 /** Rounds that took an automated item, at most, per pull request (Map v2 §9). */
@@ -188,6 +191,27 @@ export function decideRound(
   return items.length ? { kind: 'start', items } : { kind: 'limit', items: limited };
 }
 
+/** What the ticket is told when its pull request only has items nobody has approved (CREW-5010). */
+export function waitingNotice(fb: Pick<TicketFeedback, 'prUrl' | 'items' | 'anyoneCanApprove'>): string {
+  const waiting = fb.items.filter((it) => it.standing === 'waiting');
+  const authors = [...new Set(waiting.map((it) => (it.author ? `@${it.author}` : 'a deleted account')))];
+  const head = `${waiting.length} feedback item(s) from ${authors.join(', ')} on ${fb.prUrl} wait for approval, so no feedback round starts.`;
+  const list = 'add the account to `feedback.autoReviewers` in `.crew.yaml` (for an automated reviewer)';
+  return fb.anyoneCanApprove === false
+    ? `${head} Nobody can approve them: no Crew row has both a GitHub username and this project. To release them, give a person both on their Crew row and have them approve on the pull request, or ${list}.`
+    : `${head} To release them, a person assigned to the project with a GitHub username on their Crew row approves on the pull request (a thumbs-up or an agreeing reply), or ${list}.`;
+}
+
+/** The state of one read ticket's feedback after this cycle's decision, for `crew status`. */
+function stateAfter(fb: TicketFeedback, history: RoundHistory, d: RoundDecision, checkedAt: string): TicketFeedbackState {
+  const base = { ticket: displayKey(fb.ticket), prUrl: fb.prUrl, checkedAt };
+  if (fb.pull !== 'open') return { ...base, state: 'pull_closed' };
+  if (d.kind === 'start') return { ...base, state: 'round_started' };
+  if (d.kind === 'wait') return { ...base, state: 'quiet_wait', until: d.until };
+  const limited = d.kind === 'limit' || limitedItems(fb.items, history).length > 0;
+  return { ...base, state: limited ? 'round_limit' : 'nothing_eligible', counts: countStandings(fb.items) };
+}
+
 /** The link that identifies what a comment is about: the newest reply not yet taken, else the item itself. */
 export function itemLinkKey(it: FeedbackItem, taken: TakenMap): string {
   const seen = taken.get(it.id);
@@ -247,9 +271,11 @@ export interface RoundContext {
   limit?: RunnerEvent[];
   /** CREW-4847: `feedback_question_posted` events. */
   questions?: RunnerEvent[];
+  /** CREW-5010: `feedback_waiting` events. */
+  waitingPosted?: RunnerEvent[];
 }
 
-export interface RoundSummary { started: string[]; completed: string[]; unaddressed: string[]; waiting: string[] }
+export interface RoundSummary { started: string[]; completed: string[]; unaddressed: string[]; waiting: string[]; states: TicketFeedbackState[] }
 
 async function moveToBuilding(c: RoundContext, ticket: Ticket, mode: WorkMode, round: string): Promise<void> {
   const patch: Record<string, unknown> = { [c.contract.columns.status]: c.contract.statuses.building };
@@ -270,7 +296,7 @@ async function postLimitNotice(c: RoundContext, ticket: Ticket, tag: string): Pr
  * ticket: a failure leaves a state the next cycle completes.
  */
 export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Promise<RoundSummary> {
-  const out: RoundSummary = { started: [], completed: [], unaddressed: [], waiting: [] };
+  const out: RoundSummary = { started: [], completed: [], unaddressed: [], waiting: [], states: [] };
   for (const fb of feedback) {
     const t = fb.ticket;
     const mode = modeOf(t, c.workModes);
@@ -287,6 +313,14 @@ export async function runRounds(c: RoundContext, feedback: TicketFeedback[]): Pr
         continue;
       }
       const d = decideRound(fb, history, c.nowMs, c.quietMinutes);
+      out.states.push(stateAfter(fb, history, d, new Date(c.nowMs).toISOString()));
+      // CREW-5010: only waiting items and nothing to take — tell the ticket, once per pull request, after the same quiet period.
+      if ((d.kind === 'none' || d.kind === 'limit') && fb.pull === 'open' && fb.items.some((it) => it.standing === 'waiting')
+        && !(c.waitingPosted ?? []).some((e) => e.record_id === t.id && e.metadata?.pr === fb.prUrl)
+        && !(c.nowMs < Date.parse(fb.lastActivityAt ?? '') + c.quietMinutes * 60_000)) {
+        if (c.dryRun) c.emit.emit(`would say on ${tag} that its pull request feedback waits for approval`, { ticket: t.issue_id });
+        else await c.tracker.postEvent(t.id, waitingNotice(fb), c.seat, WAITING_EVENT, { pr: fb.prUrl });
+      }
       if (d.kind === 'none') continue;
       if (d.kind === 'wait') { out.waiting.push(tag); continue; }
       if (c.dryRun) { c.emit.emit(`would ${d.kind === 'start' ? 'start a feedback round' : d.kind === 'limit' ? 'post the automated feedback limit' : 'list unaddressed feedback'} on ${tag} (${d.items.length} item(s))`, { ticket: t.issue_id }); continue; }
@@ -350,6 +384,8 @@ export interface FeedbackCycle {
   settleQuestions?: (read: TicketFeedback[], questions: RunnerEvent[]) => void;
   dryRun?: boolean;
   now?: () => number;
+  /** CREW-5010: called once with the state of every `reviewing` ticket looked at, an empty list included. */
+  record?: (states: TicketFeedbackState[]) => void;
 }
 
 /**
@@ -363,7 +399,7 @@ export async function runFeedbackCycle(i: FeedbackCycle): Promise<RoundSummary |
   if (!reviewing) return undefined;
   const workModes: WorkModes = { modes: await i.tracker.projectWorkModes(), agentAssignees: new Set<string>() };
   const tickets = i.tickets.filter((t) => t.status === reviewing && modeOf(t, workModes) !== 'manual');
-  if (tickets.length === 0) return undefined;
+  if (tickets.length === 0) { i.record?.([]); return undefined; }
   const questions = await i.tracker.events(QUESTION_EVENT);
   const ticketIds = new Set(tickets.map((t) => t.id));
   const asked = new Map<string, string>();
@@ -379,14 +415,19 @@ export async function runFeedbackCycle(i: FeedbackCycle): Promise<RoundSummary |
   });
   await i.report(result);
   if (!i.dryRun) i.settleQuestions?.(result.read, questions);
-  if (result.read.length === 0) return undefined;
-  const [rounds, moved, unaddressed, statusChanges, limit] = await Promise.all([
+  const checkedAt = new Date((i.now ?? Date.now)()).toISOString();
+  const skipped: TicketFeedbackState[] = (result.skipped ?? []).map((s) => ({ ticket: displayKey(s.ticket), prUrl: s.prUrl, state: s.state, detail: s.why, checkedAt }));
+  if (result.read.length === 0) { i.record?.(skipped); return undefined; }
+  const [rounds, moved, unaddressed, statusChanges, limit, waitingPosted] = await Promise.all([
     i.tracker.events(ROUND_EVENT), i.tracker.events(ROUND_MOVED_EVENT), i.tracker.events(UNADDRESSED_EVENT), i.tracker.statusChanges(), i.tracker.events(LIMIT_EVENT),
+    i.tracker.events(WAITING_EVENT),
   ]);
-  return runRounds({
+  const summary = await runRounds({
     tracker: i.tracker, contract: i.contract, emit: i.emit, seat: i.seat, ...(i.devSeat ? { devSeat: i.devSeat } : {}),
     workModes, ...(i.dryRun ? { dryRun: true } : {}), nowMs: (i.now ?? Date.now)(),
     quietMinutes: i.repo.feedback?.quietMinutes ?? DEFAULT_FEEDBACK_QUIET_MINUTES,
-    rounds, moved, unaddressed, statusChanges, limit, questions,
+    rounds, moved, unaddressed, statusChanges, limit, questions, waitingPosted,
   }, result.read);
+  i.record?.([...skipped, ...summary.states]);
+  return summary;
 }

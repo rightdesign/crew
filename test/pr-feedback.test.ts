@@ -202,7 +202,7 @@ test('a repository not on GitHub, a ticket not in review and a workspace without
   await run({ tickets: [ticket({ status: 'in_progress' })] });
   await run({ tickets: [ticket({ [contract.columns.prUrl]: '' })] });
   await run({ crewRows: async () => null });
-  await run({ crewRows: async () => [{ ...people[0]!, projects: ['other'] }] });
+  await run({ crewRows: async () => [{ ...people[0]!, github_login: '' }] });
   assert.equal(s.calls.length, 0);
 });
 
@@ -280,10 +280,15 @@ test('a ticket nobody qualifies for is read when a reviewer is listed, and not o
   const withList = await readFeedback(base({ ...token, fetcher: s.fetcher, crewRows: nobody, autoReviewers: AUTO }));
   assert.equal(withList.requests, 1);
   assert.equal(withList.read[0]!.items[0]!.standing, 'automated');
+  // CREW-5010: someone has a username, so it is read and the ticket can be told nobody can approve.
   const s2 = stub(gql([gqlComment]));
   const without = await readFeedback(base({ ...token, fetcher: s2.fetcher, crewRows: nobody }));
-  assert.equal(without.requests, 0);
-  assert.equal(s2.calls.length, 0);
+  assert.equal(without.requests, 1);
+  assert.equal(without.read[0]!.anyoneCanApprove, false);
+  const s3 = stub(gql([gqlComment]));
+  const unadopted = await readFeedback(base({ ...token, fetcher: s3.fetcher, crewRows: async () => [{ id: 'p1', user_id: 'u1', github_login: null, projects: ['proj'] }] }));
+  assert.equal(unadopted.requests, 0);
+  assert.equal(unadopted.skipped![0]!.state, 'not_read');
 });
 
 test('a workspace without the GitHub username column reads nothing even with a listed reviewer', async () => {

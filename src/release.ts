@@ -548,17 +548,21 @@ export function decideRelease(
  * replacement, so a ticket that reaches `verified` between this read and the
  * next cycle is simply caught next cycle.
  *
+ * A `reviewing` ticket is work too (CREW-5010): in a repo that otherwise
+ * merges, a hybrid or gated ticket under review has pull request feedback and
+ * a forge merge to watch, and both happen behind this check.
+ *
  * Anything that is not plainly idle answers "lock": a forced run
  * (`--force`/`crew deploy`), an `external` repo (it has `reviewing` tickets
  * to poll), a repo with no release tag yet, unreleased work on the base, or a
  * branch whose release still needs stamping.
  */
 export function releaseIdle(i: {
-  tickets: Pick<Ticket, 'status'>[]; verifiedStatus: string; force: boolean;
+  tickets: Pick<Ticket, 'status'>[]; verifiedStatus: string; reviewingStatus?: string; force: boolean;
   external: boolean; upToDate: boolean; unseeded: boolean; unstamped: number;
 }): boolean {
   if (i.force || i.external || i.unseeded || !i.upToDate || i.unstamped > 0) return false;
-  return !i.tickets.some((t) => t.status === i.verifiedStatus);
+  return !i.tickets.some((t) => t.status === i.verifiedStatus || (!!i.reviewingStatus && t.status === i.reviewingStatus));
 }
 
 /** "v{version}" -> "v0.58.0". The only substitution is {version}. */

@@ -9,13 +9,14 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CREW, CREW_ENV } from './helpers/crew-bin.ts';
+import { saveFeedbackStates } from '../src/feedback-state.ts';
 
-async function withStub(args: string[], sharedHome?: string, withRepo = false): Promise<{ urls: string[]; stdout: string; stderr: string; code: number | null }> {
+async function withStub(args: string[], sharedHome?: string, withRepo = false, issues: unknown[] = []): Promise<{ urls: string[]; stdout: string; stderr: string; code: number | null }> {
   const urls: string[] = [];
   const server = createServer((req, res) => {
     urls.push(req.url ?? '');
     res.setHeader('content-type', 'application/json');
-    res.end('[]');
+    res.end(JSON.stringify(/\/data-models\/i\/records\?/.test(req.url ?? '') ? issues : []));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -115,4 +116,20 @@ test('--json --no-tracker makes no request on a route that declares a repository
   const full = await withStub(['--json'], undefined, true);
   assert.equal(full.code, 0, full.stderr);
   assert.ok(full.urls.some((u) => u.includes('/data-models/rm/records/r1')), full.urls.join('\n'));
+});
+
+// CREW-5010: the pull request feedback state of each ticket under review.
+test('crew status reports a reviewing ticket with a pull request: not checked, then what the last cycle recorded', async () => {
+  const issues = [{ id: 't1', issue_id: 'ISSUE-1', issue_tag: 'ADS-1', status: 'reviewing', repo_id: 'r1', project_id: 'p-1', pr_url: 'https://github.com/o/r/pull/3', updated_at: '2026-01-01T00:00:00Z' }];
+  const home = mkdtempSync(join(tmpdir(), 'crew-status-reads-'));
+  mkdirSync(join(home, 'state'));
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: home });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: home });
+  type Doc = { feedback: Array<{ ticket: string; state: string; summary: string }> };
+  const before = await withStub(['--json'], home, true, issues);
+  assert.equal(before.code, 0, before.stderr);
+  assert.deepEqual((JSON.parse(before.stdout) as Doc).feedback.map((f) => [f.ticket, f.state]), [['ADS-1', 'not_checked']]);
+  saveFeedbackStates(join(home, 'state'), 'test/proj', 'myrepo', [{ ticket: 'ADS-1', prUrl: 'https://github.com/o/r/pull/3', state: 'nothing_eligible', counts: { waiting: 2 }, checkedAt: new Date().toISOString() }]);
+  const text = await withStub([], home, true, issues);
+  assert.match(text.stdout, /feedback:\s+ADS-1 \(myrepo\) — nothing eligible \(2 waiting\); checked/);
 });

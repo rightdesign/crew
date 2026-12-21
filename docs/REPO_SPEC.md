@@ -949,6 +949,23 @@ resolving stays with the reviewer.
 items outstanding, the crew acts on none of them and posts one comment on the
 ticket listing what was left unaddressed.
 
+**Waiting for a person.** When an open pull request has items with the `waiting`
+standing and none the crew can take, and has been quiet for
+`feedback.quietMinutes`, the crew records one `feedback_waiting` event on the
+ticket, once per pull request. It names the reviewers whose items wait and what
+releases them: a qualifying person's approval, or adding the account to
+`feedback.autoReviewers`. When no Crew row has both a GitHub username and the
+project, it says nobody can approve.
+
+**Why nothing has started.** `crew status` (and `crew status --json`, in
+`feedback`) lists each `reviewing` ticket with a pull request and what the last
+release cycle on that ship found: the pull request is unreadable or was not
+read (with the reason), nothing is eligible (with a count of items by
+standing), the quiet period runs until a time, the automated round limit is
+reached, a round started, or the ship that built the ticket handles it. A
+ticket this ship has not checked says so, and names the releasing ship when
+that is another one.
+
 **Settings.** All three live under `feedback:` in `.crew.yaml` (see the field
 reference): `feedback.enabled` (default `true`; `false` opts the repository out,
 and then no request is made to GitHub for its tickets),
@@ -958,8 +975,7 @@ and then no request is made to GitHub for its tickets),
 feature is live for a ticket when its repository hands work off for review
 (`release.mode: external` with a `reviewing` status), is hosted on GitHub, the
 workspace's Crew table has the `github_login` column, and either at least one
-person qualifies for the ticket's project or the repository names an automated
-reviewer. GitHub is the only host covered; a GitLab merge request's feedback is
+Crew row has a GitHub username or the repository names an automated reviewer. GitHub is the only host covered; a GitLab merge request's feedback is
 not read.
 
 ### Automated reviewers
@@ -1049,8 +1065,9 @@ for it. A question nobody answered is listed.
    no feedback is read.
 2. Assign them to the project on that row (the row's Projects field).
 
-Nothing else is switched on, and until someone is set up nobody qualifies and
-the crew does nothing. A person whose GitHub account is renamed needs their row
+Nothing else is switched on. Until some Crew row has a GitHub username (and with
+no automated reviewer named) the crew does nothing; once one does, a pull
+request whose items nobody can yet approve gets the `feedback_waiting` event. A person whose GitHub account is renamed needs their row
 edited. Two rows with the same username qualify neither, and the crew logs both.
 
 **Adopting unattended handling.** If you already run feedback rounds as above,

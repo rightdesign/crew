@@ -104,7 +104,8 @@ import { REVIEW_APPROVED_EVENT, approvedVerifiedIds, gatedTicketIds, reviewGateA
 import { runFeedbackCycle } from './feedback-round.ts';
 import { postPendingAnswers, reconcileQuestions } from './feedback-answer.ts';
 import { postChangeReplies } from './feedback-reply.ts';
-import { readFeedback, reportFeedbackAttention } from './pr-feedback.ts';
+import { parsePullUrl, readFeedback, reportFeedbackAttention } from './pr-feedback.ts';
+import { describeFeedbackState, readFeedbackStates, saveFeedbackStates, statusFeedback, type StatusFeedback, type TicketFeedbackState } from './feedback-state.ts';
 import { verifiedShaFor } from './verified-tip.ts';
 import { sandboxEnv } from './sandbox-brief.ts';
 import { renderEnvironment, pairFilingNote } from './environment.ts';
@@ -2888,7 +2889,7 @@ async function releasePhase(
         repo.branch.base, repo.release.tagPattern ?? 'v*',
       ).length;
       if (releaseIdle({
-        tickets: pre, verifiedStatus: tracker.contract.statuses.verified, force,
+        tickets: pre, verifiedStatus: tracker.contract.statuses.verified, reviewingStatus: tracker.contract.statuses.reviewing ?? undefined, force,
         external: repo.release.mode === 'external', upToDate: d.upToDate, unseeded: d.unseeded, unstamped,
       })) {
         remit.emit(`${target.name}: nothing verified — not locking`, { step: 'release' });
@@ -3318,6 +3319,15 @@ async function releasePhase(
         const round = await runFeedbackCycle({
           tracker, contract: tracker.contract, emit: remit, seat: releaseSeat(c), devSeat: c.resolved?.seats.dev,
           tickets: ownTickets, repo, dryRun,
+          // CREW-5010: what `crew status` reports per reviewing ticket.
+          record: (states) => {
+            if (dryRun) return;
+            const elsewhere = tickets.filter((t) => ownership.elsewhere.has(t.id) && t.status === tracker.contract.statuses.reviewing)
+              .map((t): TicketFeedbackState => ({ ticket: displayKey(t), prUrl: String(t[tracker.contract.columns.prUrl] ?? ''), state: 'built_elsewhere', checkedAt: new Date().toISOString() }));
+            try { saveFeedbackStates(cfg.ship.stateDir, c.route, target.name, [...states, ...elsewhere]); } catch (e) {
+              remit.warn(`could not record the pull request feedback state: ${(e as Error).message}`, { step: 'release' });
+            }
+          },
           read: (input) => readFeedback({
             ...input, contract: tracker.contract, routeName: c.route, forges: cfg.ship.forges, stateDir: cfg.ship.stateDir,
             log: (m) => remit.emit(m, { step: 'release' }),
@@ -8200,6 +8210,32 @@ switch (command) {
       }
     }
     const crewMinVersion = noTracker ? null : (await readCrewFloor(route, cfg.ship)) ?? null;
+    // CREW-5010: the feedback read of each ticket under review, as the last release cycle here left it.
+    const feedback: StatusFeedback[] = [];
+    try {
+      const reviewing = board?.contract.statuses.reviewing;
+      const open = board && reviewing ? await openTicketsOnce(board) : undefined;
+      const byRepo = open ? ticketsByRepo(route, open).byRepo : undefined;
+      const modes = board && open ? { modes: await board.projectWorkModes(), agentAssignees: new Set<string>() } : undefined;
+      for (const r of await resolvedRepos(route, { noTracker })) {
+        // A board with no review status has no pull request feedback at all.
+        if (r.config.feedback?.enabled === false || (board && !reviewing)) continue;
+        const who = releaserFor(r.config.release, cfg.ship.name);
+        const notHere = !who.releases ? `this ship does not release ${r.name}; ${who.releaser} does`
+          : !route.enabled ? 'the route is disabled on this ship'
+            : state.releaseSkipReason() ?? undefined;
+        feedback.push(...statusFeedback({
+          repo: r.name,
+          recorded: readFeedbackStates(cfg.ship.stateDir, route.route, r.name),
+          ...(byRepo && modes ? {
+            reviewing: (byRepo.get(r.name) ?? [])
+              .filter((t) => t.status === reviewing && modeOf(t, modes) !== 'manual')
+              .map((t) => ({ key: displayKey(t), prUrl: String(t[board!.contract.columns.prUrl] ?? '') })),
+          } : {}),
+          ...(notHere ? { notHere } : {}),
+        }));
+      }
+    } catch { /* a tracker blip must not break `status` */ }
     // Every live run on this ship, read from the run sidecars (CREW-2822), so
     // it is right across daemon restarts and for one-shot `crew run` processes.
     const movedRuns = liveRuns(cfg.ship.stateDir).map(workingTicket);
@@ -8343,6 +8379,8 @@ switch (command) {
         runs: runs.map((x) => describeRun(x, route, seatIds, undefined, { titles: runTitles, previews: runPreviews, tags: new Map(x.ticket ? [[x.ticket, tagOf(x.route, x.ticket) ?? x.ticket]] : []) })),
         // Additive (CREW-2857): every live periscope on this ship, from its local record. `version` stays 1.
         periscopes,
+        // Additive (CREW-5010): the pull request feedback state of each ticket under review. `version` stays 1.
+        feedback,
         watermark: state.watermark(routeSlug(route.route)),
         route: {
           name: route.route,
@@ -8473,6 +8511,7 @@ switch (command) {
         key: displayKey(i.ticket), title: i.ticket.title, reasons: i.reasons, updatedAt: i.ticket.updated_at,
       })),
       repos: repoViews,
+      feedback,
       heldReleases,
       waits: waitViews,
       deferredReleases,

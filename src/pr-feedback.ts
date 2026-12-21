@@ -58,7 +58,7 @@
  */
 
 import { forgeDescriptorFor, normalizeForgeHost, readForgeToken, ForgeError, type ForgesConfig } from './forges.ts';
-import { findQualifyingPerson, type GithubColumns, type GithubCrewRow } from './github-people.ts';
+import { findQualifyingPerson, normalizeGithubLogin, type GithubColumns, type GithubCrewRow } from './github-people.ts';
 import { clearShipAttention, raiseShipAttention, type RaiseOptions, type ShipAttentionItem } from './ship-attention.ts';
 import type { Ticket } from './tracker.ts';
 import type { Contract } from './contract.ts';
@@ -389,6 +389,8 @@ export async function assessFeedback(
 export interface TicketFeedback extends Assessment {
   ticket: Ticket;
   prUrl: string;
+  /** CREW-5010: false when no Crew row could ever approve on the ticket's project. Absent reads as true. */
+  anyoneCanApprove?: boolean;
 }
 
 export interface FeedbackResult {
@@ -400,6 +402,15 @@ export interface FeedbackResult {
   clear: string[];
   /** GitHub requests made. */
   requests: number;
+  /** CREW-5010: tickets with a GitHub pull request that were not read, and why. */
+  skipped?: SkippedFeedback[];
+}
+
+export interface SkippedFeedback {
+  ticket: Ticket;
+  prUrl: string;
+  state: 'unreadable' | 'not_read';
+  why: string;
 }
 
 export interface FeedbackInput {
@@ -449,7 +460,7 @@ export function anyoneQualifies(rows: GithubCrewRow[], columns: GithubColumns, p
  * (`autoReviewers`), whose items need no approver; otherwise no request is made for it. Never throws.
  */
 export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
-  const out: FeedbackResult = { read: [], attention: [], clear: [], requests: 0 };
+  const out: FeedbackResult = { read: [], attention: [], clear: [], requests: 0, skipped: [] };
   const reviewing = i.contract.statuses.reviewing;
   if (!reviewing) return out;
   const prCol = i.contract.columns.prUrl;
@@ -460,13 +471,16 @@ export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
     return [{ ticket: t, pr }];
   });
   if (candidates.length === 0) return out;
+  const skip = (t: Ticket, state: SkippedFeedback['state'], why: string) =>
+    out.skipped!.push({ ticket: t, prUrl: t[prCol] as string, state, why });
+  const skipAll = (why: string) => { for (const { ticket } of candidates) skip(ticket, 'not_read', why); return out; };
 
   let rows: GithubCrewRow[] | null;
   try { rows = await i.crewRows(); } catch (e) {
     i.log?.(`pull request feedback skipped: Crew rows unreadable: ${(e as Error).message}`);
-    return out;
+    return skipAll('the Crew table could not be read');
   }
-  if (!rows) return out;
+  if (!rows) return skipAll('the Crew table has no GitHub username column');
 
   const columns: GithubColumns = { githubLogin: i.contract.crew.githubLogin, projects: i.contract.crew.projects };
   const now = i.now ?? Date.now;
@@ -478,10 +492,13 @@ export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
   for (const { ticket, pr } of candidates) {
     const projectId = ticket.project_id;
     const autoNamed = (i.autoReviewers ?? []).some((n) => normalizeReviewerName(n) !== '');
-    if (!projectId && !autoNamed) continue;
-    if (!autoNamed && !anyoneQualifies(rows, columns, projectId!)) continue;
+    // CREW-5010: once anyone has a GitHub username, a project where nobody qualifies is still read,
+    // so the ticket can be told its feedback cannot be approved by anyone.
+    const adopted = rows.some((r) => normalizeGithubLogin(r[columns.githubLogin]) !== '');
+    if (!autoNamed && !adopted) { skip(ticket, 'not_read', 'no Crew row has a GitHub username and no automated reviewer is named'); continue; }
+    if (!autoNamed && !projectId) { skip(ticket, 'not_read', 'the ticket has no project, so nobody can approve its feedback'); continue; }
     const key = prFeedbackKey(i.routeName, pr.remote);
-    if (failed.has(key)) continue;
+    if (failed.has(key)) { skip(ticket, 'unreadable', failed.get(key)!); continue; }
     const cacheKey = `${pr.host}/${pr.remote}#${pr.number}`;
     let raw: RawPull | undefined;
     const hit = cache.get(cacheKey);
@@ -491,11 +508,13 @@ export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
       try { token = readForgeToken(i.forges, pr.host, i.stateDir, i.env); } catch (e) {
         failed.set(key, e instanceof ForgeError ? e.message : `the forge credential for ${pr.host} could not be read`);
         out.attention.push(prFeedbackUnreadableItem(i.routeName, pr.host, pr.remote, failed.get(key)!));
+        skip(ticket, 'unreadable', failed.get(key)!);
         continue;
       }
       if (!token) {
         failed.set(key, `no forge credential is stored for ${pr.host}`);
         out.attention.push(prFeedbackUnreadableItem(i.routeName, pr.host, pr.remote, failed.get(key)!));
+        skip(ticket, 'unreadable', failed.get(key)!);
         continue;
       }
       try {
@@ -505,12 +524,13 @@ export async function readFeedback(i: FeedbackInput): Promise<FeedbackResult> {
       } catch (e) {
         failed.set(key, (e as Error).message);
         out.attention.push(prFeedbackUnreadableItem(i.routeName, pr.host, pr.remote, (e as Error).message));
+        skip(ticket, 'unreadable', (e as Error).message);
         continue;
       }
     }
     const qualifies = (login: string): boolean => findQualifyingPerson(rows!, columns, login, projectId, i.log) !== null;
     const assessment = await assessFeedback(raw, qualifies, i.classify ?? readReply, i.autoReviewers ?? [], i.asked);
-    out.read.push({ ...assessment, ticket, prUrl: ticket[prCol] as string });
+    out.read.push({ ...assessment, ticket, prUrl: ticket[prCol] as string, anyoneCanApprove: !!projectId && anyoneQualifies(rows, columns, projectId) });
     ok.add(key);
   }
   out.clear = [...ok].filter((k) => !failed.has(k));
