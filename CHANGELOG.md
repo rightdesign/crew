@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.210.1] — 2026-12-22
+
+- CREW-5018 Attention items and doctor findings now say when they are about the board rather than this computer (about: "board"), and name the affected tickets.
+
 ## [0.210.0] — 2026-12-22
 
 - CREW-5015 The push access check uses the checkout's own SSH settings, so a repository with a deploy key in core.sshCommand is no longer reported as refused.
