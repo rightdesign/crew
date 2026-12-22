@@ -66,7 +66,7 @@ export interface ReleaseRunOptions {
     clearBlocked(): void;
     // Optional so a caller that only cares about deploy/blocked bookkeeping
     // (and the tests that stub it) need not supply the gate-red counters.
-    noteTestGateFailed?(sha: string): number;
+    noteTestGateFailed?(sha: string, onBase?: boolean): number;
     /** Consecutive unisolated failures of the capped batch `signature` (CREW-4215). */
     cappedFailures?(signature: string): number;
     noteCappedFailed?(signature: string): void;
@@ -2374,7 +2374,7 @@ async function mergeAndReleaseBody(
       // was tested, which must not include a version commit that is gone.
       if (parallelGates) dropVersionCommit();
       const sha = headSha(o.cwd);
-      const count = o.state?.noteTestGateFailed?.(sha) ?? 1;
+      const count = o.state?.noteTestGateFailed?.(sha, !releaseBranch) ?? 1;
       const gateRed = count >= GATE_RED_AFTER && !o.state?.testGateReported?.(sha)
         ? { sha, count, hook: hookLabel(o.repo, 'test'), tail: lastLines(r.output, 15) }
         : undefined;

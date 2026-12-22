@@ -20,7 +20,7 @@ import { periscopesForStatus, portListening, urlPort, writePeriscopeSidecar, rem
 import { openPreviewTunnel, stopRecordedTunnel, type PreviewRelay } from './periscope-relay.ts';
 import { SHELLS, shellFor, shellInitScript } from './shell-init.ts';
 import { dockerGate } from './passengers-cycle.ts';
-import { finishProblem, noProjectsFinding, unworkedProjectFindings, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, styleGuideProblems, testGateRedFinding, type DoctorProblem } from './doctor-problems.ts';
+import { finishProblem, noProjectsFinding, unworkedProjectFindings, repoFindings, attentionProblems, visibleAttention, dockerDaemonFinding, deadTunnelFindings, styleGuideProblems, testGateRedFinding, currentTestGateFailure, type DoctorProblem } from './doctor-problems.ts';
 import { sandboxHookGaps, imageHasBinary, imageStoreProblem } from './sandbox-hooks.ts';
 import {
   planSandbox, shipSandboxRef, SHIP_SANDBOX_KEY, readBridgeBundle, readWarmFiles, type WarmFiles, readSandboxState, sandboxImageFor, sandboxBuildTick, sandboxImageStatus, spawnBuildRunner, engineHasImage, engineRemoveImage,
@@ -2163,6 +2163,13 @@ function buildSandboxCachePass(c: typeof route, ship: Ship, state: State, emit: 
  * thrown: this runs at daemon start (`anyRepoServable`), and one repository's
  * bad file must not take down every lane on the ship.
  */
+/** CREW-5017: the red test gate for one repository, or null. A repo whose config is refused is reported unchecked. */
+function testGateRedProblem(routeName: string, t: { name: string; dir: string }, config: { branch: { base: string }; release: { tagPattern?: string } } | undefined): DoctorProblem | null {
+  const record = new State(cfg.ship.stateDir).release(releaseLockScope(routeName, t.name)).testGateFailure();
+  const failure = config ? currentTestGateFailure(record, t.dir, config.branch.base, config.release.tagPattern) : record;
+  return testGateRedFinding(routeName, t.name, failure);
+}
+
 async function resolvedRepos(c: typeof route, opts: { noTracker?: boolean } = {}) {
   return (await resolveRoute(c, opts)).settled;
 }
@@ -8611,8 +8618,10 @@ switch (command) {
       // CREW-4382: with no tracker to read, say so once and keep to the local checks.
       const reach = await openDoctorTracker(route, () => new Tracker(route, cfg.ship), flag('offline') ? undefined : (t) => t.crewRows());
       if (reach.problem) problems.push(reach.problem);
+      let settledRepos: Awaited<ReturnType<typeof resolvedRepos>> = [];
       for (const c of [route]) {
         const { settled: repos, errors } = await settleRepos(reposOf(c), (t) => t.name, (t) => resolveOneRepo(c, t));
+        settledRepos = repos;
         for (const e of errors) {
           problems.push({ severity: 'blocker', kind: 'repo_config_invalid', route: c.route, repo: e.repo, message: `could not resolve this repo's configuration: ${e.detail}`, remedy: { action: 'none', route: c.route, repo: e.repo, detail: "fix the repo's .crew.yaml" }, blocks: { scope: 'route', route: c.route, repo: e.repo } });
         }
@@ -8665,7 +8674,7 @@ switch (command) {
       for (const message of roleCapWarnings(cfg.ship)) problems.push({ severity: 'note', kind: 'role_cap_above_ship_cap', message, remedy: { action: 'none' } });
       problems.push(...styleGuideProblems(route.route, styleGuideFailures(styleGuideRoot(cfg.ship.stateDir, route.route))));
       for (const t of reposOf(route)) {
-        const g = testGateRedFinding(route.route, t.name, new State(cfg.ship.stateDir).release(releaseLockScope(route.route, t.name)).testGateFailure());
+        const g = testGateRedProblem(route.route, t, settledRepos.find((r) => r.name === t.name)?.config);
         if (g) problems.push(g);
       }
       // CREW-3117: a bundled persona image that failed to upload is a warning, not a failure.
@@ -8912,13 +8921,14 @@ switch (command) {
       R.line(`style guide:       WARN ${p.message}\n`);
     }
 
+    const gateRepos = await resolvedRepos(route);
     for (const t of reposOf(route)) {
-      const g = testGateRedFinding(route.route, t.name, new State(cfg.ship.stateDir).release(releaseLockScope(route.route, t.name)).testGateFailure());
+      const g = testGateRedProblem(route.route, t, gateRepos.find((r) => r.name === t.name)?.config);
       if (g) R.line(`release gate:     WARN ${withHint(g.message, g.remedy)}\n`);
     }
 
     R.repoNames = reposOf(route).map((t) => t.name);
-    for (const r of await resolvedRepos(route)) {
+    for (const r of gateRepos) {
       const { config } = r;
       R.repo = r.name;
       // Default worktree naming is now `<checkout dir>-<branch>` (ISSUE-969),

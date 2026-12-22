@@ -376,18 +376,25 @@ export class State {
        * on a new head restarts the count. Held on disk because one process is
        * one cycle, and "failed three cycles running" only exists across them.
        */
-      noteTestGateFailed: (sha: string): number => {
+      noteTestGateFailed: (sha: string, onBase = false): number => {
         const [prev, n] = (read(gateFailed) ?? '').split(' ');
         const next = prev === sha ? (Number.parseInt(n ?? '', 10) || 0) + 1 : 1;
-        writeFileSync(this.path(gateFailed), `${sha} ${next}\n`);
+        writeFileSync(this.path(gateFailed), `${sha} ${next}${onBase ? ' on-base' : ''}\n`);
         return next;
       },
       clearTestGateFailed: (): void => { rmSync(this.path(gateFailed), { force: true }); },
-      /** The head the test gate is currently red on and how many cycles running; null when the last run passed (CREW-4903). */
-      testGateFailure: (): { sha: string; count: number } | null => {
-        const [sha, n] = (read(gateFailed) ?? '').trim().split(' ');
+      /**
+       * The head the test gate last failed on, how many cycles running, and when; null when the last
+       * run passed (CREW-4903). `onBase` says the head was committed on the local base branch itself,
+       * not on a temporary release branch. Whether the record still applies is `currentTestGateFailure`'s call.
+       */
+      testGateFailure: (): { sha: string; count: number; lastFailedAt: string; onBase: boolean } | null => {
+        const [sha, n, where] = (read(gateFailed) ?? '').trim().split(' ');
         const count = Number.parseInt(n ?? '', 10);
-        return sha && count > 0 ? { sha, count } : null;
+        if (!sha || !(count > 0)) return null;
+        // Every failure rewrites the file, so its mtime is when the gate last failed.
+        const lastFailedAt = statSync(this.path(gateFailed)).mtime.toISOString();
+        return { sha, count, lastFailedAt, onBase: where === 'on-base' };
       },
       /**
        * Consecutive unisolated failures of one capped batch (CREW-4215). A different batch

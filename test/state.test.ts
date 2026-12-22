@@ -409,7 +409,11 @@ test('testGateFailure reads the count the gate keeps, and is null once cleared (
   const rel = fresh().release('r/app');
   assert.equal(rel.testGateFailure(), null);
   rel.noteTestGateFailed('abc123'); rel.noteTestGateFailed('abc123');
-  assert.deepEqual(rel.testGateFailure(), { sha: 'abc123', count: 2 });
+  const { lastFailedAt, ...rest } = rel.testGateFailure()!;
+  assert.deepEqual(rest, { sha: 'abc123', count: 2, onBase: false });
+  assert.ok(Math.abs(Date.now() - Date.parse(lastFailedAt)) < 60_000);
+  rel.noteTestGateFailed('def456', true);
+  assert.equal(rel.testGateFailure()!.onBase, true);
   rel.clearTestGateFailed();
   assert.equal(rel.testGateFailure(), null);
 });

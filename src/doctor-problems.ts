@@ -4,6 +4,7 @@ import { hookCommand, hookBlocks, normalizeItem, splitUnsafeBase, DOCKER_DAEMON_
 import { formatRowDifference, formatRowProblem, type RepoRowDifference, type RepoRowProblem } from './repo-row-settings.ts';
 import { minVersionGapMessage, type MinVersionGap } from './contract-key-versions.ts';
 import type { StyleGuideFailure } from './style-guide.ts';
+import { gitOk, isAncestor, resolve } from './git.ts';
 
 /**
  * The structured form of what `crew doctor` finds (CREW-2542), for
@@ -32,6 +33,8 @@ export interface DoctorProblem {
   /** `hook_missing` only: which hook, and the binary it runs. */
   hook?: 'setup' | 'test' | 'build' | 'deploy' | 'intel' | 'map';
   command?: string;
+  /** `test_gate_red` only: when the gate last failed, as an ISO time. */
+  lastFailedAt?: string;
   /** `repo_row_overridden` only: the setting, and what the app and the file each hold. */
   setting?: string;
   appValue?: string;
@@ -253,15 +256,46 @@ export function unworkedProjectFindings(o: {
 }
 
 /**
+ * CREW-5017: the recorded test-gate failure, or null once the repository has moved past it. Only a
+ * passing run on this ship removes the record, and that needs something to release, so a failure
+ * another ship has since released would otherwise be reported for good. It no longer applies when
+ * either:
+ * - the head was on the local base and is not any more (it was replaced); or
+ * - a release tag created after the last failure contains, and is past, the point where the head
+ *   left the base: something was released on top of what failed. A head built on a temporary
+ *   release branch is never on the base, so this is the only test for it.
+ * Reads local refs only and writes nothing; a gate that is still red records itself again.
+ */
+export function currentTestGateFailure<T extends { sha: string; lastFailedAt: string; onBase: boolean }>(
+  failure: T | null, cwd: string, base: string, tagPattern = 'v*',
+): T | null {
+  if (!failure) return null;
+  if (failure.onBase && resolve(cwd, base) && !isAncestor(cwd, failure.sha, base)) return null;
+  const fork = gitOk(cwd, ['merge-base', failure.sha, base]);
+  // With the head pruned there is no fork point to compare, and the date alone decides.
+  const tags = gitOk(cwd, [
+    'for-each-ref', ...(fork ? ['--contains', fork] : []),
+    '--format=%(creatordate:unix) %(objectname) %(*objectname)', `refs/tags/${tagPattern}`,
+  ]);
+  const failedAt = Math.floor(Date.parse(failure.lastFailedAt) / 1000);
+  const released = (tags ?? '').split('\n').some((line) => {
+    const [created, object, peeled] = line.trim().split(' ');
+    return Number(created) > failedAt && (peeled || object) !== fork;
+  });
+  return released ? null : failure;
+}
+
+/**
  * CREW-4903: the release test gate is red for a repository on this ship, read from the failure count
  * the release phase keeps (`noteTestGateFailed`). An attention item, so the gate-red alert on the
  * board and `crew doctor` agree. Only the test gate keeps such a record; a red build gate is not shown.
  */
-export function testGateRedFinding(route: string, repo: string, failure: { sha: string; count: number } | null): DoctorProblem | null {
+export function testGateRedFinding(route: string, repo: string, failure: { sha: string; count: number; lastFailedAt?: string } | null): DoctorProblem | null {
   if (!failure) return null;
   const times = failure.count === 1 ? 'once' : `${failure.count} cycles running`;
   return {
     severity: 'attention', kind: 'test_gate_red', route, repo,
+    ...(failure.lastFailedAt ? { lastFailedAt: failure.lastFailedAt } : {}),
     message: `${route}/${repo}: the release test gate failed ${times} on ${failure.sha.slice(0, 8)}, so verified tickets are merged locally but not shipped`,
     remedy: { action: 'none', route, repo, detail: 'fix the failing test on the base branch (the gate re-runs each release cycle and clears itself once it passes)' },
     blocks: { scope: 'route', route, repo },
