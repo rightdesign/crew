@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.210.3] — 2026-12-22
+
+- CREW-5040 Pull requests crew opens for review are now ready for review instead of drafts, so Copilot reviews them; `prReview.draft: true` keeps them as drafts.
+
 ## [0.210.2] — 2026-12-22
 
 - CREW-5044 Pull request reviews and feedback are read again: GitHub had been refusing crew's query as too large. A review that cannot be read is now reported as unreadable, with the reason, instead of as not arrived.
