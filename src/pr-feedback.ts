@@ -145,7 +145,15 @@ export type Fetcher = (
 /** Entries read per list. */
 export const PAGE = 100;
 
-const REACTIONS = `reactions(first: ${PAGE}) { totalCount nodes { content createdAt user { login } } }`;
+/**
+ * Reactions read per comment. Smaller than `PAGE` because GitHub refuses a whole
+ * query that could return more than 500,000 nodes, and reactions sit under
+ * threads x comments: `PAGE` there asks for 1,000,000 and every read fails
+ * (CREW-5044).
+ */
+export const REACTION_PAGE = 30;
+
+const REACTIONS = `reactions(first: ${REACTION_PAGE}) { totalCount nodes { content createdAt user { login } } }`;
 const COMMENT = `id url body createdAt author { login } ${REACTIONS}`;
 
 export const FEEDBACK_QUERY = `query($owner: String!, $name: String!, $number: Int!) {

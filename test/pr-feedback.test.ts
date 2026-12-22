@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  assessFeedback, crewSignature, fetchPullFeedback, isCrewPosted, parsePullUrl, readFeedback, readReply, reportFeedbackAttention,
+  assessFeedback, crewSignature, fetchPullFeedback, isCrewPosted, parsePullUrl, readFeedback, readReply, reportFeedbackAttention, FEEDBACK_QUERY,
   type Fetcher, type RawComment, type RawPull,
 } from '../src/pr-feedback.ts';
 import { DEFAULT_CONTRACT } from '../src/contract.ts';
@@ -333,4 +333,22 @@ test('a free-form reply does not outrank a later refusal by the same person', as
   const root = c('copilot-reviewer', 'suggestion', 0);
   const raw = pull({ threads: [{ resolved: false, comments: [root, c('pat', 'use the second option', 15), c('pat', 'no, leave it', 20)] }] });
   assert.equal((await assessFeedback(raw, qualifies, readReply, AUTO, new Map([[root.id, at(10)]]))).items[0]!.standing, 'declined');
+});
+
+// CREW-5044: GitHub refuses a whole query that could return more than 500,000 nodes.
+test('the feedback query stays inside GitHub\'s node limit', () => {
+  const stack: number[] = [];
+  let pending = 0;
+  let total = 0;
+  for (const m of FEEDBACK_QUERY.matchAll(/\(first: (\d+)[^)]*\)|[{}]/g)) {
+    if (m[1]) pending = Number(m[1]);
+    else if (m[0] === '{') {
+      const outer = stack.at(-1) ?? 1;
+      if (pending) total += outer * pending;
+      stack.push(outer * (pending || 1));
+      pending = 0;
+    } else stack.pop();
+  }
+  assert.ok(total > 10_000, `counted ${total}; the count no longer reads the query`);
+  assert.ok(total <= 500_000, `the query can return ${total} nodes`);
 });

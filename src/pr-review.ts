@@ -26,9 +26,10 @@
  * fenced and labelled untrusted.
  */
 
-import { forgeDescriptorFor, hasForgeToken, normalizeForgeHost, readForgeToken, type ForgesConfig } from './forges.ts';
+import { forgeDescriptorFor, forgeTokenProblem, hasForgeToken, normalizeForgeHost, readForgeToken, type ForgesConfig } from './forges.ts';
 import { listPulls, prUrlFromRef, selectPull } from './pr-links.ts';
-import { fetchPullFeedback, isCrewPosted, parsePullUrl, type RawComment } from './pr-feedback.ts';
+import { fetchPullFeedback, isCrewPosted, parsePullUrl, prFeedbackKey, prFeedbackUnreadableItem, type RawComment } from './pr-feedback.ts';
+import type { ShipAttentionItem } from './ship-attention.ts';
 import { closedStatuses, type Contract } from './contract.ts';
 import { displayKey, type RunnerEvent, type Ticket } from './tracker.ts';
 
@@ -331,6 +332,8 @@ export interface ReviewState {
   items: RawComment[];
   /** True when the wait is over without a review. */
   expired: boolean;
+  /** Why the review could not be read; absent when it was read, even if it was empty. */
+  error?: string;
 }
 
 export interface ReadReviewInput {
@@ -355,17 +358,45 @@ export async function readReviewState(i: ReadReviewInput): Promise<ReviewState |
   if (i.head && request.sha && !i.head.startsWith(request.sha.slice(0, 8)) && !request.sha.startsWith(i.head.slice(0, 8))) return null;
   const ref = parsePullUrl(request.pr);
   let items: RawComment[] = [];
-  if (ref) {
-    try {
-      const token = readForgeToken(i.forges, ref.host, i.stateDir, i.env);
-      if (token) items = reviewItems(await (i.fetch ?? fetchPullFeedback)(ref.host, ref.remote, ref.number, token), request.at);
-    } catch { /* an unreadable review reads as none yet */ }
+  let error: string | undefined;
+  try {
+    if (!ref) throw new Error(`"${request.pr}" is not a pull request address`);
+    const token = readForgeToken(i.forges, ref.host, i.stateDir, i.env);
+    if (!token) {
+      const problem = forgeTokenProblem(i.forges, ref.host, i.stateDir, i.env);
+      throw new Error(`no forge token can be read for ${ref.host}${problem ? `: ${problem}` : ''}`);
+    }
+    items = reviewItems(await (i.fetch ?? fetchPullFeedback)(ref.host, ref.remote, ref.number, token), request.at);
+  } catch (e) {
+    error = why(e);
   }
   const expired = (i.now ?? Date.now()) >= request.at + i.settings.waitMinutes * 60_000;
-  return { request, items, expired };
+  return { request, items, expired, ...(error ? { error } : {}) };
 }
 
-/** Whether QA should leave this ticket alone for now: a review was requested, none has arrived and the wait is not over. */
+/**
+ * The ship-attention items the reads call for: one per repository whose review
+ * could not be read, and the keys of those that could, to close. The same kind
+ * and key as pull request feedback: it is the same credential and query.
+ */
+export function reviewAttention(route: string, states: Map<string, ReviewState>): { raise: ShipAttentionItem[]; clear: string[] } {
+  const raise = new Map<string, ShipAttentionItem>();
+  const read = new Set<string>();
+  for (const s of states.values()) {
+    const ref = parsePullUrl(s.request.pr);
+    if (!ref) continue;
+    const key = prFeedbackKey(route, ref.remote);
+    if (s.error) raise.set(key, prFeedbackUnreadableItem(route, ref.host, ref.remote, s.error));
+    else read.add(key);
+  }
+  return { raise: [...raise.values()], clear: [...read].filter((k) => !raise.has(k)) };
+}
+
+/**
+ * Whether QA should leave this ticket alone for now: a review was requested,
+ * none has been read and the wait is not over. A failed read is held too, so a
+ * passing fault is retried each cycle; a lasting one costs the wait and no more.
+ */
 export function stillWaiting(s: ReviewState | null): boolean {
   return !!s && s.items.length === 0 && !s.expired;
 }
@@ -376,6 +407,9 @@ const MAX_ITEM_CHARS = 1500;
 /** The section QA's brief carries. */
 export function reviewBrief(s: ReviewState, waitMinutes: number): string {
   const head = `### Automated review of ${s.request.sha.slice(0, 8)} (${s.request.pr})`;
+  if (s.error) {
+    return `${head}\n\nThe review could not be read: ${s.error}. A review may be on the pull request. Go on with your own testing, and say in your verdict that the review could not be read and why.`;
+  }
   if (s.items.length === 0) {
     return `${head}\n\nNo review arrived within ${waitMinutes} minutes of the request. Go on with your own testing, and say in your verdict that no review arrived.`;
   }
@@ -503,6 +537,9 @@ export interface QaReviewInput {
   stateDir: string;
   fetch?: typeof fetchPullFeedback;
   now?: number;
+  env?: NodeJS.ProcessEnv;
+  /** Told why the events that say which tickets asked for a review could not be read. */
+  onError?: (why: string) => void;
 }
 
 /**
@@ -519,11 +556,11 @@ export async function qaReviewStates(i: QaReviewInput, tickets: Ticket[]): Promi
     for (const t of tickets) {
       const st = await readReviewState({
         settings: i.settings, contract: i.contract, ticket: t, requestedEvents: requested, head: headOf(pushed, t.id),
-        forges: i.forges, stateDir: i.stateDir, now: i.now, fetch: i.fetch,
+        forges: i.forges, stateDir: i.stateDir, now: i.now, fetch: i.fetch, env: i.env,
       });
       if (st) out.set(t.id, st);
     }
-  } catch { /* a review that cannot be read is not waited for */ }
+  } catch (e) { i.onError?.(why(e)); /* a review that cannot be looked up is not waited for */ }
   return out;
 }
 

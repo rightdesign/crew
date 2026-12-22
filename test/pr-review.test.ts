@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_CONTRACT } from '../src/contract.ts';
+import { fetchPullFeedback } from '../src/pr-feedback.ts';
 import type { ForgesConfig } from '../src/forges.ts';
 import type { RunnerEvent, Ticket } from '../src/tracker.ts';
 import {
-  closeReviewPulls, parseReviewSettings, qaReviewStates, reviewAtHandoff, reviewBrief, reviewDoctorLines, reviewSelected, resolveTicketLabels, stillWaiting, ticketLabels, unclosedTicketIds,
+  closeReviewPulls, parseReviewSettings, qaReviewStates, reviewAttention, reviewAtHandoff, reviewBrief, reviewDoctorLines, reviewSelected, resolveTicketLabels, stillWaiting, ticketLabels, unclosedTicketIds,
   REVIEW_OPENED_EVENT, REVIEW_REQUESTED_EVENT, type PrReviewSettings, type Rest,
 } from '../src/pr-review.ts';
 
@@ -262,4 +263,63 @@ test('a ticket the review gate covers is not reviewed before QA (CREW-5000)', as
   const res = await reviewAtHandoff({ ...h.input, gated: true });
   assert.deepEqual(res, { kind: 'off' });
   assert.deepEqual(h.calls, []);
+});
+
+// CREW-5044: a review that could not be read is not the same as none arriving.
+const readBase = () => ({
+  settings: settings(), contract, forges, stateDir: '/tmp/none',
+  events: async (t: string) => (t === 'pushed' ? pushed : [reqEvent('abcdef123456', '2026-12-15T10:00:00Z')]),
+});
+
+for (const [name, over, why] of [
+  ['a token that cannot be read', { env: {}, fetch: pullWith([item]) }, /no forge token/],
+  ['a fetch that throws', { env: { REVIEW_T: 'tok' }, fetch: async () => { throw new Error('github.com answered 502'); } }, /answered 502/],
+] as const) {
+  test(`QA: ${name} is reported as unreadable, with an attention item`, async () => {
+    const at = (now: string) => qaReviewStates({ ...readBase(), ...over, now: Date.parse(now) }, [ticket()]);
+    // Held for the wait, so a passing fault is retried on the next cycle.
+    assert.equal(stillWaiting((await at('2026-12-15T10:05:00Z')).get('t1')!), true);
+    const state = (await at('2026-12-15T10:11:00Z')).get('t1')!;
+    assert.equal(stillWaiting(state), false);
+    const brief = reviewBrief(state, 10);
+    assert.match(brief, /could not be read/);
+    assert.match(brief, why);
+    assert.doesNotMatch(brief, /No review arrived/);
+    const attention = reviewAttention('issues/issues', new Map([['t1', state]]));
+    assert.equal(attention.raise.length, 1);
+    assert.equal(attention.raise[0]!.kind, 'pr_feedback_unreadable');
+    assert.match(attention.raise[0]!.message, why);
+    assert.deepEqual(attention.clear, []);
+  });
+}
+
+test('QA: a failed event read is reported, and a later good read clears the attention item', async () => {
+  const problems: string[] = [];
+  await qaReviewStates({ ...readBase(), events: async () => { throw new Error('boom'); }, onError: (w) => problems.push(w) }, [ticket()]);
+  assert.deepEqual(problems, ['boom']);
+  const ok = await qaReviewStates({ ...readBase(), env: { REVIEW_T: 'tok' }, fetch: pullWith([]) }, [ticket()]);
+  const attention = reviewAttention('issues/issues', ok);
+  assert.deepEqual(attention.raise, []);
+  assert.deepEqual(attention.clear, ['pr_feedback_unreadable:issues/issues:o/r']);
+});
+
+test('QA: a Copilot review posted after the request is in the brief, read through the real query parser', async () => {
+  // Shape of the FEEDBACK_QUERY result for the pull request in CREW-5044.
+  const author = { login: 'copilot-pull-request-reviewer' };
+  const none = { totalCount: 0, nodes: [] };
+  const pullRequest = {
+    state: 'OPEN',
+    reviewThreads: { totalCount: 1, nodes: [{ isResolved: false, comments: { totalCount: 1, nodes: [{ id: 'c1', url: 'https://github.com/o/r/pull/12#c1', body: 'This drops the port.', createdAt: '2026-12-15T10:05:45Z', state: 'SUBMITTED', path: 'a.ts', line: 3, author, reactions: none }] } }] },
+    reviews: { totalCount: 1, nodes: [{ id: 'r1', url: 'https://github.com/o/r/pull/12#r1', body: 'Copilot reviewed 2 files.', createdAt: '2026-12-15T10:05:45Z', submittedAt: '2026-12-15T10:05:45Z', state: 'COMMENTED', author, reactions: none }] },
+    comments: none,
+  };
+  const fetcher = async () => ({ ok: true, status: 200, json: async () => ({ data: { repository: { pullRequest } } }) });
+  const states = await qaReviewStates({
+    ...readBase(), env: { REVIEW_T: 'tok' }, now: Date.parse('2026-12-15T10:06:00Z'),
+    fetch: (h, r, n, t) => fetchPullFeedback(h, r, n, t, fetcher),
+  }, [ticket()]);
+  const brief = reviewBrief(states.get('t1')!, 10);
+  assert.match(brief, /copilot-pull-request-reviewer on `a\.ts:3`/);
+  assert.match(brief, /This drops the port\./);
+  assert.match(brief, /Copilot reviewed 2 files\./);
 });

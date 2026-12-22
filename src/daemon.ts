@@ -69,7 +69,7 @@
  * ISSUE-763).
  */
 
-import { closeReviewForRoute, qaReviewStates, reviewBrief, stillWaiting, type ReviewState } from './pr-review.ts';
+import { closeReviewForRoute, qaReviewStates, reviewAttention, reviewBrief, stillWaiting, type ReviewState } from './pr-review.ts';
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -1443,7 +1443,12 @@ async function runRoleAgentLocked(
       if (role === 'qa' && route.prReview) {
         reviewStates = await qaReviewStates({
           settings: route.prReview, contract, events: (type) => tracker.events(type), forges: ship.forges, stateDir: ship.stateDir,
+          onError: (w) => emit.warn(`pull request reviews not looked up: ${w}`, { step: 'select', role }),
         }, runnable);
+        // CREW-5044: a review that cannot be read is a fault of this ship, not an empty review.
+        const attention = reviewAttention(route.route, reviewStates);
+        for (const item of attention.raise) await raiseShipAttention({ state: ctx.state, emit, route, ship }, item);
+        for (const key of attention.clear) clearShipAttention(ctx.state, key);
         const waiting = runnable.filter((t) => stillWaiting(reviewStates.get(t.id) ?? null));
         if (waiting.length) {
           emit.emit(`QA waits for the pull request review of ${namesOf(waiting.map((t) => t.id), candidates)} (up to ${route.prReview.waitMinutes} min)`, { step: 'select', role });
