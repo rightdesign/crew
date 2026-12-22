@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.210.0] — 2026-12-22
+
+- CREW-5015 The push access check uses the checkout's own SSH settings, so a repository with a deploy key in core.sshCommand is no longer reported as refused.
+
 ## [0.209.3] — 2026-12-22
 
 - `crew doctor` no longer reports a red release test gate after the work has since been released or the failing commit replaced, and says when the gate last failed (CREW-5017)
