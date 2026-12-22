@@ -50,6 +50,8 @@ export interface ReviewHandoff {
   head: string;
   /** What `hooks.pr` printed that looks like a PR reference — a URL or number. */
   prRef?: string;
+  /** CREW-5040: set when this run's `hooks.pr` opened the pull request, as opposed to one the ticket already carried. */
+  openedByHook?: boolean;
   /** CREW-3255: the full URL of that pull request (a printed URL as is, a printed number built from the forge). */
   prUrl?: string;
   /** Set when `hooks.pr` ran and failed: the branch is pushed, the PR is not. */
@@ -126,6 +128,8 @@ export interface ReviewRun {
   /** The repo's forge host and `owner/repo`, to turn a printed pull request number into a URL (CREW-3255). */
   forge?: { host?: string; remote?: string };
   runPrHook(env: Record<string, string>): Promise<{ code: number; output: string } | null>;
+  /** CREW-5040: tickets the route's review gate covers, and its `prReview.draft`, passed to `hooks.pr` as `CREW_DRAFT`. */
+  gatedDraft?: { ids: ReadonlySet<string>; draft: boolean };
 }
 
 /** The value of a ticket column, as a trimmed string ('' when unset). */
@@ -210,9 +214,10 @@ export async function runReview(r: ReviewRun, verified: ReviewItem[], reviewing:
       const res = await r.runPrHook({
         CREW_TICKET: ticket.issue_id, CREW_BRANCH: pushedAs, CREW_BASE: r.repo.branch.base,
         CREW_TITLE: `${displayKey(ticket)}: ${ticket.title ?? ''}`.trim(), CREW_TICKET_TAG: displayKey(ticket),
+        ...(r.gatedDraft?.ids.has(ticket.id) ? { CREW_DRAFT: r.gatedDraft.draft ? '1' : '0' } : {}),
       });
       if (res && res.code !== 0) handoff.prFailure = { code: res.code, tail: lastLines(res.output, 5).trim() };
-      else if (res) handoff.prRef = parsePrRef(res.output);
+      else if (res) { handoff.prRef = parsePrRef(res.output); handoff.openedByHook = true; }
     }
     if (handoff.prRef && r.columns.prUrl) {
       const url = prUrlFromRef(handoff.prRef, r.forge?.host, r.forge?.remote);

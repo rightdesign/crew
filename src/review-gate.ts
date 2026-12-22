@@ -30,9 +30,11 @@ import type { Contract } from './contract.ts';
 import type { EffectiveRepoConfig } from './repo-config.ts';
 import { fetchPullFeedback, normalizeReviewerName, parsePullUrl, type RawPull } from './pr-feedback.ts';
 import {
-  COPILOT_REVIEWER, REVIEW_REQUESTED_EVENT, requestReviewers, resolveTicketLabels, restFor, reviewSelected,
+  COPILOT_REVIEWER, REVIEW_CLOSED_EVENT, REVIEW_OPENED_EVENT, REVIEW_REQUESTED_EVENT, readyCrewDraft, requestReviewers, resolveTicketLabels,
+  restFor, reviewSelected, unclosedTicketIds,
   type LabelNameLookup, type PrReviewSettings, type Rest,
 } from './pr-review.ts';
+import type { ReviewHandoff } from './review.ts';
 import { modeOf, type WorkModes } from './work-mode.ts';
 import { displayKey, type RunnerEvent, type Ticket } from './tracker.ts';
 
@@ -62,6 +64,23 @@ export async function gatedTicketIds(i: {
     if (reviewSelected(i.settings, labels)) out.add(t.id);
   }
   return out;
+}
+
+/**
+ * Records the pull request of each gated ticket just handed off, so it is closed
+ * after the release like one opened before QA. CREW-5040: one `hooks.pr` did not
+ * open this time may be a person's, and is marked so its draft is left alone.
+ */
+export async function recordGatedHandoffs(
+  handoffs: ReviewHandoff[], tracker: Pick<GateTracker, 'events' | 'postEvent'>, seat: string,
+): Promise<void> {
+  const unclosed = new Set(unclosedTicketIds(await tracker.events(REVIEW_OPENED_EVENT), await tracker.events(REVIEW_CLOSED_EVENT)));
+  for (const h of handoffs.filter((x) => !unclosed.has(x.ticket.id))) {
+    await tracker.postEvent(
+      h.ticket.id, `Review pull request ${h.prUrl} is held open until the release merges the ticket.`, seat, REVIEW_OPENED_EVENT,
+      { pr: h.prUrl, ...(h.openedByHook ? {} : { not_opened_by_crew: true }) },
+    );
+  }
 }
 
 const shaMatches = (a: string, b: string): boolean => {
@@ -167,7 +186,11 @@ export async function sweepReviewGate(i: GateSweep): Promise<number> {
 
       let request = requested.find((e) => e.record_id === t.id && shaMatches(String(e.metadata?.sha ?? ''), sha));
       if (!request && !i.dryRun) {
-        const notes = await requestReviewers(rest, ref.host, ref.remote, ref.number, i.settings.reviewers.length ? i.settings.reviewers : [COPILOT_REVIEWER]);
+        const notes = i.settings.draft ? [] : await readyCrewDraft({
+          rest, host: ref.host, remote: ref.remote, number: ref.number, ticketId: t.id,
+          openedEvents: () => i.tracker.events(REVIEW_OPENED_EVENT),
+        });
+        notes.push(...await requestReviewers(rest, ref.host, ref.remote, ref.number, i.settings.reviewers.length ? i.settings.reviewers : [COPILOT_REVIEWER]));
         const at = new Date(now).toISOString();
         await i.tracker.postEvent(
           t.id, `Review requested on ${prUrl} for ${sha.slice(0, 8)}; the crew merges once it is approved.${notes.length ? `\n\n${notes.map((n) => `- ${n}`).join('\n')}` : ''}`,

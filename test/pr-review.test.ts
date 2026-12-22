@@ -13,7 +13,7 @@ const contract = DEFAULT_CONTRACT;
 const forges: ForgesConfig = { 'github.com': { username: 'x', token: { source: 'env', var: 'REVIEW_T' } } };
 const env = { REVIEW_T: 'tok' };
 const settings = (o: Partial<PrReviewSettings> = {}): PrReviewSettings => ({
-  default: 'none', optInLabel: 'pr-review', optOutLabel: 'no-pr-review', reviewers: ['copilot'], waitMinutes: 10, ...o,
+  default: 'none', optInLabel: 'pr-review', optOutLabel: 'no-pr-review', reviewers: ['copilot'], draft: false, waitMinutes: 10, ...o,
 });
 const ticket = (extra: Record<string, unknown> = {}): Ticket => ({ id: 't1', issue_id: 'ISSUE-7', title: 'Do it', status: 'in_progress', ...extra }) as unknown as Ticket;
 const fail = (m: string) => new Error(m);
@@ -63,12 +63,12 @@ function harness(over: { rest?: Rest; row?: Record<string, unknown>; s?: PrRevie
   return { input, calls, events, comments, updates };
 }
 
-test('hand-off: a selected ticket gets a draft pull request, pr_url, and a Copilot request', async () => {
+test('hand-off: a selected ticket gets a ready pull request, pr_url, and a Copilot request', async () => {
   const h = harness();
   const r = await reviewAtHandoff(h.input);
   assert.equal(r.kind, 'done');
   const open = h.calls.find((c) => c[0] === 'POST' && c[1].endsWith('/pulls'))!;
-  assert.equal((open[2] as { draft: boolean }).draft, true);
+  assert.equal((open[2] as { draft: boolean }).draft, false);
   assert.ok(h.calls.some((c) => c[1].endsWith('/pulls/12/copilot-code-review')));
   assert.deepEqual(h.updates, [{ pr_url: 'https://github.com/o/r/pull/12' }]);
   assert.deepEqual(h.events.map((e) => e.type), [REVIEW_OPENED_EVENT, REVIEW_REQUESTED_EVENT]);
@@ -245,7 +245,7 @@ test('pull request text names a tagged ticket by its tag (CREW-4929)', async () 
   assert.equal(warnings.length, 1);
 });
 
-test('the draft pull request hook gets CREW_TICKET_TAG, the tag or else the key (CREW-5006)', async () => {
+test('the pull request hook gets CREW_TICKET_TAG, the tag or else the key (CREW-5006)', async () => {
   for (const [row, tag] of [[{ issue_tag: 'ADS-7' }, 'ADS-7'], [{}, 'ISSUE-7']] as const) {
     const h = harness({ row });
     const seen: Record<string, string>[] = [];
@@ -263,6 +263,86 @@ test('a ticket the review gate covers is not reviewed before QA (CREW-5000)', as
   const res = await reviewAtHandoff({ ...h.input, gated: true });
   assert.deepEqual(res, { kind: 'off' });
   assert.deepEqual(h.calls, []);
+});
+
+test('draft setting: defaults to false, `draft: true` opens a draft, other values are refused (CREW-5040)', async () => {
+  assert.equal(parseReviewSettings({}, fail)!.draft, false);
+  assert.equal(parseReviewSettings({ draft: true }, fail)!.draft, true);
+  assert.throws(() => parseReviewSettings({ draft: 'yes' }, fail), /draft/);
+  const h = harness({ s: settings({ default: 'all', draft: true }) });
+  await reviewAtHandoff(h.input);
+  assert.equal((h.calls.find((c) => c[0] === 'POST' && c[1].endsWith('/pulls'))![2] as { draft: boolean }).draft, true);
+});
+
+/** A forge whose pull request 12 is `pull`; `mutation` answers the GraphQL call. */
+function draftForge(pull: Record<string, unknown>, mutation: { status: number; body: unknown } = { status: 200, body: { data: {} } }) {
+  const calls: Array<[string, string, unknown]> = [];
+  const rest: Rest = async (m, url, body) => {
+    calls.push([m, url, body]);
+    if (m === 'GET') return { status: 200, body: pull };
+    if (url.endsWith('/graphql')) return mutation;
+    return { status: 201, body: {} };
+  };
+  const at = (part: string) => calls.findIndex((c) => c[1].endsWith(part));
+  return { rest, calls, at };
+}
+const PR_12 = 'https://github.com/o/r/pull/12';
+const crewDraft = { draft: true, state: 'open', node_id: 'PR_node', body: 'Opened by crew for ISSUE-7 so a reviewer can look.' };
+
+test('hand-off: a draft crew opened earlier is marked ready before the review is requested (CREW-5040)', async () => {
+  const f = draftForge(crewDraft);
+  const h = harness({ row: { pr_url: PR_12 }, rest: f.rest });
+  await reviewAtHandoff(h.input);
+  const m = f.calls[f.at('/graphql')]!;
+  assert.equal(m[1], 'https://api.github.com/graphql');
+  assert.match((m[2] as { query: string }).query, /markPullRequestReadyForReview/);
+  assert.deepEqual((m[2] as { variables: unknown }).variables, { id: 'PR_node' });
+  assert.ok(f.at('/graphql') < f.at('/copilot-code-review'));
+  assert.equal(h.comments.length, 0);
+});
+
+test('hand-off: a draft with the crew opened event counts as crew\'s whatever its body says (CREW-5040)', async () => {
+  const f = draftForge({ ...crewDraft, body: 'from hooks.pr' });
+  const h = harness({ row: { pr_url: PR_12 }, rest: f.rest });
+  await reviewAtHandoff({ ...h.input, writer: { ...h.input.writer, events: async () => [{ record_id: 't1', event_type: REVIEW_OPENED_EVENT, metadata: { pr: PR_12 } }] } });
+  assert.ok(f.at('/graphql') >= 0);
+});
+
+test('hand-off: a person\'s draft, a ready pull request and a `draft: true` route are left as they are (CREW-5040)', async () => {
+  for (const [pull, s] of [
+    [{ ...crewDraft, body: 'my work in progress' }, settings({ default: 'all' })],
+    [{ ...crewDraft, draft: false }, settings({ default: 'all' })],
+    [crewDraft, settings({ default: 'all', draft: true })],
+  ] as const) {
+    const f = draftForge(pull);
+    const h = harness({ row: { pr_url: PR_12 }, rest: f.rest, s });
+    await reviewAtHandoff(h.input);
+    assert.equal(f.at('/graphql'), -1);
+    assert.ok(f.at('/copilot-code-review') >= 0);
+  }
+});
+
+test('hand-off: a draft that cannot be marked ready is noted and the review is still requested (CREW-5040)', async () => {
+  for (const mutation of [{ status: 200, body: { errors: [{ message: 'Resource not accessible' }] } }, { status: 403, body: { message: 'Resource not accessible' } }]) {
+    const f = draftForge(crewDraft, mutation);
+    const h = harness({ row: { pr_url: PR_12 }, rest: f.rest });
+    assert.equal((await reviewAtHandoff(h.input)).kind, 'done');
+    assert.equal(h.comments.length, 1);
+    assert.match(h.comments[0]!, /could not be marked ready.*Resource not accessible/);
+    assert.ok(f.at('/copilot-code-review') >= 0);
+    assert.ok(h.events.some((e) => e.type === REVIEW_REQUESTED_EVENT));
+  }
+});
+
+test('hand-off: hooks.pr gets CREW_DRAFT matching the setting, and a draft it opens anyway is marked ready (CREW-5040)', async () => {
+  for (const [draft, want] of [[false, '0'], [true, '1']] as const) {
+    let seen: string | undefined;
+    const f = draftForge({ ...crewDraft, body: 'from hooks.pr' });
+    const h = harness({ s: settings({ default: 'all', draft }), rest: f.rest });
+    await reviewAtHandoff({ ...h.input, runPrHook: async (e) => { seen = e.CREW_DRAFT; return { code: 0, output: PR_12 }; } });
+    assert.equal(seen, want);
+    assert.equal(f.at('/graphql') >= 0, !draft);
+  }
 });
 
 // CREW-5044: a review that could not be read is not the same as none arriving.

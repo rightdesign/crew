@@ -100,7 +100,7 @@ import { remoteOf } from './remote-dir.ts';
 import { sweepPipelineRoute } from './pipeline-sweep.ts';
 import { planStamp, applyStamp, RELEASE_CLAIMED_EVENT, applyMergeStamp, applyExternalClosures } from './stamp.ts';
 import { applyReview, reviewApplies } from './review.ts';
-import { REVIEW_APPROVED_EVENT, approvedVerifiedIds, gatedTicketIds, reviewGateApplies, sweepReviewGate } from './review-gate.ts';
+import { REVIEW_APPROVED_EVENT, approvedVerifiedIds, gatedTicketIds, recordGatedHandoffs, reviewGateApplies, sweepReviewGate } from './review-gate.ts';
 import { runFeedbackCycle } from './feedback-round.ts';
 import { runSentBack } from './sent-back.ts';
 import { postPendingAnswers, reconcileQuestions } from './feedback-answer.ts';
@@ -133,7 +133,7 @@ import { startLaunchdDaemon } from './launchd-start.ts';
 import { probeDaemonUnit, readDaemonStamp, daemonLineText, daemonKnownDead, reloadRequestText, daemonProblem, type DaemonLiveness } from './daemon-liveness.ts';
 import { Tracker, type ShipRow, type Ticket, displayKey, referenceKeys } from './tracker.ts';
 import { discoverForRoute, linkDoctorLines } from './pr-links.ts';
-import { reviewDoctorLines, REVIEW_CLOSED_EVENT, REVIEW_OPENED_EVENT, unclosedTicketIds } from './pr-review.ts';
+import { reviewDoctorLines, REVIEW_OPENED_EVENT, unclosedTicketIds } from './pr-review.ts';
 import { copyRepoConfig, copyRepoId, fileCopyTicketsForRoute, writeStyleGuideCopy } from './style-guide-copy.ts';
 import { recordOverriddenSettings } from './repo-settings-overridden.ts';
 import { reportStartFailure, clearStartFailure, fallbackStateDir, unreadyRemedy, type UnreadyRoute } from './daemon-start-failure.ts';
@@ -3103,6 +3103,7 @@ async function releasePhase(
       state: state.release(scope),
       reviewColumns: repo.release.mode === 'external' || hybridReviewIds.size ? await tracker.reviewColumns() : undefined,
       hybridReviewIds,
+      ...(c.prReview ? { gatedDraft: { ids: gatedIds, draft: c.prReview.draft } } : {}),
       builtElsewhereIds: ownership.elsewhere,
       forge: { host: target.forgeHost, remote: target.remote },
       ci: (() => {
@@ -3323,10 +3324,7 @@ async function releasePhase(
       const handedOff = outcome.review.handoffs.filter((h) => gatedIds.has(h.ticket.id) && h.prUrl);
       if (handedOff.length && !dryRun) {
         try {
-          const unclosed = new Set(unclosedTicketIds(await tracker.events(REVIEW_OPENED_EVENT), await tracker.events(REVIEW_CLOSED_EVENT)));
-          for (const h of handedOff.filter((x) => !unclosed.has(x.ticket.id))) {
-            await tracker.postEvent(h.ticket.id, `Review pull request ${h.prUrl} is held open until the release merges the ticket.`, releaseSeat(c), REVIEW_OPENED_EVENT, { pr: h.prUrl });
-          }
+          await recordGatedHandoffs(handedOff, tracker, releaseSeat(c));
         } catch (e) {
           remit.warn(`could not record the review pull requests: ${(e as Error).message}`, { step: 'review' });
         }

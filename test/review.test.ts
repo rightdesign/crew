@@ -278,3 +278,17 @@ test('applyReview writes pr_url only when the table has the column (CREW-3255)',
   assert.deepEqual(updates[0], { status: 'in_review', pr_ref: '12', pr_url: 'https://github.com/o/r/pull/12' });
   assert.deepEqual(updates[1], { status: 'in_review', pr_ref: '12' });
 });
+
+// CREW-5040: the gate's `hooks.pr` is told whether the route wants a draft.
+for (const [draft, expected] of [[false, '0'], [true, '1']] as const) {
+  test(`a gated ticket's PR hook gets CREW_DRAFT=${expected} when prReview.draft is ${draft}`, async () => {
+    const envFile = join(tmpdir(), `crew-review-draft-${expected}-${process.pid}`);
+    const p = project(YAML(`  pr: |
+    echo "\${CREW_DRAFT:-unset}" > ${envFile}
+    echo https://github.com/o/r/pull/9
+`).replace('mode: external', 'mode: local').replace('  merged: exit 1\n', '  deploy: exit 0\n'));
+    const out = await run(p, [T()], { hybridReviewIds: new Set(['rec-7']), gatedDraft: { ids: new Set(['rec-7']), draft } });
+    assert.equal(readFileSync(envFile, 'utf8').trim(), expected);
+    assert.equal(out.review?.handoffs[0]?.openedByHook, true);
+  });
+}

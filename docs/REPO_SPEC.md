@@ -245,7 +245,7 @@ release:
 | `docs.styleGuideCopy` | no | — | Where the repository keeps a committed copy of its style guide. Repo-relative; an absolute path or `..` is a config error. Absent means no copy. Crew files a ticket when the copy on the base branch is [behind the guide](GETTING_STARTED.md#a-committed-copy). |
 | `hooks.version` | no | reads `versionFiles[0]` | Prints the current version. |
 | `hooks.bump` | no | rewrites `versionFiles` | Applies `CREW_BUMP` (`major`/`minor`/`patch`) and prints the new version. Replaces `versionFiles`. |
-| `hooks.pr` | `external` + a `reviewing` status: after the branch is pushed | — | Opens the pull request. Receives `CREW_TICKET`, `CREW_TICKET_TAG` ([what each holds](#what-names-the-ticket-in-a-hook)), `CREW_BRANCH` (the pushed name), `CREW_BASE`, `CREW_TITLE`; what it prints (one line, a URL or number) is stored on the ticket's `pr_ref`, and as a full URL on `pr_url`. A pull request a person opens instead is discovered from the forge and recorded in `pr_url` (see `docs/CONTRACT.md`). Optional — without it the crew pushes and leaves the PR to a person. |
+| `hooks.pr` | `external` + a `reviewing` status: after the branch is pushed | — | Opens the pull request. Receives `CREW_TICKET`, `CREW_TICKET_TAG` ([what each holds](#what-names-the-ticket-in-a-hook)), `CREW_BRANCH` (the pushed name), `CREW_BASE`, `CREW_TITLE`, and `CREW_DRAFT` (`0`, or `1` under `prReview.draft: true`) for a ticket the route's `prReview` covers; what it prints (one line, a URL or number) is stored on the ticket's `pr_ref`, and as a full URL on `pr_url`. A pull request a person opens instead is discovered from the forge and recorded in `pr_url` (see `docs/CONTRACT.md`). Optional — without it the crew pushes and leaves the PR to a person. |
 | `hooks.merged` | when a human merges | — | Did this ticket's work land? Exit 0 = yes. The only *definitive* closure signal; without it the crew guesses from commit subjects. Receives `CREW_TICKET`, `CREW_TICKET_TAG`, `CREW_BRANCH`, `CREW_BASE`, and `CREW_PR` when the ticket carries a pull request reference. |
 | `hooks.released` | for `ci_*`; optional for `external` | — | Prints what is live now, on one line. The only way the crew can observe a release it did not perform. For `ci_*` this is matched against the crew's own release by prefix; for `external` it confirms each landed ticket by ancestry instead, since a batched external build commonly reports a later commit than any one ticket's own merge. |
 | `labels.*` | no | the script | Readable names for log lines and filed tickets. |
@@ -722,11 +722,15 @@ changes on upgrade.
 
 When a dev or design run hands a ticket on and the ticket is *selected*:
 
-1. A **draft** pull request is opened for the pushed branch against the base
-   branch and recorded in `pr_url`. If the ticket already has one (a person's,
-   or from an earlier push), it is used as it is. A repository's `hooks.pr` opens
-   it when defined (with `CREW_DRAFT=1` in its environment, which it may use or
-   ignore); otherwise crew uses the forge API. Under `release.mode: external`
+1. A pull request, **ready for review**, is opened for the pushed branch against
+   the base branch and recorded in `pr_url`. With `draft: true` it is opened as a
+   draft instead. If the ticket already has one (a person's, or from an earlier
+   push), it is used; if crew opened that one and it is still a draft, it is
+   first marked ready (GraphQL `markPullRequestReadyForReview`), unless
+   `draft: true`. A person's draft is left as it is. A repository's `hooks.pr`
+   opens it when defined (with `CREW_DRAFT=0`, or `1` under `draft: true`, in its
+   environment, which it may use or ignore; a draft it opens anyway is marked
+   ready); otherwise crew uses the forge API. Under `release.mode: external`
    with a `reviewing` status, the later review hand-off sees the ticket's
    `pr_url`, uses that pull request and does not run `hooks.pr` again, so the
    two flows cannot both open one.
@@ -779,7 +783,7 @@ saying so.
 **A label added after the hand-off.** Labels are read when the building lane
 hands the ticket on, and again on every later push. A label added after that
 hand-off does nothing until the next push (a QA bounce that was fixed, or a
-person's push): that push opens the draft pull request and requests the review.
+person's push): that push opens the pull request and requests the review.
 Nothing re-reads labels on its own between pushes, so to review a ticket that
 is already at `fixed` or `qa`, add the label and push, or open the pull
 request by hand (its `pr_url` is then used as it is).
@@ -798,8 +802,18 @@ prReview:
   optInLabel: pr-review
   optOutLabel: no-pr-review
   reviewers: [copilot]     # or GitHub logins; [] to only open and read
+  draft: false             # true: open as a draft and leave drafts alone
   waitMinutes: 10
 ```
+
+**Draft or ready.** Copilot accepts a review request on a draft pull request and
+then does nothing until a person marks it ready, so crew opens ready ones by
+default. A ready pull request is visible to more than the reviewer: GitHub
+requests and notifies any code owners, watchers are notified, rulesets that
+review "ready" pull requests apply, and workflows that skip drafts run, so CI and
+required checks report on it. Set `draft: true` where that is unwanted, for
+example with `reviewers: []`; a requested `copilot` review will not arrive on
+those pull requests until someone marks them ready.
 
 **What a repository owner sets up.** A forge token stored with `crew forge`
 whose account can write pull requests on the repository (a fine-grained token
@@ -832,7 +846,7 @@ A selected ticket (the `prReview` opt-in label, or every ticket under
 **automatic**, in a repository that merges (not `release.mode: external`) with a
 GitHub origin, a `reviewing` status and a `verified_sha` column, is not merged at
 `verified` until the reviewer approves what QA verified. This **replaces**
-the review before QA above for those tickets: no draft pull request is opened at
+the review before QA above for those tickets: no pull request is opened at
 hand-off.
 
 1. At `verified` the branch is pushed, a pull request is opened (`hooks.pr`) and

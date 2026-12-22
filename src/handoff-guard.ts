@@ -889,7 +889,7 @@ export async function guardRunHandoff(
   }
 }
 
-/** CREW-4875: opens the draft pull request and requests the review for a ticket the route selected. */
+/** CREW-4875: opens the pull request and requests the review for a ticket the route selected. */
 async function reviewAfterPush(
   route: Route, ship: Ship, tracker: Tracker, ticket: Ticket, target: { dir: string; name: string; remote?: string; forgeHost?: string },
   cfg: EffectiveRepoConfig, seatId: string, sha: string, sandboxed: boolean, log: HandoffLog,

@@ -1,6 +1,6 @@
 /**
  * Pull request review at hand-off (CREW-4875): an opt-in step that opens a
- * draft pull request for a ticket's pushed branch, asks an automated reviewer
+ * pull request for a ticket's pushed branch, asks an automated reviewer
  * (GitHub Copilot, say) to review it, lets QA read what the reviewer said, and
  * closes the pull request once the release has merged (or the ticket was
  * called off).
@@ -28,7 +28,7 @@
 
 import { forgeDescriptorFor, forgeTokenProblem, hasForgeToken, normalizeForgeHost, readForgeToken, type ForgesConfig } from './forges.ts';
 import { listPulls, prUrlFromRef, selectPull } from './pr-links.ts';
-import { fetchPullFeedback, isCrewPosted, parsePullUrl, prFeedbackKey, prFeedbackUnreadableItem, type RawComment } from './pr-feedback.ts';
+import { fetchPullFeedback, githubGraphqlUrl, isCrewPosted, parsePullUrl, prFeedbackKey, prFeedbackUnreadableItem, type RawComment } from './pr-feedback.ts';
 import type { ShipAttentionItem } from './ship-attention.ts';
 import { closedStatuses, type Contract } from './contract.ts';
 import { displayKey, type RunnerEvent, type Ticket } from './tracker.ts';
@@ -51,6 +51,8 @@ export interface PrReviewSettings {
   optOutLabel: string;
   /** `copilot` or GitHub logins to request. Empty: open the pull request and read what a repository ruleset requests. */
   reviewers: string[];
+  /** Open the pull request as a draft, and leave a draft one alone (CREW-5040). Reviewers such as Copilot skip drafts. */
+  draft: boolean;
   /** How long QA waits for a review of the head it is testing. */
   waitMinutes: number;
 }
@@ -61,7 +63,7 @@ export function parseReviewSettings(raw: unknown, fail: (m: string) => Error): P
   if (typeof raw !== 'object' || Array.isArray(raw)) throw fail('prReview must be a mapping');
   const r = raw as Record<string, unknown>;
   for (const k of Object.keys(r)) {
-    if (!['default', 'optInLabel', 'optOutLabel', 'reviewers', 'waitMinutes'].includes(k)) throw fail(`prReview.${k} is not a known setting`);
+    if (!['default', 'optInLabel', 'optOutLabel', 'reviewers', 'draft', 'waitMinutes'].includes(k)) throw fail(`prReview.${k} is not a known setting`);
   }
   const def = r.default === undefined ? 'none' : r.default;
   if (def !== 'all' && def !== 'none') throw fail(`prReview.default must be "all" or "none" (got "${String(def)}")`);
@@ -78,6 +80,7 @@ export function parseReviewSettings(raw: unknown, fail: (m: string) => Error): P
       reviewers.push(v.trim());
     }
   }
+  if (r.draft !== undefined && typeof r.draft !== 'boolean') throw fail(`prReview.draft must be true or false (got "${String(r.draft)}")`);
   let wait = DEFAULT_REVIEW_WAIT_MINUTES;
   if (r.waitMinutes !== undefined) {
     wait = Number(r.waitMinutes);
@@ -87,7 +90,7 @@ export function parseReviewSettings(raw: unknown, fail: (m: string) => Error): P
     default: def,
     optInLabel: label(r.optInLabel, 'optInLabel', DEFAULT_OPT_IN_LABEL),
     optOutLabel: label(r.optOutLabel, 'optOutLabel', DEFAULT_OPT_OUT_LABEL),
-    reviewers, waitMinutes: wait,
+    reviewers, draft: r.draft === true, waitMinutes: wait,
   };
 }
 
@@ -184,12 +187,60 @@ export async function requestReviewers(
   return out;
 }
 
+/** How the body of a pull request crew opens itself starts; what marks it as crew's and not a person's. */
+const OPENED_BY_CREW = 'Opened by crew for ';
+
+export interface ReadyInput {
+  rest: Rest;
+  host: string;
+  remote: string;
+  number: number;
+  ticketId: string;
+  /** Set when this run's `hooks.pr` opened the pull request. */
+  openedByCrew?: boolean;
+  /** The `review_pr_opened` events, for a pull request `hooks.pr` opened on an earlier run (its body is the hook's). */
+  openedEvents?: () => Promise<RunnerEvent[]>;
+}
+
+/**
+ * CREW-5040: marks a draft pull request crew opened ready for review, because a
+ * reviewer such as Copilot accepts a request on a draft and then does nothing.
+ * A person's draft is left alone. Returns what could not be done, one line each;
+ * never throws. GraphQL only: the REST API cannot change a draft.
+ */
+export async function readyCrewDraft(i: ReadyInput): Promise<string[]> {
+  const failed = (reason: string): string[] => [`the draft pull request could not be marked ready for review (${reason}); a reviewer may skip it`];
+  try {
+    const r = await i.rest('GET', `${apiBase(i.host)}/repos/${i.remote}/pulls/${i.number}`);
+    if (r.status >= 300) return [`whether the pull request is a draft could not be read (HTTP ${r.status}${messageOf(r.body)})`];
+    const p = r.body as { draft?: boolean; state?: string; node_id?: string; body?: string | null } | null;
+    if (!p?.draft || p.state === 'closed') return [];
+    let ours = i.openedByCrew === true || (p.body ?? '').startsWith(OPENED_BY_CREW);
+    if (!ours && i.openedEvents) {
+      ours = (await i.openedEvents()).some((e) => e.record_id === i.ticketId && !e.metadata?.not_opened_by_crew && parsePullUrl(String(e.metadata?.pr ?? ''))?.number === i.number);
+    }
+    if (!ours) return [];
+    if (!p.node_id) return failed('the forge returned no node id');
+    const m = await i.rest('POST', githubGraphqlUrl(i.host), {
+      query: 'mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } } }',
+      variables: { id: p.node_id },
+    });
+    const errors = (m.body as { errors?: Array<{ message?: string }> } | null)?.errors;
+    if (m.status >= 300) return failed(`HTTP ${m.status}${messageOf(m.body)}`);
+    if (errors?.length) return failed(errors[0]?.message ?? 'GraphQL error');
+    return [];
+  } catch (e) {
+    return failed(why(e));
+  }
+}
+
 // --- the hand-off step ----------------------------------------------------------
 
 export interface ReviewWriter {
   updateTicket(id: string, patch: Record<string, unknown>): Promise<unknown>;
   postEvent(ticketId: string, body: string, memberId: string, type?: string, extra?: Record<string, unknown>): Promise<void>;
   postComment(ticketId: string, body: string, memberId: string): Promise<void>;
+  events?(type: string): Promise<RunnerEvent[]>;
 }
 
 export interface ReviewHandoffInput {
@@ -211,7 +262,7 @@ export interface ReviewHandoffInput {
   base: string;
   sha: string;
   title: string;
-  /** The repo's `hooks.pr`, run with `CREW_DRAFT=1`; absent when the repo defines none. */
+  /** The repo's `hooks.pr`, run with `CREW_DRAFT` set from `prReview.draft`; absent when the repo defines none. */
   runPrHook?: (env: Record<string, string>) => Promise<{ code: number; output: string } | null>;
   rest?: Rest;
   fetcher?: Parameters<typeof listPulls>[4];
@@ -228,7 +279,7 @@ export type ReviewHandoffResult =
   | { kind: 'done'; prUrl: string | null; notes: string[] };
 
 /**
- * Called after a building lane's push is recorded. Opens (or finds) the draft
+ * Called after a building lane's push is recorded. Opens (or finds) the
  * pull request, records it, and requests the review: again on every push, so a
  * QA bounce that was fixed gets a fresh review. Never throws; one comment at
  * most, naming everything that was skipped.
@@ -265,20 +316,22 @@ export async function reviewAtHandoff(i: ReviewHandoffInput): Promise<ReviewHand
       if (found?.open) { number = found.number; prUrl = found.url; }
     }
     let opened = false;
+    let byHook = false;
     if (!number) {
       const hook = i.runPrHook ? await i.runPrHook({
-        CREW_TICKET: i.ticket.issue_id, CREW_BRANCH: i.branch, CREW_BASE: i.base, CREW_TITLE: i.title, CREW_DRAFT: '1',
+        CREW_TICKET: i.ticket.issue_id, CREW_BRANCH: i.branch, CREW_BASE: i.base, CREW_TITLE: i.title, CREW_DRAFT: s.draft ? '1' : '0',
         CREW_TICKET_TAG: displayKey(i.ticket),
       }) : null;
       if (hook) {
+        byHook = true;
         if (hook.code !== 0) throw new Error(`\`hooks.pr\` exited ${hook.code}`);
         const ref = hook.output.split('\n').map((l) => l.trim()).filter(Boolean).pop();
         prUrl = prUrlFromRef(ref, host, i.remote);
         number = parsePullUrl(prUrl)?.number ?? (/^#?(\d+)$/.exec(ref ?? '') ? Number(/(\d+)/.exec(ref!)![1]) : null);
       } else {
         const r = await rest('POST', `${apiBase(host)}/repos/${i.remote}/pulls`, {
-          title: i.title, head: i.branch, base: i.base, draft: true,
-          body: `Opened by crew for ${displayKey(i.ticket)} so an automated reviewer can look at it before QA. It is closed after the release; the ticket is the record.`,
+          title: i.title, head: i.branch, base: i.base, draft: s.draft,
+          body: `${OPENED_BY_CREW}${displayKey(i.ticket)} so an automated reviewer can look at it before QA. It is closed after the release; the ticket is the record.`,
         });
         const b = r.body as { number?: number; html_url?: string } | null;
         if (r.status >= 300 || !b?.number) throw new Error(`the pull request was not opened (HTTP ${r.status}${messageOf(r.body)})`);
@@ -291,7 +344,15 @@ export async function reviewAtHandoff(i: ReviewHandoffInput): Promise<ReviewHand
       try { await i.writer.updateTicket(i.ticket.id, { [i.contract.columns.prUrl]: prUrl }); } catch (e) { notes.push(`pr_url was not recorded (${why(e)})`); }
     }
     if (opened) {
-      await i.writer.postEvent(i.ticket.id, `Opened draft pull request ${prUrl} for review before QA.`, i.seatId, REVIEW_OPENED_EVENT, { pr: prUrl, number });
+      await i.writer.postEvent(i.ticket.id, `Opened ${s.draft ? 'draft ' : ''}pull request ${prUrl} for review before QA.`, i.seatId, REVIEW_OPENED_EVENT, { pr: prUrl, number });
+    }
+    // A pull request crew just opened over the API already has the right state; any other may be a draft.
+    if (!s.draft && (!opened || byHook)) {
+      const events = i.writer.events?.bind(i.writer);
+      notes.push(...await readyCrewDraft({
+        rest, host, remote: i.remote, number, ticketId: i.ticket.id, openedByCrew: byHook,
+        ...(events ? { openedEvents: () => events(REVIEW_OPENED_EVENT) } : {}),
+      }));
     }
     if (s.reviewers.length) notes.push(...await requestReviewers(rest, host, i.remote, number, s.reviewers));
     await i.writer.postEvent(

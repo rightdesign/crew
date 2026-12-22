@@ -6,7 +6,7 @@ import type { RunnerEvent, Ticket } from '../src/tracker.ts';
 import type { RawPull } from '../src/pr-feedback.ts';
 import type { PrReviewSettings, Rest } from '../src/pr-review.ts';
 import {
-  REVIEW_APPROVED_EVENT, REVIEW_GATE_WAITING_EVENT, approvalOn, approvedVerifiedIds, gatedTicketIds, reviewGateApplies, sweepReviewGate,
+  REVIEW_APPROVED_EVENT, REVIEW_GATE_WAITING_EVENT, approvalOn, approvedVerifiedIds, gatedTicketIds, recordGatedHandoffs, reviewGateApplies, sweepReviewGate,
 } from '../src/review-gate.ts';
 
 const contract = DEFAULT_CONTRACT;
@@ -14,7 +14,7 @@ const forges: ForgesConfig = { 'github.com': { username: 'x', token: { source: '
 const env = { GATE_T: 'tok' };
 const SHA = 'abcdef1234567890';
 const settings = (o: Partial<PrReviewSettings> = {}): PrReviewSettings => ({
-  default: 'none', optInLabel: 'pr-review', optOutLabel: 'no-pr-review', reviewers: ['copilot'], waitMinutes: 10, ...o,
+  default: 'none', optInLabel: 'pr-review', optOutLabel: 'no-pr-review', reviewers: ['copilot'], draft: false, waitMinutes: 10, ...o,
 });
 const ticket = (extra: Record<string, unknown> = {}): Ticket => ({
   id: 't1', issue_id: 'ISSUE-7', title: 'x', status: contract.statuses.reviewing, project_id: 'p1', updated_at: 'u1',
@@ -99,6 +99,17 @@ test('sweep: first sight requests the review of the verified sha, and no approva
   assert.ok(h.calls.some((c) => c.includes('/pulls/9/copilot-code-review')));
 });
 
+test('sweep: a draft crew opened is marked ready before the gate requests the review (CREW-5040)', async () => {
+  const h = harness(pull([]));
+  const rest: Rest = async (m, url) => {
+    h.calls.push(`${m} ${url}`);
+    return { status: 200, body: m === 'GET' ? { draft: true, state: 'open', node_id: 'n', body: 'Opened by crew for ISSUE-7.' } : {} };
+  };
+  await sweepReviewGate({ ...h.input(ticket()), rest: () => rest });
+  const ready = h.calls.findIndex((c) => c.endsWith('/graphql'));
+  assert.ok(ready >= 0 && ready < h.calls.findIndex((c) => c.includes('copilot-code-review')));
+});
+
 test('sweep: an approval of the verified sha moves the ticket to verified and records it', async () => {
   const requested = [ev('t1', { sha: SHA, requested_at: '2026-12-19T03:00:00Z' })];
   const h = harness(pull([review('copilot-pull-request-reviewer', 'APPROVED', SHA)]), { requested });
@@ -131,3 +142,26 @@ test('sweep: a closed pull request is left alone', async () => {
   assert.equal(await sweepReviewGate(h.input(ticket())), 0);
   assert.deepEqual(h.updates, []);
 });
+
+// CREW-5040: `hooks.pr` writes its own body, so the record of the hand-off is what marks its draft as crew's.
+for (const [openedByHook, readied] of [[true, true], [undefined, false]] as const) {
+  test(`sweep: a draft ${openedByHook ? 'hooks.pr opened is marked ready' : 'a person opened is left alone'} after the gate hand-off (CREW-5040)`, async () => {
+    const h = harness(pull([]));
+    const events: RunnerEvent[] = [];
+    await recordGatedHandoffs(
+      [{ ticket: ticket(), pushedAs: 'b', head: SHA, prUrl: 'https://github.com/o/r/pull/9', ...(openedByHook ? { openedByHook } : {}) }],
+      { events: async () => [], postEvent: async (id, _b, _m, _t, extra) => { events.push(ev(id, extra ?? {})); } }, 'seat',
+    );
+    assert.equal(events.length, 1, 'the pull request is still recorded, so it is closed after the release');
+    const rest: Rest = async (m, url) => {
+      h.calls.push(`${m} ${url}`);
+      return { status: 200, body: m === 'GET' ? { draft: true, state: 'open', node_id: 'n', body: 'opened by hooks.pr' } : {} };
+    };
+    const input = h.input(ticket());
+    await sweepReviewGate({
+      ...input, rest: () => rest,
+      tracker: { ...input.tracker, events: async (type: string) => (type === 'review_pr_opened' ? events : []) },
+    });
+    assert.equal(h.calls.some((c) => c.endsWith('/graphql')), readied);
+  });
+}

@@ -188,7 +188,7 @@ Hooks (keys under `hooks`; no others are accepted):
 | `version` | Prints the current version on one line. |
 | `bump` | Applies `CREW_BUMP` (`major`, `minor`, `patch`) and prints the new version on one line. |
 | `deploy` | Ships the release. Only for `release.mode: local`. Runs in the release checkout after the version commit and tag are pushed to the base branch, with no extra variables. Its exit status is the release's result, so it must wait for the outcome and fail when the deployment fails. |
-| `pr` | Opens a pull request and prints its URL or number. Gets `CREW_TICKET` (the stable key), `CREW_TICKET_TAG` (the tag a person reads), `CREW_BRANCH`, `CREW_BASE`, `CREW_TITLE`. |
+| `pr` | Opens a pull request and prints its URL or number. Gets `CREW_TICKET` (the stable key), `CREW_TICKET_TAG` (the tag a person reads), `CREW_BRANCH`, `CREW_BASE`, `CREW_TITLE`, and `CREW_DRAFT` (`0` or `1`) when the route's `prReview` covers the ticket. |
 | `merged` | Exit 0 when this ticket's branch has landed on the base branch. Gets `CREW_TICKET`, `CREW_TICKET_TAG`, `CREW_BRANCH`, `CREW_BASE`. |
 | `released` | Prints what is live now, a version or commit sha, on one line. Prints nothing when it does not know. |
 

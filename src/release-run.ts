@@ -161,6 +161,8 @@ export interface ReleaseRunOptions {
    * merges on the forge. Absent or empty: nothing changes.
    */
   hybridReviewIds?: Set<string>;
+  /** CREW-5040: the review gate's tickets and `prReview.draft`, for the `CREW_DRAFT` their `hooks.pr` gets. */
+  gatedDraft?: { ids: ReadonlySet<string>; draft: boolean };
   /**
    * CREW-5005: ticket ids another living ship built. This ship neither pushes
    * them for review nor opens their pull request; it still records a merge.
@@ -697,6 +699,7 @@ async function reviewHandoff(
     cwd: o.cwd, repo: o.repo, contract: o.contract, emit: o.emit, dryRun: o.dryRun,
     columns: o.reviewColumns ?? { verifiedSha: false, prRef: false },
     ...(o.forge ? { forge: o.forge } : {}),
+    ...(o.gatedDraft ? { gatedDraft: o.gatedDraft } : {}),
     runPrHook: async (env) => {
       const r = await hook(o, 'pr', env);
       return r ? { code: r.code, output: r.output } : null;
