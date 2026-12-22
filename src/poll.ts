@@ -40,6 +40,7 @@ import { refreshRepoRows } from './repo-refresh.ts';
 import { diskFullStop } from './sandbox-hygiene.ts';
 import { signOutStops, ticketSeatStop } from './toolchain-attention.ts';
 import { openShipAttention, clearShipAttention, raiseShipAttention, listTruncatedItem, listTruncatedKey, recheckBaseStops, recheckEnvironmentStops, checkRepoDisks, repoStopFor } from './ship-attention.ts';
+import { checkPushAuth } from './push-auth-check.ts';
 import { branchRenderer, existingBranchForTicket, locateBranchForTicket, worktreeForTicket } from './ticket-branch.ts';
 import { clearStaleIdleSeats, liveRuns } from './live-runs.ts';
 import { writeFileSync } from 'node:fs';
@@ -378,6 +379,8 @@ export async function decideCycle(o: CycleOptions): Promise<CycleDecision> {
     emit.emit(`${what}: no longer missing from the scheduler PATH — stop cleared`, { step: 'select' });
   }
   await checkRepoDisks({ state, emit, route, ship });
+  // CREW-5015: a refused push is raised here, before selection, and clears itself once a push is accepted.
+  await checkPushAuth({ state, emit, route, ship });
   // EPIC-053 §4: below the workspace's crew floor nothing is picked; the
   // heartbeat and sweeps still run, and the item clears the cycle it is met.
   // CREW-3579: an app declaring an interface this crew cannot read, or not conforming to it, stops the same way.

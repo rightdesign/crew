@@ -1,3 +1,4 @@
+import { pushAuthAttention } from '../src/push-auth.ts';
 import { selfRepairItem } from '../src/self-repair.ts';
 import { connectIncompleteItem } from '../src/connect-attention.ts';
 import { test } from 'node:test';
@@ -99,6 +100,7 @@ function allItems(): sa.ShipAttentionItem[] {
     prFeedbackUnreadableItem('w/p', 'github.com', 'o/app', 'refused (401)', NOW),
     replyFailedItem('w/p', 'o/app', 'refused (403)', NOW),
     questionItem('w/p', 'o/app', 'CREW-1', 'https://github.com/o/app/pull/1#discussion_r2', false, 'item-1', NOW),
+    (pushAuthAttention('app', { state: 'failed', detail: 'x', hint: 'h', cause: 'ssh_key_missing', host: 'example.com' }, NOW) as { raise: sa.ShipAttentionItem }).raise,
     ff.unplaceableItem('w/p', { noRepo: ['CREW-1'], unknownRepo: [], notServed: [] }, NOW)!,
   ];
 }

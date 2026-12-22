@@ -25,7 +25,8 @@ test('success is ok, and the probe runs non-interactively', () => {
   const r = probePushAuth({ dir: '/x', remote: 'origin', remoteUrl: 'https://h/a.git' }, (_c, a, env) => { seen = env; args = a; });
   assert.equal(r.state, 'ok');
   assert.equal(seen.GIT_TERMINAL_PROMPT, '0');
-  assert.deepEqual(args.slice(0, 3), ['push', '--dry-run', 'origin']);
+  // --no-verify: the hourly probe must not run the repository's pre-push hook (CREW-5015).
+  assert.deepEqual(args.slice(0, 4), ['push', '--dry-run', '--no-verify', 'origin']);
 });
 
 test('--offline makes no git call and is labeled', () => {

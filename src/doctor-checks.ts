@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { hostOfRemote } from './forges.ts';
+import { isPushRefusal } from './push-auth.ts';
+import type { PushCause } from './remedy.ts';
 
 /**
  * Preflight checks `crew doctor` adds for first-run setup (CREW-2239): can the
@@ -9,7 +11,7 @@ import { hostOfRemote } from './forges.ts';
 
 export type PushAuthResult =
   | { state: 'ok' }
-  | { state: 'failed'; detail: string; hint: string }
+  | { state: 'failed'; detail: string; hint: string; cause?: PushCause; host?: string }
   | { state: 'skipped'; detail: string };
 
 /** Runs git with the given args, returning stderr+stdout on failure by throwing. */
@@ -33,8 +35,24 @@ export function pushAuthHint(remoteUrl: string): string {
 }
 
 /**
+ * The SSH command git itself would use in this checkout, so the probe
+ * authenticates as a real push does: `GIT_SSH_COMMAND`, else
+ * `core.sshCommand`, else `GIT_SSH` (a program path), else `ssh`. Setting
+ * `GIT_SSH_COMMAND` for `BatchMode` overrides all the others.
+ */
+function sshCommandFor(dir: string, env: NodeJS.ProcessEnv): string {
+  if (env.GIT_SSH_COMMAND) return env.GIT_SSH_COMMAND;
+  try {
+    const configured = execFileSync('git', ['config', '--get', 'core.sshCommand'], { cwd: dir, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 30_000 }).trim();
+    if (configured) return configured;
+  } catch { /* unset: git exits 1 */ }
+  return env.GIT_SSH ? `'${env.GIT_SSH.replaceAll("'", "'\\''")}'` : 'ssh';
+}
+
+/**
  * `git push --dry-run <remote> HEAD:refs/heads/<probe>`, non-interactive.
- * A dry run contacts the remote and authenticates but writes nothing.
+ * A dry run contacts the remote and authenticates but writes nothing, and
+ * `--no-verify` keeps it from running the repository's `pre-push` hook.
  * `offline` skips the network call and says so.
  */
 export function probePushAuth(
@@ -44,35 +62,41 @@ export function probePushAuth(
 ): PushAuthResult {
   if (o.offline) return { state: 'skipped', detail: 'skipped (--offline)' };
   if (!o.remoteUrl) return { state: 'skipped', detail: `no remote "${o.remote}" configured` };
-  const env = { ...baseEnv, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: `${baseEnv.GIT_SSH_COMMAND ?? 'ssh'} -o BatchMode=yes` };
+  const env = { ...baseEnv, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', GIT_SSH_COMMAND: `${sshCommandFor(o.dir, baseEnv)} -o BatchMode=yes` };
   try {
-    run(o.dir, ['push', '--dry-run', o.remote, `HEAD:refs/heads/${PROBE_BRANCH}`], env);
+    run(o.dir, ['push', '--dry-run', '--no-verify', o.remote, `HEAD:refs/heads/${PROBE_BRANCH}`], env);
     return { state: 'ok' };
   } catch (e) {
     const err = e as { stderr?: Buffer | string; message: string };
-    const raw = (err.stderr ? String(err.stderr) : err.message).trim().split('\n').filter(Boolean).slice(-2).join(' / ');
+    // Classify from all of it: git puts an SSH refusal above the lines `detail` keeps.
+    const full = (err.stderr ? String(err.stderr) : err.message).trim();
+    const raw = full.split('\n').filter(Boolean).slice(-2).join(' / ');
     const detail = raw || 'push dry-run failed';
     const f = o.forge;
+    const host = f?.host ?? hostOfRemote(o.remoteUrl) ?? undefined;
+    // A cause is named only for a refusal: a network failure says nothing about credentials.
+    const failed = (cause: PushCause, d: string, hint: string): PushAuthResult =>
+      ({ state: 'failed', detail: d, hint, ...(isPushRefusal(full) ? { cause, ...(host ? { host } : {}) } : {}) });
+    const sshRefused = /Permission denied \(publickey|Host key verification failed/i.test(full);
     // CREW-2798: name the forge host even with no forge block, since a GitLab row is not github.com.
-    if (!f) return { state: 'failed', detail: hostOfRemote(o.remoteUrl) ? `${hostOfRemote(o.remoteUrl)}: ${detail}` : detail, hint: pushAuthHint(o.remoteUrl) };
+    if (!f || sshRefused) {
+      return failed(
+        sshRefused || isSshRemote(o.remoteUrl) ? 'ssh_key_missing' : 'https_credential_missing',
+        host ? `${host}: ${detail}` : detail, pushAuthHint(o.remoteUrl),
+      );
+    }
     if (!f.hasToken) {
-      return {
-        state: 'failed', detail: `no token for forge ${f.host}: ${detail}`,
-        hint: `set one with \`crew forge set ${f.host}\` (forges.${f.host} in crew.yaml)`,
-      };
+      return failed('forge_token_missing', `no token for forge ${f.host}: ${detail}`,
+        `set one with \`crew forge set ${f.host}\` (forges.${f.host} in crew.yaml)`);
     }
     // A token is configured. If a read still works, the token is read-only (CREW-2783).
     try {
       run(o.dir, ['ls-remote', '--exit-code', o.remote, 'HEAD'], env);
-      return {
-        state: 'failed', detail: `the token for forge ${f.host} is read-only (fetch works, push refused): ${detail}`,
-        hint: `replace it with one that can write contents: \`crew forge rotate ${f.host}\``,
-      };
+      return failed('forge_token_read_only', `the token for forge ${f.host} is read-only (fetch works, push refused): ${detail}`,
+        `replace it with one that can write contents: \`crew forge rotate ${f.host}\``);
     } catch {
-      return {
-        state: 'failed', detail: `the token for forge ${f.host} was refused: ${detail}`,
-        hint: `check that it is current and has access to this repository: \`crew forge rotate ${f.host}\``,
-      };
+      return failed('forge_token_refused', `the token for forge ${f.host} was refused: ${detail}`,
+        `check that it is current and has access to this repository: \`crew forge rotate ${f.host}\``);
     }
   }
 }

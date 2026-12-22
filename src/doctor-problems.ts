@@ -67,7 +67,7 @@ export function repoFindings(o: {
   rowDifferences?: RepoRowDifference[];
   /** CREW-4963: keys the contract uses that need a newer `minCrewVersion` than it declares. */
   minVersionGap?: MinVersionGap;
-  base: { message: string; failed: boolean; skipRest: boolean };
+  base: { message: string; failed: boolean; skipRest: boolean; remedy?: Remedy };
   hooks: Partial<Record<(typeof HOOK_NAMES)[number], string | undefined>>;
   onPath: (command: string) => boolean;
   /** Sandbox ship (CREW-3007): hooks run in the image, so these gaps replace the host PATH check. */
@@ -105,7 +105,7 @@ export function repoFindings(o: {
   passed++;
   if (o.base.failed) {
     const unsafe = splitUnsafeBase(o.base.message);
-    problems.push({ severity: 'blocker', kind: 'base_unsafe', ...at, message: `${o.repo}: ${unsafe.message}`, remedy: none(unsafe.hint), blocks: repoStopped });
+    problems.push({ severity: 'blocker', kind: 'base_unsafe', ...at, message: `${o.repo}: ${unsafe.message}`, remedy: o.base.remedy ? { ...o.base.remedy, ...at } : none(unsafe.hint), blocks: repoStopped });
   } else if (o.base.message) passed++;
   for (const g of o.sandboxGaps ?? []) {
     problems.push({ severity: 'attention', kind: 'hook_missing', ...at, hook: g.hook as (typeof HOOK_NAMES)[number], command: g.command, message: g.message, remedy: none(g.remedy), blocks: hookBlocks(g.hook, o.route, o.repo) });

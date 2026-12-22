@@ -10,7 +10,8 @@
  */
 
 import { hookMissingItem, releaseMergeFailedItem, deployGuardedItem, ciRunFailedItem } from './ship-attention.ts';
-import { baseAttention, baseStaleKey, type ShipAttentionItem } from './ship-attention.ts';
+import { isPushRefusal, pushAuthKey } from './push-auth.ts';
+import { baseAttention, baseStaleKey, baseUnsafeKey, type ShipAttentionItem } from './ship-attention.ts';
 import { describeCiFailure, type CiProvider, type CiQuery, type CiRunFailure } from './ci-provider.ts';
 import { readFileSync, writeFileSync, existsSync, copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -289,6 +290,8 @@ export interface ReleaseOutcome {
   stopped?: string;
   /** Set where the stop is the ship's by construction, in words for a `release_stopped` item (CREW-4037). */
   shipStop?: string;
+  /** CREW-5015: the attention item behind `shipStop`, when it is one. */
+  causedBy?: string;
   /**
    * Verified branches that would not merge. Empty on almost every cycle.
    *
@@ -1160,10 +1163,12 @@ function refreshBase(o: ReleaseRunOptions): { ok: true; stale?: true } | { ok: f
   // site wants around it.
   const r = refreshBaseBranch(o.cwd, o.repo.branch.remote, o.repo.branch.base, o.dryRun);
   if (o.repoName && !o.dryRun) {
-    const att = baseAttention(o.repoName, r, o.repo.branch.remote, o.repo.branch.base);
-    // `base_unsafe` stays `crew sync`'s to write: this phase stops itself on one.
-    if (r.action === 'stale' && att && 'raise' in att) void o.attention?.raise(att.raise);
-    if (r.action === 'level' || r.action === 'fast-forwarded') o.attention?.clear(baseStaleKey(o.repoName));
+    const att = baseAttention(o.repoName, r, o.repo.branch.remote, o.repo.branch.base, undefined, o.cwd);
+    if (att && 'raise' in att) void o.attention?.raise(att.raise);
+    if (r.action === 'level' || r.action === 'fast-forwarded') {
+      o.attention?.clear(baseStaleKey(o.repoName));
+      o.attention?.clear(baseUnsafeKey(o.repoName));
+    }
   }
   switch (r.action) {
     // "Nothing to take, carry on": not on the base, no remote configured,
@@ -1507,7 +1512,7 @@ async function runReleaseCycle(
     // Deliberately not `--force`-able: `crew deploy` exists to retry a deploy
     // that failed, not to release over another ship's work.
     o.emit.error(scoped(`refusing to release — ${fresh.why}; a person has to reconcile the two`));
-    return { merged: [], conflicts: [], deployed: false, stopped: fresh.why, shipStop: fresh.why, decision };
+    return { merged: [], conflicts: [], deployed: false, stopped: fresh.why, shipStop: fresh.why, ...(o.repoName ? { causedBy: baseUnsafeKey(o.repoName) } : {}), decision };
   }
 
   if (decision.block) {
@@ -2494,6 +2499,7 @@ async function mergeAndReleaseBody(
           merged, conflicts, unbuildable, version, deployed: false, integrated: false, decision,
           stopped: 'base branch push failed',
           shipStop: `could not push ${o.repo.branch.base} to ${o.repo.branch.remote}: ${(e as GitError).message}`,
+          ...(o.repoName && isPushRefusal((e as GitError).message) ? { causedBy: pushAuthKey(o.repoName) } : {}),
         };
       }
     }

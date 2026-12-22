@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import type { Remedy } from './remedy.ts';
 
 /**
  * The base-branch part of `crew doctor`'s per-repo report (CREW-1796).
@@ -13,8 +14,8 @@ import { existsSync } from 'node:fs';
 export function doctorBaseReport(
   r: { dir: string },
   base: string,
-  health: (r: never) => { action: string; unsafe: boolean; detail: string },
-): { text: string; message: string; failed: boolean; skipRest: boolean } {
+  health: (r: never) => { action: string; unsafe: boolean; detail: string; remedy?: Remedy },
+): { text: string; message: string; failed: boolean; skipRest: boolean; remedy?: Remedy } {
   const pad = '                   ';
   if (!existsSync(r.dir)) {
     return {
@@ -32,6 +33,7 @@ export function doctorBaseReport(
       message: `base ${base}: ${bh.detail}`,
       failed: bh.unsafe,
       skipRest: false,
+      ...(bh.remedy ? { remedy: bh.remedy } : {}),
     };
   } catch (e) {
     return {

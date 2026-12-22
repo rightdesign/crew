@@ -26,7 +26,7 @@ import { baseBranchUnsafe, describeUnsafeBase, refreshBaseBranch, type BaseRefre
 import { loadRepoConfig, loadRepoConfigTolerant, resolveRepoConfig, NEWER_CONTRACT_PHRASE, UPDATE_CREW_PHRASE, newerContractSummary, type NewerContractNote } from './repo-config.ts';
 import { mapFilePath } from './repo-map.ts';
 
-export type ShipAttentionKind = 'role_parked' | 'hook_missing' | 'release_stale' | 'docker_missing' | 'base_unsafe' | 'base_stale' | 'stalled' | 'disk_low' | 'worktree_held' | 'crew_outdated' | 'tracker_unreachable' | 'seat_forbidden' | 'agent_log_refused' | 'periscope_idle' | 'seat_key_unreadable' | 'workspace_auth' | 'workspace_allowance' | 'repo_unservable' | 'sandbox_cache' | 'sandbox_build_failed' | 'repo_contract_refused' | 'repo_contract_newer' | 'tunnel_rejected' | 'relay_control_unsupported' | 'release_merge_failed' | 'deploy_guarded' | 'toolchain_signed_out' | 'seat_cannot_write' | 'noop_runs' | 'sandbox_leak' | 'disk_pressure' | 'disk_full' | 'daemon_start_failed' | 'repo_platform_unreleasable' | 'list_truncated' | 'seat_missing' | 'ci_run_failed' | 'tracker_interface' | 'release_lock_missing' | 'run_failed' | 'release_stopped' | 'release_setup_failing' | 'checkout_failed' | 'route_stopped' | 'tickets_unplaceable' | 'self_repair_failed' | 'connect_incomplete' | 'pr_feedback_unreadable' | 'pr_feedback_reply_failed' | 'pr_feedback_question';
+export type ShipAttentionKind = 'role_parked' | 'hook_missing' | 'release_stale' | 'docker_missing' | 'base_unsafe' | 'base_stale' | 'stalled' | 'disk_low' | 'worktree_held' | 'crew_outdated' | 'tracker_unreachable' | 'seat_forbidden' | 'agent_log_refused' | 'periscope_idle' | 'seat_key_unreadable' | 'workspace_auth' | 'workspace_allowance' | 'repo_unservable' | 'sandbox_cache' | 'sandbox_build_failed' | 'repo_contract_refused' | 'repo_contract_newer' | 'tunnel_rejected' | 'relay_control_unsupported' | 'release_merge_failed' | 'deploy_guarded' | 'toolchain_signed_out' | 'seat_cannot_write' | 'noop_runs' | 'sandbox_leak' | 'disk_pressure' | 'disk_full' | 'daemon_start_failed' | 'repo_platform_unreleasable' | 'list_truncated' | 'seat_missing' | 'ci_run_failed' | 'tracker_interface' | 'release_lock_missing' | 'run_failed' | 'release_stopped' | 'release_setup_failing' | 'checkout_failed' | 'route_stopped' | 'tickets_unplaceable' | 'self_repair_failed' | 'connect_incomplete' | 'pr_feedback_unreadable' | 'pr_feedback_reply_failed' | 'pr_feedback_question' | 'push_auth';
 
 export interface ShipAttentionItem {
   kind: ShipAttentionKind;
@@ -38,6 +38,8 @@ export interface ShipAttentionItem {
   remedy: Remedy;
   /** What is stopped while the item is open; absent when nothing is. */
   blocks?: Blocks;
+  /** CREW-5015: the key of the open item that causes this one, when known. */
+  causedBy?: string;
   /** ISO time the condition was first raised; kept across re-raises of the same key. */
   since: string;
   /** Present on `sandbox_cache` items (CREW-2961): when the refresh last failed, which moves on every failing pass while `since` stays. */
@@ -266,6 +268,8 @@ export const baseStaleKey = (repo: string): string => `base_stale:${repo}`;
  */
 export function baseAttention(
   repo: string, outcome: BaseRefreshOutcome, remote: string, base: string, nowIso = new Date().toISOString(),
+  /** The checkout judged; with it, a diverged or ahead base gets a remedy a client can run. */
+  dir?: string,
 ): { raise: ShipAttentionItem; clear?: string[] } | { clear: string[] } | null {
   if (outcome.action === 'stale') {
     // Leaves any `base_unsafe` item alone: this check could not judge it.
@@ -284,7 +288,16 @@ export function baseAttention(
       raise: {
         kind: 'base_unsafe', key: baseUnsafeKey(repo), since: nowIso,
         message: `${repo}: no worktree can be cut until the primary checkout's ${base} is reconciled — ${unsafe.message}. Resumes automatically once it is level with ${remote}/${base}`,
-        remedy: { action: 'none', repo, ...(unsafe.hint ? { detail: unsafe.hint } : {}) },
+        remedy: {
+          ...(dir && outcome.action !== 'ff-failed'
+            ? {
+              action: 'reconcile_base' as const, dir, base, remote, ahead: outcome.ahead,
+              behind: outcome.action === 'diverged' ? outcome.behind : 0, commits: outcome.commits ?? [],
+              command: ['crew', 'reconcile', dir],
+            }
+            : { action: 'none' as const }),
+          repo, ...(unsafe.hint ? { detail: unsafe.hint } : {}),
+        },
         blocks: { scope: 'route', repo },
       },
     };
@@ -535,6 +548,7 @@ export function repoStopFor(items: ShipAttentionItem[], route: Route): (t: { rep
   for (const i of items) {
     let repo: string | null = null;
     if (i.kind === 'base_unsafe') repo = i.key.slice('base_unsafe:'.length);
+    else if (i.kind === 'push_auth') repo = i.key.slice('push_auth:'.length);
     else if (i.kind === 'disk_low') repo = i.key.slice('disk_low:'.length);
     else if (i.kind === 'hook_missing') {
       const h = parseHookMissing(i.key, route.route);
@@ -623,6 +637,11 @@ export function recheckBaseStops(state: State, route: Route): string[] {
       clearShipAttention(state, item.key);
       // Only a lifted stop is returned: a stale base never stopped a lane.
       if (item.kind === 'base_unsafe') cleared.push(target.name);
+    } else if (item.kind === 'base_unsafe' && baseBranchUnsafe(outcome)) {
+      // Still unsafe: keep the counts and commits current.
+      const att = baseAttention(target.name, outcome, cfg.branch.remote, cfg.branch.base, undefined, target.dir);
+      const store = state.shipAttention();
+      if (att && 'raise' in att) store.persist(upsert(store.previous(), att.raise));
     }
   }
   return cleared;

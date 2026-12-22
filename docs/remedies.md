@@ -5,7 +5,9 @@
 ## `remedy`
 
 ```ts
-remedy: { action: RemedyAction; route?: string; repo?: string; role?: string; tool?: string; toolchain?: string; detail?: string; crewUpdate?: 'required' | 'possible' }
+remedy: { action: RemedyAction; route?: string; repo?: string; role?: string; tool?: string; toolchain?: string; detail?: string; crewUpdate?: 'required' | 'possible';
+          command?: string[]; dir?: string; base?: string; remote?: string; ahead?: number; behind?: number; commits?: { sha: string; subject: string }[];
+          cause?: PushCause; host?: string }
 ```
 
 | Action | Meaning |
@@ -17,11 +19,22 @@ remedy: { action: RemedyAction; route?: string; repo?: string; role?: string; to
 | `vendor_login` | `toolchain` is signed out. |
 | `install_scheduler` | The scheduler job is missing, not running or out of date. |
 | `needs_admin` | Someone with more rights has to act. `detail` says what, in words that can be passed on. |
+| `reconcile_base` | The base in the checkout `dir` has commits the remote lacks. Run `command` (`crew reconcile DIR`): it keeps them on a new `reconciled/` branch and makes `base` level with `remote`. It refuses, changing nothing, when the checkout is on another branch or has uncommitted changes to tracked files. `ahead`, `behind` and `commits` (at most five) describe it. |
+| `load_ssh_key` | `host` accepts no SSH key this machine offers (`cause: ssh_key_missing`). |
+| `git_sign_in` | git has no HTTPS credential `host` accepts (`cause: https_credential_missing`). |
+| `set_forge_token` | `host` has no forge token (`cause: forge_token_missing`). `command` is `crew forge set HOST`. |
+| `rotate_forge_token` | The forge token is read-only or refused (`cause: forge_token_read_only` or `forge_token_refused`). `command` is `crew forge rotate HOST`. |
 | `none` | It clears by itself, or nothing can be done from here. |
 
 The list is closed, but a later crew may add to it: **a client that meets an action it does not know ignores it, shows the message and offers nothing.**
 
 `detail` is meant to be shown by a client only on `needs_admin`. On every other action it is the terminal user's hint, which may name a command. A `needs_admin` detail names no `crew` command.
+
+`command` is the crew command that resolves the item, as arguments. A client runs it rather than composing git commands.
+
+## `causedBy`
+
+An item may carry `causedBy`, the `key` of another open item that is behind it: a `release_stopped` item names the `base_unsafe` or `push_auth` item of its repository. Absent when the cause is not known.
 
 ## `crewUpdate`
 
@@ -56,7 +69,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | --- | --- | --- |
 | `agent_log_refused` | `sign_in` on a 401; `needs_admin` on a 403; else `none` | |
 | `base_stale` | `none` | |
-| `base_unsafe` | `none` | `route` (repo) |
+| `base_unsafe` | `reconcile_base` when diverged or ahead; `none` when it cannot fast-forward | `route` (repo) |
 | `checkout_failed` | from the cause (see below) | `route` (repo) |
 | `ci_run_failed` | `none` | `release` while the version is not live |
 | `connect_incomplete` | per step: `needs_admin` for a refused write, a missing table or column, or missing agent rows; `pick_seat` when a person has to choose a row; `sign_in` on a 401 or with no operator; `reconnect` when running connect again can complete it; else `none` | `route`, `seat` or `release` when the missing piece stops it, else nothing |
@@ -75,6 +88,7 @@ An item stored by an older crew (on this ship or on another ship's row) reads `r
 | `pr_feedback_reply_failed` | `none`; `detail` names the repository whose pull requests the credential must be able to comment on | |
 | `pr_feedback_question` | `none`; `detail` links the question on the pull request to answer | |
 | `relay_control_unsupported` | `needs_admin` | |
+| `push_auth` | `load_ssh_key`, `git_sign_in`, `set_forge_token` or `rotate_forge_token`, by `cause` | `route` (repo) |
 | `release_lock_missing` | `needs_admin` when the write is forbidden, else `reconnect` | `release` |
 | `release_merge_failed` | `none` | `release` |
 | `release_setup_failing` | `none`; `detail` says releasing resumes by itself | `release` (repo) |
@@ -120,6 +134,7 @@ A failed seat run or release is either the ship's fault, which raises an item, o
 
 A network error or a 5xx raises nothing here (`tracker_unreachable` covers an outage). In the output of a release hook only the first three count, because everything else it prints is the ticket's own code. Lines that only quote such a fault (test report lines, indented dumps and diffs, quoted strings) do not count either. An unrecognized failure stays on the ticket for a seat run, and raises an item when it escapes the release phase or a route's cycle, since no ticket owns it.
 
+- `push_auth` is one per repository. The poll probes each checkout's push hourly, and every five minutes while the item is open; `crew doctor` (not `--json`) probes too. A failure that is not a refusal, such as no network, neither raises nor clears it.
 - `connect_incomplete` is one per route and step. It clears when a later `crew connect` completes the step, or when a cycle sees the row, seat or link in place.
 - `run_failed` clears when a run of that seat gets through.
 - `release_stopped` clears when a release of the repository gets past the stop or nothing is waiting for one. It covers a release sandbox that cannot start, a contract that cannot be read from the mirror, a `pipeline` release with nothing to read, a primary checkout that blocks a release for two cycles or more, a release checkout that cannot be cut, a refused push, and a release hook this ship cannot run. A hook that exits 127 raises `hook_missing` alone, not both.
@@ -137,7 +152,7 @@ Conditions that do not stop a seat or a release (sweeps, heartbeats, comments an
 
 | Kind | Action | Blocks |
 | --- | --- | --- |
-| `base_unsafe` | `none` | `route` (repo) |
+| `base_unsafe` | `reconcile_base` when diverged or ahead, else `none` | `route` (repo) |
 | `connect_snapshot_stale` | `reconnect` | |
 | `daemon_not_installed` | `install_scheduler` | `ship` |
 | `daemon_not_running` | `install_scheduler` | `ship` |

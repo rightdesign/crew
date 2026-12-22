@@ -158,6 +158,8 @@ export interface ReleaseStopInput {
   stopped?: string;
   /** Set by the release run where the stop is the ship's by construction. */
   shipStop?: string;
+  /** The key of the attention item behind the stop, when the run knows it. */
+  causedBy?: string;
   hookFailure?: { hook: string; tail: string };
   /** Hooks that raised their own `hook_missing` item in this run, which already says the release is stopped. */
   missingHooks?: string[];
@@ -177,7 +179,8 @@ export function releaseStopVerdict(
     const { message, hint } = splitUnsafeBase(o.shipStop);
     const f = classifyFailure('release', message, where);
     const remedy: Remedy = f.fault === 'ship' ? f.remedy : { action: 'none', ...where };
-    return { raise: releaseStoppedItem(where.route, where.repo, message, hint ? { ...remedy, detail: hint } : remedy) };
+    const item = releaseStoppedItem(where.route, where.repo, message, hint ? { ...remedy, detail: hint } : remedy);
+    return { raise: o.causedBy ? { ...item, causedBy: o.causedBy } : item };
   }
   if (o.hookFailure && !o.missingHooks?.includes(o.hookFailure.hook)) {
     const f = classifyFailure('hook', o.hookFailure.tail, where);

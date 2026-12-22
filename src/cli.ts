@@ -7,7 +7,7 @@
  * until an operator arms it deliberately.
  */
 
-import { splitHint, withHint, type Remedy } from './remedy.ts';
+import { splitHint, withHint, withTerminalHint, type Remedy } from './remedy.ts';
 import { doctorBaseReport } from './doctor-repo.ts';
 import { openDoctorTracker, trackerUnreachable } from './doctor-tracker.ts';
 import { ciProviderFor, ciRemoteOf, isQueryableCiProvider, describeCiFailure } from './ci-provider.ts';
@@ -208,7 +208,7 @@ import { DoctorReport, renderDoctor, fixPhaseNothingToOffer } from './doctor-rep
 import {
   resolve as gitResolve, worktrees, git, gitOk, probeGit, syncState, fastForward, fetchRemote, branchForIssue, worktreeForNumber,
   remoteConfigured, remoteBranchExists, deleteRemoteBranch, findCarryingCommit, isAncestor, firstReleaseTagContaining,
-  ensureRepoCheckout, acquireCheckoutLock, originUrlOf, setCloneRecorder, setForgeTokenHosts, status as gitWorkingTreeStatus, pushBranchUpstream, headSha, GitError, refreshBaseBranch, fetchRemotesParallel, fetchKey, baseBranchUnsafe, describeUnsafeBase, type SyncState,
+  ensureRepoCheckout, acquireCheckoutLock, originUrlOf, setCloneRecorder, setForgeTokenHosts, status as gitWorkingTreeStatus, pushBranchUpstream, headSha, GitError, refreshBaseBranch, fetchRemotesParallel, fetchKey, baseBranchUnsafe, describeUnsafeBase, reconcileBase, type SyncState,
   currentBranch,
 } from './git.ts';
 import { planWorktreeSweep, applyWorktreeSweep, planRemoteBranchCleanup, applyRemoteBranchCleanup, planLocalBranchCleanup, applyLocalBranchCleanup, sweepCandidatesExist, worktreeTicketNumbers, draftWorktrees, orphanedWorktreeDirs, warnOrphanedWorktreeDirs, remoteBranchTicketNumbers, localBranchTicketNumbers } from './worktree-sweep.ts';
@@ -253,7 +253,9 @@ import { describeCause, TRACKER_OUTAGE_KEY } from './outage.ts';
 import { contractFixers } from './contract-refusal.ts';
 import { classifyFailure, releaseStoppedKey, releaseStoppedItem, releaseStopVerdict, routeStoppedKey, routeStoppedItem, routeStopFor, unplaceableKey, unplaceableItem, releaseSetupFailingKey, releaseSetupFailingItem } from './failure-fault.ts';
 import { settleBackoff, standingDown } from './release-backoff.ts';
-import { reconcileHeldWorktrees, openShipAttention, raiseShipAttention, clearShipAttention, clearShipAttentionKind, hookCommand, baseAttention, seatKeyUnreadableItem, seatKeyUnreadableKey, repoContractRefusedItem, repoContractRefusedKey, repoContractNewerItem, repoContractNewerKey, repoPlatformUnreleasableItem, repoPlatformUnreleasableKey, releaseLockMissingItem, releaseLockMissingKey, staleReleaseLockKeys, dockerDaemonItem, DOCKER_DAEMON_KEY, DOCKER_REMEDY, hookMissingItem, dockerPathItem, sandboxCacheItem, trackerOutageItem, normalizeItem, seatBlocks } from './ship-attention.ts';
+import { reconcileHeldWorktrees, openShipAttention, raiseShipAttention, clearShipAttention, clearShipAttentionKind, hookCommand, baseAttention, seatKeyUnreadableItem, seatKeyUnreadableKey, repoContractRefusedItem, repoContractRefusedKey, repoContractNewerItem, repoContractNewerKey, repoPlatformUnreleasableItem, repoPlatformUnreleasableKey, releaseLockMissingItem, releaseLockMissingKey, staleReleaseLockKeys, dockerDaemonItem, DOCKER_DAEMON_KEY, DOCKER_REMEDY, hookMissingItem, dockerPathItem, sandboxCacheItem, trackerOutageItem, normalizeItem, seatBlocks, baseUnsafeKey, baseStaleKey } from './ship-attention.ts';
+import { pushAuthKey, pushAuthAttention } from './push-auth.ts';
+import { checkPushAuth } from './push-auth-check.ts';
 import {
   runDaemonLoop, runFleetPass, makeStaleChecker, SpawnBreaker,
   reloadSentinelFor, readReloadRequestedAt, noteDaemonStarted, readDaemonStarted, configChangedAfter,
@@ -573,6 +575,7 @@ function usage(problem?: string, requested = false): never {
                                  write a parked ticket's question as a record with 2-4 proposed answers (none for a free-form question); a no-op when the app maps no questions part
   crew footprint [route] NNN [path...]   record the files a ticket will change (once), then print PROCEED or YIELD against active work
   crew sandbox cache [--refresh|--prune|--reset] [--json]   list the sandbox cache volume's mirrors; --refresh runs the daemon's cache pass once (creates missing mirrors), --prune drops unserved repositories, --reset recreates the volume
+  crew reconcile DIR             level a diverged base with the remote, keeping local commits on a new branch
   crew sync [route]              fast-forward the checkout and its worktrees from the remote (no route: every enabled one)
   crew pause|resume [route] [R|release]  pause everything, one role, or releases only (merge/deploy/release; passengers keeps running).
                                  resume with no argument clears only the whole-crew pause; a role or release pause needs its own resume
@@ -681,7 +684,7 @@ const KNOWN_COMMANDS = new Set([
   'passenger-sync-daemon', 'periscope-proxy', 'intel', 'agents', 'connect', 'credential', 'provision', 'pool-member', 'deprovision', 'forge', 'daemon', 'deploy', 'disconnect', 'doctor', 'drop', 'inbox',
   'install', 'log', 'logbook', 'merge', 'passengers', 'pause', 'periscope', 'poll', 'ports', 'projects', 'reap', 'release', 'routes',
   'reload', 'repos', 'resume', 'rotate-passenger-url', 'run', 'sample-ticket', 'sandbox', 'selftest', 'shell-init', 'ship', 'skills', 'status', 'style-guide',
-  'sync', 'toolchains', 'unassign', 'footprint', 'ask', 'uninstall', 'watch', 'whoami', 'worktree',
+  'reconcile', 'sync', 'toolchains', 'unassign', 'footprint', 'ask', 'uninstall', 'watch', 'whoami', 'worktree',
 ]);
 if (!KNOWN_COMMANDS.has(command)) usage(`unknown command "${command}"`);
 // CREW-3446: `crew <command> --help` is a usage request, answered before the command
@@ -780,7 +783,7 @@ function daemonConfigPaths(c: { configFile: string; ship: { stateDir: string }; 
  * break the one legitimate `crew` call a session is actually supposed to
  * make.
  */
-const STATE_WRITING_COMMANDS = new Set(['connect', 'provision', 'pool-member', 'deprovision', 'disconnect', 'install', 'uninstall', 'reload', 'release', 'merge', 'deploy']);
+const STATE_WRITING_COMMANDS = new Set(['reconcile', 'connect', 'provision', 'pool-member', 'deprovision', 'disconnect', 'install', 'uninstall', 'reload', 'release', 'merge', 'deploy']);
 const STATE_WRITING_SUBCOMMANDS: Partial<Record<string, Set<string>>> = {
   agents: new Set(['sync']),
   skills: new Set(['sync']),
@@ -1067,6 +1070,8 @@ const named = typedRoute(worktreeArgs
 const fleetWide = command === 'inbox' || command === 'connect' || command === 'disconnect' || command === 'deprovision' || command === 'agents' || command === 'skills' || command === 'logbook' || command === 'repos' || command === 'ship' || command === 'projects' || command === 'routes' || command === 'periscope' || command === 'whoami' || command === 'sandbox' || releaseFleetWide ||
   // CREW-4266: `style-guide REPO` names a repository, not a route.
   command === 'style-guide' ||
+  // CREW-5015: `reconcile DIR` names a checkout, not a route.
+  command === 'reconcile' ||
   // CREW-4040: a toolchain is the ship's, so neither command needs a route named.
   command === 'toolchains' || (command === 'selftest' && value('toolchain') !== undefined && !named && cfg.routes.length > 1) ||
   // CREW-3875: the scheduler units are per ship and name no route, so a route given is ignored.
@@ -2107,7 +2112,10 @@ function baseHealth(
     : undefined;
   const out = refreshBaseBranch(r.dir, remote, base, true, fetch);
   const unsafe = baseBranchUnsafe(out);
-  return { action: out.action, unsafe, detail: unsafe ? describeUnsafeBase(out, remote, base) : out.detail };
+  // CREW-5015: the same remedy the `base_unsafe` item carries.
+  const att = unsafe ? baseAttention(basename(r.dir), out, remote, base, undefined, r.dir) : null;
+  const remedy = att && 'raise' in att && att.raise.remedy.action === 'reconcile_base' ? att.raise.remedy : undefined;
+  return { action: out.action, unsafe, detail: unsafe ? describeUnsafeBase(out, remote, base) : out.detail, ...(remedy ? { remedy } : {}) };
 }
 
 /**
@@ -3151,7 +3159,13 @@ async function releasePhase(
       },
     });
     primaryRebuild = outcome.primaryRebuild;
-    const verdict = releaseStopVerdict({ ...outcome, missingHooks }, { route: c.route, repo: target.name });
+    // CREW-5015: a cause is named only while its item is open; a refused push is probed now so that it is.
+    let causedBy = outcome.causedBy;
+    if (causedBy && !dryRun) {
+      if (causedBy === pushAuthKey(target.name)) await checkPushAuth({ state, emit: remit, route: c, ship: cfg.ship }, { repo: target.name, force: true });
+      if (!openShipAttention(state).some((i) => i.key === causedBy)) causedBy = undefined;
+    }
+    const verdict = releaseStopVerdict({ ...outcome, causedBy, missingHooks }, { route: c.route, repo: target.name });
     await settleReleaseStop(c, target.name, remit, verdict);
     if (!dryRun && command !== 'merge') {
       await settleReleaseBackoff(c, target.name, remit, outcome,
@@ -7514,6 +7528,31 @@ switch (command) {
     break;
   }
 
+  case 'reconcile': {
+    // CREW-5015: what a `base_unsafe` item's remedy runs. No prompt; nothing is discarded.
+    const target = positional[1];
+    if (!target) die('crew reconcile', 'name a checkout directory or repository', '`crew reconcile <dir>`');
+    const found: Awaited<ReturnType<typeof resolvedRepos>> = [];
+    for (const c of cfg.routes) {
+      for (const r of await resolvedRepos(c)) {
+        if ((resolvePath(r.dir) === resolvePath(target) || r.name === target) && !found.some((x) => resolvePath(x.dir) === resolvePath(r.dir))) found.push(r);
+      }
+    }
+    if (found.length === 0) die('crew reconcile', `no route serves a checkout named ${target}`, '`crew status` lists them');
+    if (found.length > 1) die('crew reconcile', `${target} names more than one checkout: ${found.map((r) => r.dir).join(', ')}`, 'name the directory');
+    const r = found[0]!;
+    const { remote, base } = r.config.branch;
+    if (dryRun) { emit.emit(`would reconcile ${r.dir}: ${baseHealth(r).detail}`); break; }
+    const release = acquireCheckoutLock(r.dir);
+    let result: ReturnType<typeof reconcileBase>;
+    try { result = reconcileBase(r.dir, remote, base); } finally { release(); }
+    if (!result.ok) { emit.error(`${r.name}: nothing was changed — ${result.why}`); process.exitCode = 1; break; }
+    clearShipAttention(state, baseUnsafeKey(r.name));
+    clearShipAttention(state, baseStaleKey(r.name));
+    emit.emit(`${r.name}: ${result.detail}`);
+    break;
+  }
+
   case 'sync': {
     // A reviewer's commits land on the remote; until a worktree takes them the
     // dev seat builds on stale code and QA verifies something nobody reviewed.
@@ -7549,7 +7588,7 @@ switch (command) {
       // CREW-1388: the stop is also written on the ship (not just this exit
       // code and the ticket comment), and clears itself the next time the
       // base checks level — a dry run decides nothing, so it neither raises nor clears.
-      const att = dryRun ? null : baseAttention(r.name, base, r.config.branch.remote, r.config.branch.base);
+      const att = dryRun ? null : baseAttention(r.name, base, r.config.branch.remote, r.config.branch.base, undefined, r.dir);
       for (const key of att?.clear ?? []) clearShipAttention(state, key);
       if (att && 'raise' in att) await raiseShipAttention({ state, emit, route: routeS, ship: cfg.ship }, att.raise);
       if (base.action !== 'not-applicable') {
@@ -9295,6 +9334,12 @@ switch (command) {
       R.line(`${`forge ${h}:`.padEnd(19)}token from the GitHub CLI — ${problem ?? 'readable'}\n`);
     }
     for (const p of pushAuth) R.line(formatPushAuth(`${p.repo}`, p.result), { repo: p.repo });
+    // CREW-5015: the same findings as ship attention items, so a client sees them without a report.
+    for (const p of pushAuth) {
+      const att = pushAuthAttention(p.repo, p.result);
+      if (att && 'raise' in att) await raiseShipAttention({ state, emit, route, ship: cfg.ship }, att.raise);
+      else if (att) clearShipAttention(state, att.clear);
+    }
     for (const t of toolRows) R.line(formatToolCheck(t));
     // CREW-3332: finding git on PATH does not mean it runs (a broken macOS shim is found and exits non-zero).
     const gitProbe = gitPath ? probeGit({ ...process.env, PATH: schedulerPath }) : undefined;
@@ -9415,7 +9460,7 @@ switch (command) {
       }
     }
     for (const i of visibleAttention(openShipAttention(state), Boolean(dockerFinding)).filter((x) => x.kind !== 'seat_missing')) {
-      R.line(`attention:         ${i.kind} — ${withHint(i.message, i.remedy)} (since ${i.since})\n`);
+      R.line(`attention:         ${i.kind} — ${withTerminalHint(i.message, i.remedy)} (since ${i.since})\n`);
     }
 
     // Foreign launchd units (CREW-1376): another checkout's, or a stale one

@@ -8,7 +8,8 @@
 
 /** A closed list. A client that meets an action it does not know shows the message and offers nothing. */
 export const REMEDY_ACTIONS = [
-  'sign_in', 'reconnect', 'pick_seat', 'locate_tool', 'vendor_login', 'install_scheduler', 'needs_admin', 'none',
+  'sign_in', 'reconnect', 'pick_seat', 'locate_tool', 'vendor_login', 'install_scheduler', 'needs_admin',
+  'reconcile_base', 'load_ssh_key', 'git_sign_in', 'set_forge_token', 'rotate_forge_token', 'none',
 ] as const;
 
 export type RemedyAction = (typeof REMEDY_ACTIONS)[number];
@@ -34,7 +35,22 @@ export interface Remedy {
    * ignores a field it does not know and would ignore a new action just the same.
    */
   crewUpdate?: 'required' | 'possible';
+  /** CREW-5015: the crew command that resolves it, as arguments, for a client to run. */
+  command?: string[];
+  /** On `reconcile_base`: the checkout, and how far its base is from the remote's. */
+  dir?: string;
+  base?: string;
+  remote?: string;
+  ahead?: number;
+  behind?: number;
+  /** The commits only this checkout has, newest first (at most five). */
+  commits?: { sha: string; subject: string }[];
+  /** On a `push_auth` item: why the push is refused, and the host that refuses it. */
+  cause?: PushCause;
+  host?: string;
 }
+
+export type PushCause = 'ssh_key_missing' | 'https_credential_missing' | 'forge_token_missing' | 'forge_token_read_only' | 'forge_token_refused';
 
 export interface BlockedSeat { route: string; role: string }
 
@@ -61,6 +77,9 @@ export function remedyHint(r: Remedy | undefined): string {
     case 'vendor_login': return `sign ${r.toolchain ?? 'the toolchain'} in again on this machine`;
     case 'install_scheduler': return 'run `crew install`';
     case 'needs_admin': return 'ask a workspace admin';
+    case 'reconcile_base':
+    case 'set_forge_token':
+    case 'rotate_forge_token': return r.command ? `run \`${r.command.join(' ')}\`` : '';
     default: return '';
   }
 }
@@ -69,6 +88,13 @@ export function remedyHint(r: Remedy | undefined): string {
 export function withHint(message: string, r: Remedy | undefined): string {
   const hint = remedyHint(r);
   return hint ? `${message.replace(/\.$/, '')} — ${hint}` : message;
+}
+
+/** What a terminal reader sees: `withHint`, plus the crew command when the hint does not already name it. */
+export function withTerminalHint(message: string, r: Remedy | undefined): string {
+  const text = withHint(message, r);
+  const command = r?.command?.join(' ');
+  return command && !text.includes(command) ? `${text.replace(/\.$/, '')}. To fix it: \`${command}\`` : text;
 }
 
 /** Where a trailing instruction starts: `— run \``, `; re-run \``, `(run \``. */

@@ -333,6 +333,10 @@ test('a diverged base is raised without the way out in its message, and cleared 
     assert.equal(stopped.length, 1, out);
     assert.match(stopped[0]!.message, /diverged/);
     assert.match(stopped[0]!.remedy.detail!, /reconcile/);
+    // CREW-5015: the stop names the item behind it, which is open too.
+    assert.equal(stopped[0]!.causedBy, 'base_unsafe:app', out);
+    const cause = (await s.items()).find((i) => i.key === 'base_unsafe:app');
+    assert.equal(cause?.remedy.action, 'reconcile_base', out);
     noCommand(stopped);
     p.g('reset', '-q', '--hard', 'origin/main');
     const again = await s.crew('release', 'test/proj');

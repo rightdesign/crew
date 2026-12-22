@@ -880,14 +880,17 @@ export function fastForward(cwd: string, branch: string): boolean {
 // agent cuts a new ticket's worktree from it.
 // ---------------------------------------------------------------------------
 
+/** A commit only the primary checkout has. */
+export interface LocalCommit { sha: string; subject: string }
+
 export type BaseRefreshOutcome =
   | { action: 'not-applicable'; detail: string }
   | { action: 'fetch-failed'; detail: string }
   | { action: 'level'; detail: string }
   | { action: 'would-fast-forward'; behind: number; detail: string }
   | { action: 'fast-forwarded'; behind: number; detail: string }
-  | { action: 'diverged'; ahead: number; behind: number; detail: string }
-  | { action: 'ahead'; ahead: number; detail: string }
+  | { action: 'diverged'; ahead: number; behind: number; detail: string; commits?: LocalCommit[] }
+  | { action: 'ahead'; ahead: number; detail: string; commits?: LocalCommit[] }
   | { action: 'ff-failed'; behind: number; detail: string }
   /** Behind, and left that way because of what the checkout holds (CREW-4386). Reported, never a stop. */
   | { action: 'stale'; behind: number; detail: string };
@@ -967,18 +970,19 @@ export function refreshBaseBranch(
   const ahead = Number.parseInt(aheadStr ?? '0', 10);
   // The commits only this checkout has. Since a release is cut in a temporary
   // checkout (CREW-1383), these can only be someone's hand commit, so name them.
+  const commits: LocalCommit[] = ahead > 0 ? localCommits(cwd, upstream, base, 5) : [];
   const named = (): string => {
-    const subjects = (gitOk(cwd, ['log', '--format=%h %s', '-5', `${upstream}..${base}`]) ?? '').split('\n').filter(Boolean);
+    const subjects = commits.map((c) => `${c.sha} ${c.subject}`);
     return subjects.length ? `: ${subjects.join('; ')}${ahead > subjects.length ? '; …' : ''}` : '';
   };
   if (ahead > 0 && behind > 0) {
     return {
-      action: 'diverged', ahead, behind,
+      action: 'diverged', ahead, behind, commits,
       detail: `${base} has diverged from ${upstream} (${ahead} ahead, ${behind} behind)${named()}`,
     };
   }
   if (behind === 0 && ahead > 0) {
-    return { action: 'ahead', ahead, detail: `${base} has ${ahead} commit(s) ${upstream} does not${named()}` };
+    return { action: 'ahead', ahead, commits, detail: `${base} has ${ahead} commit(s) ${upstream} does not${named()}` };
   }
   if (behind === 0) return { action: 'level', detail: `${base} is level with ${upstream}` };
   const held = holdsBackFastForward(cwd, upstream);
@@ -994,6 +998,54 @@ export function refreshBaseBranch(
   return {
     action: 'fast-forwarded', behind,
     detail: `fast-forwarded ${base} to ${upstream} (${behind} commit(s) from elsewhere)`,
+  };
+}
+
+function localCommits(cwd: string, upstream: string, base: string, max: number): LocalCommit[] {
+  return (gitOk(cwd, ['log', '--format=%h %s', `-${max}`, `${upstream}..${base}`]) ?? '').split('\n').filter(Boolean)
+    .map((line) => ({ sha: line.slice(0, line.indexOf(' ')), subject: line.slice(line.indexOf(' ') + 1) }));
+}
+
+export type ReconcileResult =
+  | { ok: true; detail: string; keptOn?: string }
+  | { ok: false; why: string };
+
+/**
+ * Makes `base` level with `<remote>/<base>` without losing anything
+ * (CREW-5015): local-only commits are first kept on a new branch named for the
+ * date, and `reset --keep` refuses rather than overwrite a file in the working
+ * tree. Refuses, changing nothing, off the base branch or with uncommitted
+ * changes to tracked files.
+ */
+export function reconcileBase(cwd: string, remote: string, base: string, now = new Date()): ReconcileResult {
+  if (!remoteConfigured(cwd, remote)) return { ok: false, why: `${remote} is not configured` };
+  if (!fetchRemote(cwd, remote)) return { ok: false, why: `could not fetch ${remote}` };
+  if (!remoteBranchExists(cwd, remote, base)) return { ok: false, why: `${remote}/${base} does not exist` };
+  const branch = currentBranch(cwd);
+  if (branch !== base) return { ok: false, why: `${cwd} is on ${branch}, not ${base}` };
+  if (status(cwd).some((c) => !c.untracked)) return { ok: false, why: `${cwd} has uncommitted changes to tracked files` };
+  const upstream = `${remote}/${base}`;
+  const ahead = countCommits(cwd, `${upstream}..${base}`);
+  const behind = countCommits(cwd, `${base}..${upstream}`);
+  if (ahead === 0 && behind === 0) return { ok: true, detail: `${base} is already level with ${upstream}` };
+  let keptOn: string | undefined;
+  if (ahead > 0) {
+    const stem = `reconciled/${base}-${now.toISOString().slice(0, 10)}`;
+    keptOn = stem;
+    for (let i = 2; resolve(cwd, `refs/heads/${keptOn}`); i++) keptOn = `${stem}-${i}`;
+    git(cwd, ['branch', '--no-track', keptOn, base]);
+  }
+  try {
+    git(cwd, ahead > 0 ? ['reset', '--keep', upstream] : ['merge', '--ff-only', upstream]);
+  } catch (e) {
+    // The new branch still points at the unmoved base, so dropping it loses nothing.
+    if (keptOn) gitOk(cwd, ['branch', '-d', keptOn]);
+    return { ok: false, why: (e as Error).message.split('\n').slice(0, 5).join(' ') };
+  }
+  return {
+    ok: true,
+    ...(keptOn ? { keptOn } : {}),
+    detail: `${base} is level with ${upstream}${keptOn ? `; its ${ahead} local commit(s) are kept on ${keptOn}` : ''}`,
   };
 }
 
