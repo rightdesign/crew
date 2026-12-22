@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.210.2] — 2026-12-22
+
+- CREW-5044 Pull request reviews and feedback are read again: GitHub had been refusing crew's query as too large. A review that cannot be read is now reported as unreadable, with the reason, instead of as not arrived.
+
 ## [0.210.1] — 2026-12-22
 
 - CREW-5018 Attention items and doctor findings now say when they are about the board rather than this computer (about: "board"), and name the affected tickets.
