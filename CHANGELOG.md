@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.209.3] — 2026-12-22
+
+- `crew doctor` no longer reports a red release test gate after the work has since been released or the failing commit replaced, and says when the gate last failed (CREW-5017)
+
 ## [0.209.2] — 2026-12-21
 
 - In a hybrid project, a ticket handed back for a merge conflict or a failed release gate is now assigned to the dev seat, or the design seat when it needs design, so a lane picks it up (CREW-5012)
