@@ -192,7 +192,7 @@ export function repoUnservableItem(
   route: string, issueId: string, repoLabel: string, nowIso = new Date().toISOString(), tag: string = issueId,
 ): ShipAttentionItem {
   return {
-    kind: 'repo_unservable', key: repoUnservableKey(route, issueId), since: nowIso,
+    kind: 'repo_unservable', key: repoUnservableKey(route, issueId), since: nowIso, about: 'board', tickets: [tag],
     message: `${route}: ${tag} is skipped — this ship has no checkout for ${repoLabel}. Resumes automatically once the route lists that repository or a Repos row for it exists`,
     remedy: { action: 'none', route, repo: repoLabel, detail: 'list the repository with `crew repos add`, or add a Repos row for it' },
     blocks: { scope: 'route', route, repo: repoLabel },

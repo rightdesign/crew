@@ -1,4 +1,5 @@
-import type { ShipAttentionItem } from './ship-attention.ts';
+import type { AttentionAbout, ShipAttentionItem } from './ship-attention.ts';
+import { displayKey } from './tracker.ts';
 import { stripCommandHint, remedyHint, type Blocks, type Remedy } from './remedy.ts';
 import { hookCommand, hookBlocks, normalizeItem, splitUnsafeBase, DOCKER_DAEMON_KEY, DOCKER_REMEDY } from './ship-attention.ts';
 import { formatRowDifference, formatRowProblem, type RepoRowDifference, type RepoRowProblem } from './repo-row-settings.ts';
@@ -30,6 +31,10 @@ export interface DoctorProblem {
   remedyText?: string;
   /** What is stopped while the problem stands; absent when nothing is. */
   blocks?: Blocks;
+  /** CREW-5018: absent means `ship`; `board` means nothing on this computer has to change. */
+  about?: AttentionAbout;
+  /** CREW-5018: tags of the affected tickets, where the finding has them. */
+  tickets?: string[];
   /** `hook_missing` only: which hook, and the binary it runs. */
   hook?: 'setup' | 'test' | 'build' | 'deploy' | 'intel' | 'map';
   command?: string;
@@ -210,7 +215,9 @@ export function attentionProblems(items: ShipAttentionItem[], already: DoctorPro
   return items
     .filter((i) => !seen.has(i.key) && i.kind !== 'seat_missing') // seat_missing is its own blocker finding (CREW-3449)
     .map(normalizeItem)
-    .map((i) => ({ severity: 'attention' as const, kind: i.kind, message: i.message, remedy: i.remedy, ...(i.blocks ? { blocks: i.blocks } : {}) }));
+    .map((i) => ({ severity: 'attention' as const, kind: i.kind, message: i.message, remedy: i.remedy, ...(i.blocks ? { blocks: i.blocks } : {}),
+      ...(i.about ? { about: i.about } : {}), ...(i.tickets ? { tickets: i.tickets } : {}),
+    }));
 }
 
 /**
@@ -221,7 +228,7 @@ export const NO_PROJECTS_REMEDY = 'run `crew projects add NAME --prefix PREFIX` 
 export function noProjectsFinding(route: string, projectCount: number): DoctorProblem | null {
   if (projectCount > 0) return null;
   return {
-    severity: 'attention', kind: 'no_projects', route,
+    severity: 'attention', kind: 'no_projects', route, about: 'board',
     message: `route ${route}: the tracker has no Projects row, so no ticket can be worked and a new Repos row has no project to belong to`,
     remedy: { action: 'none', route, detail: NO_PROJECTS_REMEDY },
     blocks: { scope: 'route', route },
@@ -240,7 +247,7 @@ export function unworkedProjectFindings(o: {
   projects: Array<{ id: string; name?: string; mode: string }>;
   /** Agent seats on the ships the route can see; `projects` is the seat's restriction, empty for none. */
   seats: Array<{ projects: Set<string> }>;
-  tickets: Array<{ project_id?: string | null; status: string }>;
+  tickets: Array<{ project_id?: string | null; status: string; issue_id: string; issue_tag?: string | null }>;
   actionableStatuses: string[];
 }): DoctorProblem[] {
   if (o.seats.length === 0 || o.seats.some((s) => s.projects.size === 0)) return [];
@@ -249,7 +256,8 @@ export function unworkedProjectFindings(o: {
   return o.projects
     .filter((p) => p.mode === 'automatic' && withWork.has(p.id) && !o.seats.some((s) => s.projects.has(p.id)))
     .map((p) => ({
-      severity: 'note' as const, kind: 'project_unworked', route: o.route,
+      severity: 'note' as const, kind: 'project_unworked', route: o.route, about: 'board' as const,
+      tickets: o.tickets.filter((t) => t.project_id === p.id && actionable.has(t.status)).map(displayKey),
       message: `route ${o.route}: project ${p.name ?? p.id} has open tickets but no seat is assigned to it (every seat is restricted to other projects)`,
       remedy: { action: 'none' as const, route: o.route, detail: `add ${p.name ?? p.id} to a seat's Projects, or clear a seat's Projects to let it work every project` },
     }));

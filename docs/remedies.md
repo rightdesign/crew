@@ -57,6 +57,22 @@ blocks?: { scope: 'ship' | 'route' | 'seat' | 'release'; route?: string; role?: 
 
 `ship`: this ship's work, or a service it runs, is stopped. `route`: tickets of the route are not worked (`repo` narrows it to one repository). `seat`: `role`'s seat takes no runs. `release`: releases are not running (for `repo`, when given). Absent when nothing is stopped.
 
+## `about` and `tickets`
+
+```ts
+about?: 'board' | 'ship'
+tickets?: string[]
+```
+
+`about: 'board'` means nothing on this computer has to change: the cause is on the board. Absent means `ship`. `tickets` lists the tags of the affected tickets, for a client to link to. Both are on attention items in `crew status --json` and on problems in `crew doctor --json`.
+
+| Kind | `about: 'board'` | `tickets` |
+| --- | --- | --- |
+| `tickets_unplaceable` | only when every ticket is there for having no repository | every ticket it names |
+| `repo_unservable` | always | the skipped ticket |
+| `project_unworked` (doctor only) | always | the project's open tickets |
+| `no_projects` (doctor only) | always | none |
+
 ## Other fields
 
 A doctor problem also carries `remedyText`, the terminal hint as one string, for a client that predates the structured `remedy`. It will be removed in a later release.

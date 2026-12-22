@@ -244,9 +244,13 @@ export function unplaceableItem(route: string, t: UnplaceableTickets, nowIso = n
     details.push('another ship releases the repositories this one does not serve');
   }
   if (!parts.length) return null;
-  const count = t.noRepo.length + t.unknownRepo.length + t.notServed.length;
+  const tickets = [...t.noRepo, ...t.unknownRepo, ...t.notServed];
+  const count = tickets.length;
+  // Only a missing Repo field is certainly ticket data: an unknown or unserved repository may be this ship's to fix.
+  const ticketDataOnly = t.noRepo.length === count;
   return {
-    kind: 'tickets_unplaceable', key: unplaceableKey(route), since: nowIso, route, count,
+    kind: 'tickets_unplaceable', key: unplaceableKey(route), since: nowIso, route, count, tickets,
+    ...(ticketDataOnly ? { about: 'board' as const } : {}),
     remedy: { action: 'none', route, detail: details.join('; ') },
     message: `${route}: ${count} verified ticket(s) cannot be released from this ship: ${parts.join('; ')}`,
   };

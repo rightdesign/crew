@@ -28,6 +28,9 @@ import { mapFilePath } from './repo-map.ts';
 
 export type ShipAttentionKind = 'role_parked' | 'hook_missing' | 'release_stale' | 'docker_missing' | 'base_unsafe' | 'base_stale' | 'stalled' | 'disk_low' | 'worktree_held' | 'crew_outdated' | 'tracker_unreachable' | 'seat_forbidden' | 'agent_log_refused' | 'periscope_idle' | 'seat_key_unreadable' | 'workspace_auth' | 'workspace_allowance' | 'repo_unservable' | 'sandbox_cache' | 'sandbox_build_failed' | 'repo_contract_refused' | 'repo_contract_newer' | 'tunnel_rejected' | 'relay_control_unsupported' | 'release_merge_failed' | 'deploy_guarded' | 'toolchain_signed_out' | 'seat_cannot_write' | 'noop_runs' | 'sandbox_leak' | 'disk_pressure' | 'disk_full' | 'daemon_start_failed' | 'repo_platform_unreleasable' | 'list_truncated' | 'seat_missing' | 'ci_run_failed' | 'tracker_interface' | 'release_lock_missing' | 'run_failed' | 'release_stopped' | 'release_setup_failing' | 'checkout_failed' | 'route_stopped' | 'tickets_unplaceable' | 'self_repair_failed' | 'connect_incomplete' | 'pr_feedback_unreadable' | 'pr_feedback_reply_failed' | 'pr_feedback_question' | 'push_auth';
 
+/** What an item or finding is about. `board`: nothing on this computer has to change. */
+export type AttentionAbout = 'board' | 'ship';
+
 export interface ShipAttentionItem {
   kind: ShipAttentionKind;
   /** Disambiguates within a kind: `role_parked:qa`, `hook_missing:crew/setup`. */
@@ -38,6 +41,10 @@ export interface ShipAttentionItem {
   remedy: Remedy;
   /** What is stopped while the item is open; absent when nothing is. */
   blocks?: Blocks;
+  /** CREW-5018: absent means `ship`. */
+  about?: AttentionAbout;
+  /** CREW-5018: tags of the affected tickets, on `tickets_unplaceable` and `repo_unservable`. */
+  tickets?: string[];
   /** CREW-5015: the key of the open item that causes this one, when known. */
   causedBy?: string;
   /** ISO time the condition was first raised; kept across re-raises of the same key. */

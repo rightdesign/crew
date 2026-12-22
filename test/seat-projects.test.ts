@@ -78,7 +78,7 @@ test('the Crew projects column defaults to `projects`', () => {
 
 const base = {
   route: 'r', projects: [{ id: 'pa', name: 'Alpha', mode: 'automatic' }, { id: 'pb', name: 'Beta', mode: 'automatic' }, { id: 'pm', name: 'Man', mode: 'manual' }],
-  tickets: [{ project_id: 'pa', status: 'accepted' }, { project_id: 'pm', status: 'accepted' }, { project_id: 'pb', status: 'new' }],
+  tickets: [{ project_id: 'pa', status: 'accepted', issue_id: 'ISSUE-1' }, { project_id: 'pm', status: 'accepted', issue_id: 'ISSUE-2' }, { project_id: 'pb', status: 'new', issue_id: 'ISSUE-3' }],
   actionableStatuses: ['accepted', 'in_progress'],
 };
 
