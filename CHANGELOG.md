@@ -17,6 +17,11 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.210.5] — 2026-12-23
+
+- A post-run hand-off check the board could not answer is now retried until it can run, and never removes a worktree when it runs late (CREW-5065).
+- A hand-off check that fails because the board is unreachable is now retried until it completes, and the ticket records that it ran late, instead of being silently skipped (CREW-5065).
+
 ## [0.210.4] — 2026-12-23
 
 - QA now asks for the pull request review when a hand-off did not, its brief says when no review was requested for the commit under test, and a failed review step is posted on the ticket (CREW-5061).
