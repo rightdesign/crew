@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.210.4] — 2026-12-23
+
+- QA now asks for the pull request review when a hand-off did not, its brief says when no review was requested for the commit under test, and a failed review step is posted on the ticket (CREW-5061).
+
 ## [0.210.3] — 2026-12-22
 
 - CREW-5040 Pull requests crew opens for review are now ready for review instead of drafts, so Copilot reviews them; `prReview.draft: true` keeps them as drafts.
