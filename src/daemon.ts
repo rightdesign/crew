@@ -99,7 +99,8 @@ import { decideFleet } from './fleet.ts';
 import { runStalledSweep } from './stalled.ts';
 import { styleGuideForRun } from './style-guide.ts';
 import { type AgentPlan, AgentSpawnError, WorkspaceAuthRefused, WorkspaceAllowanceExhausted, streamShowsAllowanceRefusal, planAgentRun, spawnAgent } from './agent.ts';
-import { guardRunHandoff, replayRoutePending, repoConfigFor, reviewIsGated } from './handoff-guard.ts';
+import { guardRunHandoff, replayRouteChecks, replayRoutePending, repoConfigFor, reviewIsGated } from './handoff-guard.ts';
+import { listPendingChecks } from './pending-check.ts';
 import { listPendingHandoffs } from './pending-handoff.ts';
 import { replayQueuedAgentRuns, replayQueuedTicketCounters } from './agent-log.ts';
 import { loadRepoConfigTolerant, resolveRepoConfig } from './repo-config.ts';
@@ -1216,6 +1217,11 @@ async function replayPendingWrites(ctx: RoleAgentContext): Promise<void> {
     for (const role of roles) {
       const identity = await resolveSeatKey(route, role, ctx.getSessionStore);
       await replayRoutePending(route, ship, new Tracker(route, ship, { apiKey: identity.apiKey }), emit, role);
+    }
+    const unchecked = [...new Set(listPendingChecks(ship.stateDir, routeSlug(route.route)).map((r) => r.role))] as RoleName[];
+    for (const role of unchecked) {
+      const identity = await resolveSeatKey(route, role, ctx.getSessionStore);
+      await replayRouteChecks(route, ship, new Tracker(route, ship, { apiKey: identity.apiKey }), emit, role);
     }
     await replayQueuedAgentRuns(ship.stateDir, routeSlug(route.route),
       async (role) => (await resolveSeatKey(route, role as RoleName, ctx.getSessionStore)).apiKey, emit);

@@ -30,7 +30,7 @@ export interface PendingHandoffDraft {
   finalText: string;
 }
 
-const TRANSPORT_FAILURE = /\b50[0-4]\b|<!doctype|<html|unexpected token '?<|fetch failed|econn(reset|refused)|etimedout|socket hang up|timed out|bad gateway|service unavailable/i;
+export const TRANSPORT_FAILURE = /\b50[0-4]\b|<!doctype|<html|unexpected token '?<|fetch failed|econn(reset|refused)|etimedout|socket hang up|timed out|bad gateway|service unavailable/i;
 
 interface Block {
   type?: string; id?: string; name?: string; input?: Record<string, unknown>;

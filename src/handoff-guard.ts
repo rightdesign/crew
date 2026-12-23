@@ -43,6 +43,8 @@ import { existingBranchForTicket, branchCandidatesForTicket, worktreeForTicket, 
 import type { EffectiveRepoConfig } from './repo-config.ts';
 import { rowSettingsFor, repoTargetFor, routeSlug, type Route, type Ship, type RoleName } from './config.ts';
 import { replayPendingHandoffs } from './pending-handoff.ts';
+import { TRANSPORT_FAILURE } from './handoff-transcript.ts';
+import { removePendingCheck, replayPendingChecks, writePendingCheck } from './pending-check.ts';
 import { ticketHolderShipId } from './ship-affinity.ts';
 import { loadRepoConfig, resolveRepoConfig } from './repo-config.ts';
 import { displayKey, type Comment, type RunnerEvent, type StatusChange, type Ticket, type Tracker } from './tracker.ts';
@@ -462,13 +464,14 @@ export interface HandoffLog {
 export type HandoffOutcome =
   | { kind: 'not-handed-off' }
   | { kind: 'pushed'; sha: string }
-  | { kind: 'unverified'; why: string }
+  /** `retry`: the check did not happen for a passing reason (the board or remote was unreachable). */
+  | { kind: 'unverified'; why: string; retry?: boolean }
   | { kind: 'bounced' }
   /** CREW-3774: a `build_failed` hand-back answered with no change; the ticket went back to `verified`. */
   | { kind: 'restored' }
   /** CREW-4682: a pull request feedback round answered with no commit; the ticket went back to the review status. */
   | { kind: 'answered' }
-  | { kind: 'failed'; why: string };
+  | { kind: 'failed'; why: string; retry?: boolean };
 
 export interface HandoffGuardInput {
   writer: HandoffWriter;
@@ -637,7 +640,7 @@ export async function enforceHandoff(i: HandoffGuardInput): Promise<HandoffOutco
         : i.origin ? inspectRemoteHandoff(i.origin, i.cfg, t, i.role) : inspectHandoff(i.dir, i.cfg, t, i.role);
     if (v.kind === 'unverified') {
       i.log.warn(`${displayKey(t)} is at ${t.status} but the push was not checked: ${v.why}`, log);
-      return { kind: 'unverified', why: v.why };
+      return { kind: 'unverified', why: v.why, retry: true };
     }
     if (v.kind === 'pushed' && !claimed && i.writer.events && await restoreVerifiedIfUnchanged(i.writer, t, v.sha, i.contract, i.seatId, i.hold)) {
       i.log.emit(`${displayKey(t)}: the build_failed hand-back was answered with no change (tip ${v.sha.slice(0, 7)} is what QA verified) — back at ${i.contract.statuses.verified}`, log);
@@ -657,7 +660,7 @@ export async function enforceHandoff(i: HandoffGuardInput): Promise<HandoffOutco
           i.log.warn(`${displayKey(t)} is held by another ship now — the feedback round check is stale, left alone`, log);
           return { kind: 'unverified', why: 'ticket is held by another ship' };
         }
-        if (!await deliverNote(i, t.id, settled.note, 'bounced', log)) return { kind: 'unverified', why: 'the feedback round bounce note could not be posted' };
+        if (!await deliverNote(i, t.id, settled.note, 'bounced', log)) return { kind: 'unverified', why: 'the feedback round bounce note could not be posted', retry: true };
         await i.writer.updateTicket(t.id, {
           status: i.contract.statuses.building, assignee_id: i.seatId, ...(i.hold && !heldNow ? { [i.hold.column]: i.hold.shipId } : {}),
         });
@@ -678,7 +681,7 @@ export async function enforceHandoff(i: HandoffGuardInput): Promise<HandoffOutco
         // the same hand-off, so with no way to say why, the ticket stays at the hand-off for QA.
         if (!await deliverNote(i, t.id, acceptanceBounceComment(gap.missing, i.shipName, gap.judged, gap.all), 'bounced', log)) {
           i.log.warn(`${displayKey(t)} lacks the acceptance checklist but the bounce note could not be delivered — left at ${t.status}, guard outcome unverified`, log);
-          return { kind: 'unverified', why: 'the acceptance bounce note could not be posted' };
+          return { kind: 'unverified', why: 'the acceptance bounce note could not be posted', retry: true };
         }
         await i.writer.updateTicket(t.id, {
           status: i.contract.statuses.building,
@@ -778,7 +781,7 @@ export async function enforceHandoff(i: HandoffGuardInput): Promise<HandoffOutco
       : bounceComment(v, i.shipName, pushError, repeat);
     if (!await deliverNote(i, t.id, note, 'bounced', log)) {
       i.log.warn(`${displayKey(t)}: ${v.reason}, but the bounce note could not be delivered — left at ${t.status}, guard outcome unverified`, log);
-      return { kind: 'unverified', why: 'the bounce note could not be posted' };
+      return { kind: 'unverified', why: 'the bounce note could not be posted', retry: true };
     }
     await i.writer.updateTicket(t.id, {
       status: i.contract.statuses.building,
@@ -790,7 +793,7 @@ export async function enforceHandoff(i: HandoffGuardInput): Promise<HandoffOutco
   } catch (e) {
     const why = describeGuardError(e, i.dir);
     i.log.warn(`could not check the hand-off: ${why}`, { step: 'handoff' });
-    return { kind: 'failed', why };
+    return { kind: 'failed', why, ...(TRANSPORT_FAILURE.test(why) ? { retry: true } : {}) };
   }
 }
 
@@ -821,12 +824,61 @@ export async function guardRunHandoff(
 ): Promise<HandoffOutcome | null> {
   // CREW-2363: any hand-off an earlier run could not write (tracker down) goes first.
   const replayed = await replayRoutePending(route, ship, tracker, log, role);
+  // CREW-5065: and any check of an earlier one that the board could not answer.
+  await replayRouteChecks(route, ship, tracker, log, role);
+  const seen: { ticket?: string } = {};
+  const outcome = await checkRunHandoff(route, ship, tracker, role, workingId, log, replayed, seen, since);
+  if (workingId && (role === 'dev' || role === 'design')) {
+    if (outcome && 'retry' in outcome && outcome.retry) {
+      const now = new Date().toISOString();
+      try {
+        writePendingCheck(ship.stateDir, {
+          version: 1, route: routeSlug(route.route), role, ticketRecordId: workingId, ...seen,
+          ...(since ? { since } : {}), createdAt: now, attempts: 0, nextAttemptAt: now,
+        });
+        log.warn(`${seen.ticket ?? workingId}: the hand-off check did not complete and will be retried`, { ...seen, step: 'handoff' });
+      } catch (e) {
+        log.warn(`${seen.ticket ?? workingId}: could not save the hand-off check for a retry: ${(e as Error).message}`, { ...seen, step: 'handoff' });
+      }
+    } else removePendingCheck(ship.stateDir, workingId);
+  }
+  return outcome;
+}
+
+/**
+ * Re-runs this route's unfinished hand-off checks (CREW-5065). Exported for the
+ * daemon's own pass. A late check records and reviews the push but cleans
+ * nothing up: by now QA or a newer run may be working in the same worktree
+ * path, and other runs' hand-offs are newer than the old run's start, so no
+ * strays are looked for either. Never throws.
+ */
+export async function replayRouteChecks(route: Route, ship: Ship, tracker: Tracker, log: HandoffLog, role?: string): Promise<void> {
+  try {
+    await replayPendingChecks({
+      stateDir: ship.stateDir, route: routeSlug(route.route), role, log,
+      run: (rec) => checkRunHandoff(route, ship, tracker, rec.role as RoleName, rec.ticketRecordId, log, [], {}, rec.since, true),
+      note: async (rec, outcome) => {
+        const seatId = route.resolved?.seats[rec.role as RoleName];
+        if (!seatId) return;
+        await tracker.postEvent(rec.ticketRecordId, `The hand-off check for the ${rec.role} run${rec.since ? ` started ${rec.since}` : ''} ran late: the board could not be reached when the run ended. Result: ${outcome.kind}.`, seatId);
+      },
+    });
+  } catch (e) {
+    log.warn(`could not replay pending hand-off checks: ${(e as Error).message}`, { step: 'handoff' });
+  }
+}
+
+async function checkRunHandoff(
+  route: Route, ship: Ship, tracker: Tracker, role: RoleName, workingId: string | null, log: HandoffLog,
+  replayed: string[], seen: { ticket?: string }, since?: string, late = false,
+): Promise<HandoffOutcome | null> {
   if (!workingId || (role !== 'dev' && role !== 'design' && role !== 'qa')) return null;
   const seatId = route.resolved?.seats[role];
   if (!seatId) return null;
   let checkoutDir: string | undefined;
   try {
     const t = await tracker.ticket(workingId);
+    seen.ticket = displayKey(t);
     const resolved = repoConfigFor(route, t);
     if (!resolved) return null;
     const { target, cfg } = resolved;
@@ -871,8 +923,8 @@ export async function guardRunHandoff(
     if (outcome.kind === 'pushed' && outcome.sha && (role === 'dev' || role === 'design')) {
       await reviewAfterPush(route, ship, tracker, t, target, cfg, seatId, outcome.sha, !!origin, log);
     }
-    if (origin) {
-      // The run's worktree and branch were in the deleted sandbox: nothing here to retire or drop.
+    if (origin || late) {
+      // Sandboxed: the run's worktree and branch went with the sandbox. Late (CREW-5065): the worktree may be someone else's by now.
     } else if (outcome.kind === 'pushed' || outcome.kind === 'answered') await retireRunWorktree(tracker, target.dir, cfg, t, role, seatId, ship.name, log, dropIntel);
     else {
       // CREW-2528: a run that cut a branch from the base and committed nothing leaves no branch behind.
@@ -882,11 +934,12 @@ export async function guardRunHandoff(
         log.emit(`${displayKey(t)}: dropped ${branch} — the run made no commits beyond ${cfg.branch.base}`, { ticket: t.issue_id, step: 'handoff' });
       }
     }
-    if (since && !origin) await guardRunStrays(route, ship, tracker, role, workingId, since, log);
+    if (!late && since && !origin) await guardRunStrays(route, ship, tracker, role, workingId, since, log);
     return outcome;
   } catch (e) {
-    log.warn(`could not check the hand-off: ${describeGuardError(e, checkoutDir)}`, { step: 'handoff' });
-    return null;
+    const why = describeGuardError(e, checkoutDir);
+    log.warn(`could not check the hand-off: ${why}`, { ticket: seen.ticket, step: 'handoff' });
+    return { kind: 'failed', why, ...(TRANSPORT_FAILURE.test(why) ? { retry: true } : {}) };
   }
 }
 
