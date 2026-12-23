@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.210.6] — 2026-12-23
+
+- A server restart that answers 502, 503 or 504 no longer raises "route stopped" or "releases stopped"; crew backs off and retries as for any outage (CREW-5083).
+
 ## [0.210.5] — 2026-12-23
 
 - A post-run hand-off check the board could not answer is now retried until it can run, and never removes a worktree when it runs late (CREW-5065).
