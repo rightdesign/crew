@@ -118,7 +118,11 @@ test('replay: still down leaves the record and warns once; answering replays com
   assert.equal(listPendingHandoffs(stateDir).length, 1);
 
   st.down = false;
-  assert.deepEqual(await replayPendingHandoffs({ ...base, now: new Date('2026-10-23T09:00:00Z') }), ['row-9']);
+  const reviewed: string[] = [];
+  const onLanded = async (_t: unknown, role: string, sha: string) => { reviewed.push(`${role} ${sha.length}`); };
+  assert.deepEqual(await replayPendingHandoffs({ ...base, onLanded, now: new Date('2026-10-23T09:00:00Z') }), ['row-9']);
+  // CREW-5061: a replayed hand-off is told to the review step.
+  assert.deepEqual(reviewed, ['dev 40']);
   assert.equal(listPendingHandoffs(stateDir).length, 0);
   assert.equal(st.calls.length, 3);
   assert.match(st.calls[0]!, /^comment Hand-off: built and pushed\./);

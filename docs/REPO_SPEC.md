@@ -740,7 +740,12 @@ When a dev or design run hands a ticket on and the ticket is *selected*:
    Pull requests write permission);
    any other entry is a GitHub login requested through the usual requested
    reviewers endpoint. Every new push (a QA bounce, fixed) requests the review
-   again. With `reviewers: []` crew opens the pull request and reads whatever
+   again. A replayed or out-of-claim hand-off gets the same step. When a
+   hand-off asked for none (its ship never checked the hand-off), QA's poll
+   compares the open pull request's head with the requests on record, asks then
+   and waits as usual; if it cannot, QA's brief says no review was requested for
+   the commit. A step that fails says so in a comment on the ticket.
+   With `reviewers: []` crew opens the pull request and reads whatever
    review arrives, which is the right choice where a repository ruleset
    requests Copilot automatically: that needs no token scope beyond the
    ones below and no per-push request from crew.

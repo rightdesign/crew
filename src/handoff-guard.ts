@@ -867,6 +867,7 @@ export async function guardRunHandoff(
       ...(origin ? { origin } : {}),
     });
     // CREW-4875: the opt-in review step. Never throws, never changes the outcome.
+    // A replayed hand-off (no sha here) had its review requested by the replay.
     if (outcome.kind === 'pushed' && outcome.sha && (role === 'dev' || role === 'design')) {
       await reviewAfterPush(route, ship, tracker, t, target, cfg, seatId, outcome.sha, !!origin, log);
     }
@@ -889,8 +890,21 @@ export async function guardRunHandoff(
   }
 }
 
-/** CREW-4875: opens the pull request and requests the review for a ticket the route selected. */
-async function reviewAfterPush(
+/** Whether the review gate covers the ticket (CREW-5000): it is reviewed after `verified`, not before QA. */
+export async function reviewIsGated(
+  route: Route, tracker: Pick<Tracker, 'contract' | 'reviewColumns' | 'projectWorkModes'>, cfg: EffectiveRepoConfig,
+  forgeHost: string | undefined, ticket: Ticket,
+): Promise<boolean> {
+  const host = forgeHost ?? (ticket.repo_id ? route.resolved?.repoForgeHosts?.[ticket.repo_id] : undefined);
+  return reviewGateApplies(cfg, tracker.contract, host, (await tracker.reviewColumns()).verifiedSha)
+    && modeOf(ticket, { modes: await tracker.projectWorkModes(), agentAssignees: new Set<string>() }) === 'automatic';
+}
+
+/**
+ * CREW-4875: opens the pull request and requests the review for a ticket the route selected.
+ * Called wherever a building seat's push is recorded. Never throws.
+ */
+export async function reviewAfterPush(
   route: Route, ship: Ship, tracker: Tracker, ticket: Ticket, target: { dir: string; name: string; remote?: string; forgeHost?: string },
   cfg: EffectiveRepoConfig, seatId: string, sha: string, sandboxed: boolean, log: HandoffLog,
 ): Promise<void> {
@@ -899,9 +913,7 @@ async function reviewAfterPush(
     const fresh = await tracker.ticket(ticket.id);
     const cols = await tracker.linkColumns();
     // CREW-5000: an automatic-mode ticket the gate covers is reviewed after `verified`, not here.
-    const forgeHost = target.forgeHost ?? (ticket.repo_id ? route.resolved?.repoForgeHosts?.[ticket.repo_id] : undefined);
-    const gated = reviewGateApplies(cfg, tracker.contract, forgeHost, (await tracker.reviewColumns()).verifiedSha)
-      && modeOf(fresh, { modes: await tracker.projectWorkModes(), agentAssignees: new Set<string>() }) === 'automatic';
+    const gated = await reviewIsGated(route, tracker, cfg, target.forgeHost, fresh);
     const res = await reviewAtHandoff({
       gated,
       settings: route.prReview, contract: tracker.contract, ticket: fresh, hasPrUrlColumn: cols.prUrl, writer: tracker, labelNames: (ids) => tracker.labelNames(ids), seatId,
@@ -917,7 +929,14 @@ async function reviewAfterPush(
     });
     if (res.kind === 'done') log.emit(`${displayKey(fresh)}: pull request review ${res.prUrl ?? 'skipped'}${res.notes.length ? ` (${res.notes.length} note${res.notes.length === 1 ? '' : 's'})` : ''}`, { ticket: ticket.issue_id, step: 'review' });
   } catch (e) {
-    log.warn(`${displayKey(ticket)}: pull request review step failed: ${(e as Error).message}`, { ticket: ticket.issue_id, step: 'review' });
+    const reason = (e as Error).message;
+    log.warn(`${displayKey(ticket)}: pull request review step failed: ${reason}`, { ticket: ticket.issue_id, step: 'review' });
+    // CREW-5061: a log line on one ship is invisible to QA and the operator.
+    try {
+      await tracker.postComment(ticket.id, `Pull request review step failed, so no review was requested for ${sha.slice(0, 8)}; the ticket goes on to QA as usual.\n\n- ${reason.split('\n')[0]}`, seatId);
+    } catch (c) {
+      log.warn(`${displayKey(ticket)}: the review failure could not be posted on the ticket: ${(c as Error).message}`, { ticket: ticket.issue_id, step: 'review' });
+    }
   }
 }
 
@@ -983,12 +1002,27 @@ export async function replayRoutePending(route: Route, ship: Ship, tracker: Trac
       writer: tracker, contract: tracker.contract, stateDir: ship.stateDir, route: routeSlug(route.route), role,
       seats: route.resolved?.seats ?? {},
       checkout: (t) => { const r = repoConfigFor(route, t); return r ? { dir: r.target.dir, cfg: r.cfg } : null; },
+      onLanded: reviewRecorded(route, ship, tracker, log),
       log,
     });
   } catch (e) {
     log.warn(`could not replay pending hand-offs: ${(e as Error).message}`, { step: 'handoff' });
     return [];
   }
+}
+
+/** The review step for a push recorded outside the run's own hand-off check (CREW-5061). */
+function reviewRecorded(route: Route, ship: Ship, tracker: Tracker, log: HandoffLog) {
+  return async (t: Ticket, role: string, sha: string): Promise<void> => {
+    const seatId = route.resolved?.seats[role as RoleName];
+    if (!route.prReview || !seatId || (role !== 'dev' && role !== 'design')) return;
+    try {
+      const r = repoConfigFor(route, t);
+      if (r) await reviewAfterPush(route, ship, tracker, t, r.target, r.cfg, seatId, sha, false, log);
+    } catch (e) {
+      log.warn(`${displayKey(t)}: pull request review step failed: ${(e as Error).message}`, { ticket: t.issue_id, step: 'review' });
+    }
+  };
 }
 
 export const STRAY_HANDOFF_MARKER = calloutHeader('WARNING', 'Stray Hand-off');
@@ -1012,6 +1046,8 @@ export interface StrayGuardInput {
   shipName?: string;
   /** Resolves the checkout for a candidate; `null` when this ship has no clone of its repo. */
   checkout(t: Ticket): { dir: string; cfg: EffectiveRepoConfig } | null;
+  /** Told of each stray hand-off whose push was recorded, so it is reviewed like any other. */
+  onPushed?(t: Ticket, role: string, sha: string): Promise<void>;
   log: HandoffLog;
 }
 
@@ -1068,6 +1104,7 @@ export async function guardStrayHandoffs(i: StrayGuardInput): Promise<void> {
       i.log.warn(`${displayKey(t)} was handed off by a run that did not claim it`, at);
       if (v.kind === 'pushed') {
         await i.writer.postEvent(t.id, pushedEventBody(v.sha, v.remote, v.branch), i.seatId, 'pushed', pushedEventExtra(co.dir, v.remote, co.cfg.branch.base, v.sha, v.branch, co.cfg.release.footprintHolds === true));
+        await i.onPushed?.(t, i.role, v.sha);
       } else if (v.kind === 'bounce') {
         // The remote tip is only "ours to bounce" when this checkout's branch is
         // missing from it or strictly ahead of it. A remote that is ahead of (or
@@ -1120,6 +1157,7 @@ async function guardRunStrays(
       ...(identity.kind === 'agent' && identity.keyId ? { runKeyId: identity.keyId } : {}),
       myShipId: affinity?.shipId ?? null, shipName: ship.name,
       checkout: (t) => { const r = repoConfigFor(route, t); return r ? { dir: r.target.dir, cfg: r.cfg } : null; },
+      onPushed: reviewRecorded(route, ship, tracker, log),
       log,
     });
   } catch (e) {

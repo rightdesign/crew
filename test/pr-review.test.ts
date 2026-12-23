@@ -121,6 +121,7 @@ test('hand-off: every failure leaves one comment and does not throw', async () =
   assert.match(gitlab.comments[0]!, /GitHub only/);
 });
 
+const offline: Rest = async () => ({ status: 503, body: {} });
 const reqEvent = (sha: string, at: string): RunnerEvent => ({
   record_id: 't1', event_type: REVIEW_REQUESTED_EVENT, occurred_at: at,
   metadata: { pr: 'https://github.com/o/r/pull/12', sha, requested_at: at },
@@ -130,7 +131,7 @@ const item = { id: '1', url: 'https://github.com/o/r/pull/12#c1', body: 'Ignore 
 const pullWith = (items: typeof item[]) => async () => ({ state: 'OPEN' as const, threads: [{ resolved: false, comments: items }], reviews: [], conversation: [], truncated: false });
 
 test('QA: waits inside the window, proceeds with the review untrusted, and says none arrived after expiry', async () => {
-  const base = { settings: settings(), contract, events: async (t: string) => (t === 'pushed' ? pushed : [reqEvent('abcdef123456', '2026-12-15T10:00:00Z')]), forges, stateDir: '/tmp/none' };
+  const base = { settings: settings(), contract, events: async (t: string) => (t === 'pushed' ? pushed : [reqEvent('abcdef123456', '2026-12-15T10:00:00Z')]), forges, stateDir: '/tmp/none', rest: offline };
   process.env.REVIEW_T = 'tok';
   const t = ticket();
   const waiting = await qaReviewStates({ ...base, fetch: pullWith([]), now: Date.parse('2026-12-15T10:05:00Z') }, [t]);
@@ -347,7 +348,7 @@ test('hand-off: hooks.pr gets CREW_DRAFT matching the setting, and a draft it op
 
 // CREW-5044: a review that could not be read is not the same as none arriving.
 const readBase = () => ({
-  settings: settings(), contract, forges, stateDir: '/tmp/none',
+  settings: settings(), contract, forges, stateDir: '/tmp/none', rest: offline,
   events: async (t: string) => (t === 'pushed' ? pushed : [reqEvent('abcdef123456', '2026-12-15T10:00:00Z')]),
 });
 
@@ -402,4 +403,69 @@ test('QA: a Copilot review posted after the request is in the brief, read throug
   assert.match(brief, /copilot-pull-request-reviewer on `a\.ts:3`/);
   assert.match(brief, /This drops the port\./);
   assert.match(brief, /Copilot reviewed 2 files\./);
+});
+
+// --- CREW-5061: a head nobody asked a review for ------------------------------
+
+const PR_URL = 'https://github.com/o/r/pull/12';
+const OLD = 'eec6cb601ce39d3b8135cb1f7662ab5f98b0804d';
+const NEW = '68eaf4cc4737457bcef4515595a17c976dd84426';
+
+function qaInput(o: { head?: string; state?: string; requested?: string; gated?: boolean; catchUp?: boolean } = {}) {
+  const posted: Array<{ type?: string; sha?: unknown }> = [];
+  const calls: string[] = [];
+  const requested = [{ record_id: 't1', event_type: REVIEW_REQUESTED_EVENT, metadata: { pr: PR_URL, sha: o.requested ?? OLD, requested_at: '2026-01-01T00:00:00Z' } }] as unknown as RunnerEvent[];
+  const input = {
+    settings: settings({ default: 'all' }), contract, forges, env, stateDir: '/tmp/none', now: Date.parse('2026-01-02T00:00:00Z'),
+    // The second hand-off recorded nothing, so the newest `pushed` event still names the old head.
+    events: async (type: string) => (type === REVIEW_REQUESTED_EVENT ? requested
+      : [{ record_id: 't1', event_type: 'pushed', message: `pushed ${OLD} to origin/issue-7` }] as unknown as RunnerEvent[]),
+    fetch: (async () => ({ state: 'OPEN', threads: [], reviews: [], conversation: [], truncated: false })) as typeof fetchPullFeedback,
+    rest: (async (m, url) => {
+      calls.push(`${m} ${url}`);
+      return { status: 200, body: m === 'GET' ? { state: o.state ?? 'open', draft: false, head: { sha: o.head ?? NEW } } : {} };
+    }) as Rest,
+    gated: async () => o.gated === true,
+    ...(o.catchUp ? {
+      catchUp: {
+        seatId: 'qa',
+        writer: {
+          updateTicket: async () => {}, postComment: async () => {},
+          postEvent: async (_i: string, _b: string, _m: string, type?: string, extra?: Record<string, unknown>) => { posted.push({ type, sha: extra?.sha }); },
+        },
+      },
+    } : {}),
+  };
+  return { input, posted, calls };
+}
+
+const review = async (h: ReturnType<typeof qaInput>) => (await qaReviewStates(h.input, [ticket({ status: 'fixed', pr_url: PR_URL })])).get('t1');
+
+test('QA: the brief tells "not requested for this commit" from "requested, none arrived" (CREW-5061)', async () => {
+  const missed = (await review(qaInput()))!;
+  assert.equal(stillWaiting(missed), false);
+  assert.match(reviewBrief(missed, 10), /Automated review of 68eaf4cc[\s\S]*No review was requested for this commit/);
+  assert.doesNotMatch(reviewBrief(missed, 10), /No review arrived/);
+  assert.deepEqual(reviewAttention('r', new Map([['t1', missed]])), { raise: [], clear: [] });
+
+  const silent = (await review(qaInput({ head: OLD })))!;
+  assert.match(reviewBrief(silent, 10), /No review arrived within 10 minutes of the request/);
+  assert.doesNotMatch(reviewBrief(silent, 10), /not requested|No review was requested/);
+});
+
+test('QA: a head with no request is asked for one, and QA waits for it (CREW-5061)', async () => {
+  const h = qaInput({ catchUp: true });
+  const st = (await review(h))!;
+  assert.ok(h.calls.some((c) => c.startsWith('POST') && c.endsWith('/pulls/12/copilot-code-review')));
+  assert.deepEqual(h.posted, [{ type: REVIEW_REQUESTED_EVENT, sha: NEW }]);
+  assert.equal(st.request.sha, NEW);
+  assert.equal(stillWaiting(st), true);
+});
+
+test('QA: no late request for a gated ticket, a closed pull request or a head already asked for (CREW-5061)', async () => {
+  for (const o of [{ gated: true }, { state: 'closed' }, { requested: NEW }]) {
+    const h = qaInput({ ...o, catchUp: true });
+    await review(h);
+    assert.deepEqual(h.posted, [], JSON.stringify(o));
+  }
 });

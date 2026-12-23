@@ -395,6 +395,8 @@ export interface ReviewState {
   expired: boolean;
   /** Why the review could not be read; absent when it was read, even if it was empty. */
   error?: string;
+  /** No review was requested for `request.sha`, the commit under test; `request.pr` is empty with no pull request. */
+  notRequested?: boolean;
 }
 
 export interface ReadReviewInput {
@@ -402,7 +404,7 @@ export interface ReadReviewInput {
   contract: Contract;
   ticket: Ticket;
   requestedEvents: RunnerEvent[];
-  /** The sha QA is testing (the ticket's newest push); a request for another head does not count. */
+  /** The sha QA is testing (the pull request's head, else the newest push); a request for another one does not count. */
   head?: string;
   forges: ForgesConfig | undefined;
   stateDir: string;
@@ -411,12 +413,14 @@ export interface ReadReviewInput {
   env?: NodeJS.ProcessEnv;
 }
 
-/** What the review of the tested head says, or null when the ticket has none requested. Never throws. */
+const sameSha = (a: string, b: string): boolean => a.startsWith(b.slice(0, 8)) || b.startsWith(a.slice(0, 8));
+
+/** What the review of the tested head says, or null when no request for it is on record. Never throws. */
 export async function readReviewState(i: ReadReviewInput): Promise<ReviewState | null> {
   if (!i.settings) return null;
   const request = latestRequest(i.requestedEvents, i.ticket.id);
   if (!request) return null;
-  if (i.head && request.sha && !i.head.startsWith(request.sha.slice(0, 8)) && !request.sha.startsWith(i.head.slice(0, 8))) return null;
+  if (i.head && request.sha && !sameSha(i.head, request.sha)) return null;
   const ref = parsePullUrl(request.pr);
   let items: RawComment[] = [];
   let error: string | undefined;
@@ -445,7 +449,7 @@ export function reviewAttention(route: string, states: Map<string, ReviewState>)
   const read = new Set<string>();
   for (const s of states.values()) {
     const ref = parsePullUrl(s.request.pr);
-    if (!ref) continue;
+    if (!ref || s.notRequested) continue;
     const key = prFeedbackKey(route, ref.remote);
     if (s.error) raise.set(key, prFeedbackUnreadableItem(route, ref.host, ref.remote, s.error));
     else read.add(key);
@@ -467,7 +471,10 @@ const MAX_ITEM_CHARS = 1500;
 
 /** The section QA's brief carries. */
 export function reviewBrief(s: ReviewState, waitMinutes: number): string {
-  const head = `### Automated review of ${s.request.sha.slice(0, 8)} (${s.request.pr})`;
+  const head = `### Automated review of ${s.request.sha.slice(0, 8) || 'this commit'}${s.request.pr ? ` (${s.request.pr})` : ''}`;
+  if (s.notRequested) {
+    return `${head}\n\nNo review was requested for this commit${s.request.pr ? '; any review on the pull request is of an earlier one' : ''}. Go on with your own testing, and say in your verdict that no review was requested for this commit.`;
+  }
   if (s.error) {
     return `${head}\n\nThe review could not be read: ${s.error}. A review may be on the pull request. Go on with your own testing, and say in your verdict that the review could not be read and why.`;
   }
@@ -599,12 +606,81 @@ export interface QaReviewInput {
   fetch?: typeof fetchPullFeedback;
   now?: number;
   env?: NodeJS.ProcessEnv;
+  rest?: Rest;
+  /** Reads label names, so a ticket the route did not select is left alone (CREW-4928). */
+  labelNames?: LabelNameLookup;
+  /** Whether the review gate covers the ticket (CREW-5000): it is reviewed after `verified`, not here. */
+  gated?: (t: Ticket) => Promise<boolean>;
+  /** Requests the review a hand-off did not (CREW-5061); absent reads only. */
+  catchUp?: { writer: ReviewWriter; seatId: string };
   /** Told why the events that say which tickets asked for a review could not be read. */
   onError?: (why: string) => void;
 }
 
+/** The open pull request's head sha as the forge has it; null when it is closed or cannot be read. */
+async function openPullHead(i: QaReviewInput, ref: NonNullable<ReturnType<typeof parsePullUrl>>): Promise<{ sha: string | null; closed: boolean }> {
+  try {
+    const token = readForgeToken(i.forges, ref.host, i.stateDir, i.env);
+    if (!token) return { sha: null, closed: false };
+    const r = await (i.rest ?? restFor(token))('GET', `${apiBase(ref.host)}/repos/${ref.remote}/pulls/${ref.number}`);
+    const p = r.body as { state?: string; head?: { sha?: string } } | null;
+    if (r.status >= 300) return { sha: null, closed: false };
+    return { sha: p?.head?.sha ?? null, closed: p?.state === 'closed' };
+  } catch {
+    return { sha: null, closed: false };
+  }
+}
+
+/** Requests the review of `head` on the ticket's existing pull request; true once the request is on record. */
+async function requestMissed(
+  i: QaReviewInput, t: Ticket, url: string, ref: NonNullable<ReturnType<typeof parsePullUrl>>, head: string,
+): Promise<boolean> {
+  if (!i.catchUp) return false;
+  const { writer, seatId } = i.catchUp;
+  let requested = false;
+  await reviewAtHandoff({
+    settings: i.settings, contract: i.contract, hasPrUrlColumn: false,
+    // Set here so a table with no `pr_url` column still asks on the known pull request.
+    ticket: { ...t, [i.contract.columns.prUrl]: url }, labelNames: i.labelNames, seatId,
+    forges: i.forges, stateDir: i.stateDir, host: ref.host, remote: ref.remote, sha: head,
+    // The pull request exists, so none of what opening one needs is read.
+    branch: '', base: '', title: '', rest: i.rest, env: i.env,
+    writer: {
+      updateTicket: (id, patch) => writer.updateTicket(id, patch),
+      postComment: (id, body, member) => writer.postComment(id, body, member),
+      ...(writer.events ? { events: (type: string) => writer.events!(type) } : {}),
+      postEvent: async (id, body, member, type, extra) => {
+        await writer.postEvent(id, body, member, type, extra);
+        if (type === REVIEW_REQUESTED_EVENT) requested = true;
+      },
+    },
+  });
+  return requested;
+}
+
+/** The review state of one QA candidate, asking for the review its head is missing. */
+async function qaReviewState(i: QaReviewInput, t: Ticket, requested: RunnerEvent[], pushed: RunnerEvent[]): Promise<ReviewState | null> {
+  const last = latestRequest(requested, t.id);
+  const url = String((t as Record<string, unknown>)[i.contract.columns.prUrl] ?? '') || last?.pr || '';
+  const ref = parsePullUrl(url);
+  const forge = ref ? await openPullHead(i, ref) : { sha: null, closed: false };
+  const head = forge.sha ?? headOf(pushed, t.id);
+  const read = await readReviewState({
+    settings: i.settings, contract: i.contract, ticket: t, requestedEvents: requested, head,
+    forges: i.forges, stateDir: i.stateDir, now: i.now, fetch: i.fetch, env: i.env,
+  });
+  if (read || forge.closed) return read;
+  const { labels } = await resolveTicketLabels(t, i.contract.columns.labels, i.labelNames);
+  if (!reviewSelected(i.settings, labels) || await i.gated?.(t)) return null;
+  const now = i.now ?? Date.now();
+  if (ref && forge.sha && await requestMissed(i, t, url, ref, forge.sha)) {
+    return { request: { pr: url, sha: forge.sha, at: now }, items: [], expired: i.settings!.waitMinutes <= 0 };
+  }
+  return { request: { pr: ref ? url : '', sha: head ?? '', at: now }, items: [], expired: true, notRequested: true };
+}
+
 /**
- * For QA's candidates: the review state of each ticket that has one requested.
+ * For QA's candidates: the review state of each ticket the step covers.
  * The wait lives here, in the runner, before a QA run starts, so a lane never
  * burns a run waiting; a ticket still inside its wait is simply not offered.
  * Never throws; with the step off it reads nothing.
@@ -615,10 +691,7 @@ export async function qaReviewStates(i: QaReviewInput, tickets: Ticket[]): Promi
   try {
     const [requested, pushed] = await Promise.all([i.events(REVIEW_REQUESTED_EVENT), i.events('pushed')]);
     for (const t of tickets) {
-      const st = await readReviewState({
-        settings: i.settings, contract: i.contract, ticket: t, requestedEvents: requested, head: headOf(pushed, t.id),
-        forges: i.forges, stateDir: i.stateDir, now: i.now, fetch: i.fetch, env: i.env,
-      });
+      const st = await qaReviewState(i, t, requested, pushed);
       if (st) out.set(t.id, st);
     }
   } catch (e) { i.onError?.(why(e)); /* a review that cannot be looked up is not waited for */ }

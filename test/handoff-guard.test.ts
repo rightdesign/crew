@@ -8,9 +8,10 @@ import { execFileSync } from 'node:child_process';
 import { DEFAULT_CONTRACT } from '../src/contract.ts';
 import { resolveRepoConfig } from '../src/repo-config.ts';
 import {
-  EVENT_MESSAGE_LIMIT, boundNote, inspectHandoff, inspectRemoteHandoff, describeGuardError, enforceHandoff, acceptanceLines, describeHandoffPush, guardStrayHandoffs, pushedEventBody, HANDOFF_BOUNCED_MARKER, STRAY_HANDOFF_MARKER,
+  EVENT_MESSAGE_LIMIT, boundNote, inspectHandoff, inspectRemoteHandoff, describeGuardError, enforceHandoff, acceptanceLines, describeHandoffPush, guardStrayHandoffs, pushedEventBody, reviewAfterPush, HANDOFF_BOUNCED_MARKER, STRAY_HANDOFF_MARKER,
   type HandoffWriter, type HandoffLog,
 } from '../src/handoff-guard.ts';
+import { reviewAtHandoff } from '../src/pr-review.ts';
 import type { Ticket } from '../src/tracker.ts';
 
 const sh = (cwd: string, ...args: string[]) =>
@@ -349,7 +350,9 @@ test('stray: an unheld fixed ticket with a pushed local branch gets its pushed e
   const f = fixture();
   sh(f.wt, 'push', '-q', '--set-upstream', 'origin', 'crew-9');
   const h = harness(ticket());
-  await guardStrayHandoffs(stray(f, h, ticket({ held_by_ship_id: null })));
+  const reviewed: string[] = [];
+  await guardStrayHandoffs({ ...stray(f, h, ticket({ held_by_ship_id: null })), onPushed: async (_t, _r, sha) => { reviewed.push(sha); } });
+  assert.deepEqual(reviewed, [sh(f.wt, 'rev-parse', 'HEAD')]);
   assert.deepEqual(h.patches, []);
   assert.deepEqual(h.notes, [pushedEventBody(sh(f.wt, 'rev-parse', 'HEAD'), 'origin', 'crew-9')]);
 });
@@ -796,4 +799,67 @@ test('repair: a ship with no worktree for the ticket behaves as before (CREW-338
   const out = await enforceHandoff(input(f, h));
   assert.equal(out.kind, 'unverified');
   assert.ok(branchesOf(f.dir).includes('other-name'));
+});
+
+// --- CREW-5061: every recorded push is reviewed, and a failed review is said ----
+
+for (const draft of [false, true]) {
+  test(`review: a second hand-off on a ${draft ? 'draft' : 'ready'} pull request, base merged in between, requests the review for the new head (CREW-5061)`, async () => {
+    const f = fixture();
+    const requests: Array<unknown> = [];
+    const hit: string[] = [];
+    let url: string | undefined;
+    const handOff = async () => {
+      sh(f.wt, 'push', '-q', '--set-upstream', 'origin', 'crew-9');
+      const h = harness(ticket());
+      const out = await enforceHandoff(input(f, h));
+      assert.equal(out.kind, 'pushed');
+      if (out.kind !== 'pushed') return;
+      await reviewAtHandoff({
+        settings: { default: 'all', optInLabel: 'pr-review', optOutLabel: 'no-pr-review', reviewers: ['copilot'], draft, waitMinutes: 10 },
+        contract: DEFAULT_CONTRACT, ticket: ticket(url ? { pr_url: url } : {}), hasPrUrlColumn: true, seatId: 'seat-dev',
+        forges: { 'github.com': { username: 'x', token: { source: 'env', var: 'T' } } }, env: { T: 'tok' }, stateDir: '/tmp/none',
+        host: 'github.com', remote: 'o/r', branch: 'crew-9', base: 'main', sha: out.sha, title: 't',
+        fetcher: async () => ({ ok: true, status: 200, json: async () => [] }),
+        rest: async (m, u) => {
+          hit.push(`${m} ${u}`);
+          if (m === 'POST' && u.endsWith('/pulls')) return { status: 201, body: { number: 12, html_url: 'https://github.com/o/r/pull/12' } };
+          return { status: 200, body: { draft, state: 'open', body: 'Opened by crew for CREW-9' } };
+        },
+        writer: {
+          updateTicket: async (_i, p) => { url = String(p.pr_url); },
+          postComment: async () => {},
+          postEvent: async (_i, _b, _m, type, extra) => { if (type === 'review_requested') requests.push(extra?.sha); },
+        },
+      });
+    };
+    await handOff();
+    const first = sh(f.wt, 'rev-parse', 'HEAD');
+    writeFileSync(join(f.dir, 'c.txt'), 'c');
+    sh(f.dir, 'add', '.');
+    sh(f.dir, 'commit', '-qm', 'base moved');
+    sh(f.wt, 'merge', '-q', '--no-edit', 'main');
+    await handOff();
+    const second = sh(f.wt, 'rev-parse', 'HEAD');
+    assert.notEqual(second, first);
+    assert.deepEqual(requests, [first, second]);
+    assert.equal(hit.filter((c) => c.endsWith('/pulls/12/copilot-code-review')).length, 2);
+    assert.equal(hit.filter((c) => c.startsWith('POST') && c.endsWith('/pulls')).length, 1);
+  });
+}
+
+test('review: a step that throws leaves a comment on the ticket naming the reason (CREW-5061)', async () => {
+  const comments: string[] = [];
+  const warns: string[] = [];
+  const tracker = {
+    ticket: async () => { throw new Error('tracker said 502'); },
+    postComment: async (_id: string, body: string) => { comments.push(body); },
+  } as unknown as Parameters<typeof reviewAfterPush>[2];
+  await reviewAfterPush(
+    { prReview: {} } as Parameters<typeof reviewAfterPush>[0], {} as Parameters<typeof reviewAfterPush>[1], tracker, ticket(),
+    { dir: '/tmp/none', name: 'r' }, cfg('/tmp/none'), 'seat-dev', 'abcdef123456', false, { emit: () => {}, warn: (m) => { warns.push(m); } },
+  );
+  assert.equal(comments.length, 1);
+  assert.match(comments[0]!, /no review was requested for abcdef12[\s\S]*tracker said 502/);
+  assert.match(warns[0]!, /tracker said 502/);
 });

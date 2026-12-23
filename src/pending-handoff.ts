@@ -103,6 +103,8 @@ export interface ReplayInput {
   checkout(ticketRow: Awaited<ReturnType<HandoffWriter['ticket']>>): { dir: string; cfg: EffectiveRepoConfig } | null;
   log: HandoffLog;
   now?: Date;
+  /** Told of each hand-off that landed, with the sha it recorded. Must not throw. */
+  onLanded?(ticketRow: Awaited<ReturnType<HandoffWriter['ticket']>>, role: string, sha: string): Promise<void>;
 }
 
 const firstLine = (s: string): string => s.trim().split('\n')[0] ?? '';
@@ -154,6 +156,7 @@ export async function replayPendingHandoffs(i: ReplayInput): Promise<string[]> {
       removePendingHandoff(i.stateDir, rec.ticketRecordId);
       i.log.emit(`${displayKey(t)}: replayed a pending hand-off at ${v.sha.slice(0, 7)} — handed on to QA`, at);
       landed.push(t.id);
+      await i.onLanded?.(t, rec.role, v.sha);
     } catch (e) {
       const attempts = rec.attempts + 1;
       writePendingHandoff(i.stateDir, {

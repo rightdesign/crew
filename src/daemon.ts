@@ -99,7 +99,7 @@ import { decideFleet } from './fleet.ts';
 import { runStalledSweep } from './stalled.ts';
 import { styleGuideForRun } from './style-guide.ts';
 import { type AgentPlan, AgentSpawnError, WorkspaceAuthRefused, WorkspaceAllowanceExhausted, streamShowsAllowanceRefusal, planAgentRun, spawnAgent } from './agent.ts';
-import { guardRunHandoff, replayRoutePending } from './handoff-guard.ts';
+import { guardRunHandoff, replayRoutePending, repoConfigFor, reviewIsGated } from './handoff-guard.ts';
 import { listPendingHandoffs } from './pending-handoff.ts';
 import { replayQueuedAgentRuns, replayQueuedTicketCounters } from './agent-log.ts';
 import { loadRepoConfigTolerant, resolveRepoConfig } from './repo-config.ts';
@@ -1443,6 +1443,12 @@ async function runRoleAgentLocked(
       if (role === 'qa' && route.prReview) {
         reviewStates = await qaReviewStates({
           settings: route.prReview, contract, events: (type) => tracker.events(type), forges: ship.forges, stateDir: ship.stateDir,
+          // CREW-5061: a head no hand-off asked a review for is asked for here, before QA takes it.
+          catchUp: { writer: tracker, seatId: seat }, labelNames: (ids) => tracker.labelNames(ids),
+          gated: async (t) => {
+            const r = repoConfigFor(route, t);
+            return !!r && reviewIsGated(route, tracker, r.cfg, r.target.forgeHost, t);
+          },
           onError: (w) => emit.warn(`pull request reviews not looked up: ${w}`, { step: 'select', role }),
         }, runnable);
         // CREW-5044: a review that cannot be read is a fault of this ship, not an empty review.
