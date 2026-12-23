@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isTransientError, transientBackoffMs, describeCause } from '../src/outage.ts';
 import { runDaemonLoop, type PassResult } from '../src/daemon.ts';
+import { routeStopFor, classifyFailure } from '../src/failure-fault.ts';
 
 const idle: PassResult = { pending: [], started: [], skipped: [] };
 const withCause = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('x'), { code }) });
@@ -15,6 +16,23 @@ test('classifier: each transient cause shape', () => {
   assert.ok(isTransientError(new Error('HTTP 502')));
   assert.ok(isTransientError(new Error('HTTP 504')));
   assert.ok(isTransientError(new SyntaxError(`Unexpected token '<', "<html>" is not valid JSON`)));
+});
+
+// CREW-5083: a tracker request names its status as `<method> <path> -> <status>: <body>`.
+const restarting = (status: number) =>
+  new Error(`GET /data-models/5be396b9-1dce-44ae-ba2d-cd67434cd19e/records?${'x'.repeat(300)} -> ${status}: <!DOCTYPE html>`);
+
+test('classifier: a tracker request answered 502, 503 or 504 is transient and stops nothing', () => {
+  for (const status of [502, 503, 504]) {
+    const err = restarting(status);
+    assert.ok(isTransientError(err), String(status));
+    assert.equal(routeStopFor('issues/issues', err), null);
+    for (const source of ['pass', 'release', 'run'] as const) assert.deepEqual(classifyFailure(source, err), { fault: 'transient' }, source);
+  }
+});
+
+test('classifier: other statuses after the arrow are not transient', () => {
+  for (const status of [401, 422, 500, 5020]) assert.equal(isTransientError(restarting(status)), false, String(status));
 });
 
 test('classifier: 401, 422 and bugs are not transient', () => {

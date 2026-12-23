@@ -27,7 +27,8 @@ function codeOf(e: unknown): string | undefined {
 
 /**
  * True for a network error (`fetch failed`, ECONNRESET, ECONNREFUSED,
- * ETIMEDOUT, EAI_AGAIN), an HTTP 502/503/504, or a non-JSON body where the API
+ * ETIMEDOUT, EAI_AGAIN), an HTTP 502/503/504 (also as a tracker request names
+ * it, `GET /path -> 502: …`, CREW-5083), or a non-JSON body where the API
  * should have answered JSON (the proxy's HTML fallback). A 401, a 422 or a
  * thrown bug is not transient.
  */
@@ -40,7 +41,7 @@ export function isTransientError(err: unknown): boolean {
     if (code && NETWORK_CODES.includes(code)) return true;
   }
   if (NETWORK_CODES.some((c) => msg.includes(c))) return true;
-  if (/\b(?:HTTP|status)\s*:?\s*(502|503|504)\b/i.test(msg) || /^(502|503|504)\b/.test(msg)) return true;
+  if (/\b(?:HTTP|status)\s*:?\s*(502|503|504)\b/i.test(msg) || /^(502|503|504)\b/.test(msg) || /-> (502|503|504)\b/.test(msg)) return true;
   if (err instanceof SyntaxError && /Unexpected token '?<|is not valid JSON|Unexpected end of JSON/.test(msg)) return true;
   return false;
 }
