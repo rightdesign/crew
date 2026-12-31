@@ -17,6 +17,10 @@ squash-merges every verified ticket, then in one following commit adds one
 largest `Bump:` in the batch. It pushes `main` and the annotated `v<x.y.z>`
 tag; the tag triggers `.github/workflows/publish.yml`, which publishes to npm.
 
+## [0.210.8] — 2026-12-31
+
+- When a ship has no Pair row to use, `crew periscope up` now says to add one and link it to the Pair agent, instead of offering a reconnect that cannot fix it (CREW-5172)
+
 ## [0.210.7] — 2026-12-31
 
 - A route that has no Pair seat stored now picks up this ship's Pair row on its next cycle, and a failed `crew periscope up` raises a reconnect item instead of only logging an error (CREW-5171)
