@@ -181,7 +181,7 @@ import {
 import { getSessionStore, describeKeyStore, describeSecretStore } from './secret-store.ts';
 import { mintMissingSeatKeys, describeMintOutcome, type MintOutcome, revokeSeatKeys, describeRevokeOutcome, canMintAgentKeys, mintRefusalDetail, withFoundSeats, resolveSeatKey, resolveReleaseKey, SEAT_KEY_ROLES, describeStoreError } from './seat-keys.ts';
 import { checkCapabilities, describeCapability, missLine, capabilityStep } from './capability-check.ts';
-import { ConnectSteps, CREW_WRITE_FAILURE } from './connect-attention.ts';
+import { ConnectSteps, CREW_WRITE_FAILURE, connectIncompleteItem } from './connect-attention.ts';
 import { routeAvatarFailures } from './persona-avatars.ts';
 import { syncPersonas, fetchKeyRole, isAdminRole, isForbidden, personaDefaultPrompt, describeSyncOutcome, describeCrewLink, AgentsSyncError, fetchPersonaPrompt, personaPromptOptions, fetchSeatPersona, resolveAgentId, currentPersonaPrompt, PERSONA_NAME } from './agents.ts';
 import { runAgentsSync } from './agents-sync-run.ts';
@@ -7241,7 +7241,17 @@ switch (command) {
       const caps = periscopeCaps(cfg.ship as typeof cfg.ship & PeriscopeLimits);
       const shellP = resolveShell(repoP.config.shell ?? cfg.ship.shell);
       const pairId = a.assignee ?? routeP.resolved.seats.pair;
-      if (!pairId) throw new PeriscopeError(`route ${routeP.route} has no Pair seat — pass --assignee CREW_ROW_ID`);
+      if (!pairId) {
+        // CREW-5171: an item a client can act on, not only a line in the event log.
+        if (!dryRun) {
+          await raiseShipAttention({ state: new State(cfg.ship.stateDir), emit, route: routeP, ship: cfg.ship }, connectIncompleteItem(routeP.route, {
+            step: 'seat:pair', message: 'no Pair seat is stored for this route, so it cannot host a periscope',
+            action: 'reconnect', role: 'pair', blocks: 'seat',
+          }));
+        }
+        throw Object.assign(new PeriscopeError(`route ${routeP.route} has no Pair seat — pass --assignee CREW_ROW_ID`),
+          { fix: `\`crew connect ${routeP.route}\`` });
+      }
       const crewP = await trackerP.crewRows();
       const operatorName = crewP.find((r) => r.id === routeP.resolved!.operator)?.name ?? 'Pair';
       const memberId = routeP.resolved.seats.pair ?? routeP.resolved.operator;
@@ -7394,7 +7404,7 @@ switch (command) {
       }
     } catch (e) {
       if (e instanceof PeriscopeError || e instanceof ConfigError) {
-        emit.error(withFix(`crew periscope: ${e.message}`, '`crew periscope list`'));
+        emit.error(withFix(`crew periscope: ${e.message}`, (e instanceof PeriscopeError && e.fix) || '`crew periscope list`'));
         if (e instanceof LivePeriscopeError && jsonP) process.stdout.write(`${JSON.stringify(e.data)}\n`);
         process.exit(1);
       }

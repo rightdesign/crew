@@ -543,3 +543,17 @@ test('a write the board refuses is a message too', async () => {
     }
   } finally { await s.stop(); }
 });
+
+test('periscope up on a route with no Pair seat raises a reconnect item and names connect', async () => {
+  const s = await ship([[]]);
+  try {
+    const r = await s.run('periscope', 'up', 'r0/issues', 'repo0', '--topic', 'x', '--no-open');
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /has no Pair seat — pass --assignee CREW_ROW_ID — try: `crew connect r0\/issues`/);
+    assert.doesNotMatch(r.out, /crew periscope list/);
+    const status = await s.run('status', '--json', '--no-tracker');
+    const doc = JSON.parse(status.out.slice(status.out.indexOf('{'))) as { ship: { attention: Array<{ key: string; remedy: { action: string; route?: string }; blocks?: { scope: string } }> } };
+    const item = doc.ship.attention.find((i) => i.key === 'connect_incomplete:r0/issues:seat:pair');
+    assert.deepEqual([item?.remedy.action, item?.remedy.route, item?.blocks?.scope], ['reconnect', 'r0/issues', 'seat'], status.out);
+  } finally { await s.stop(); }
+});

@@ -255,7 +255,7 @@ export async function repairRepoList(o: RepairContext, rows: RepoListRow[]): Pro
   });
 }
 
-// ---- seat links, the release seat, the operator, the ship's key -----------
+// ---- seat links, the Pair and release seats, the operator, the ship's key -----------
 
 export interface RowRepairInput extends RepairContext {
   crewRows: CrewRow[];
@@ -398,6 +398,43 @@ async function repairReleaseSeat(o: RowRepairInput, agents: () => Promise<AgentR
     failure: 'this ship’s release seat is not stored and could not be written',
     run: async () => patchResolved(o, (t) => {
       t.releaseSeat = id;
+      if (t.holds) t.holds = t.holds.filter((h) => h.id !== id);
+    }),
+  });
+}
+
+/**
+ * The route stores no Pair seat although one Crew row of this ship is linked to
+ * the Pair agent, such as a row added after the last connect (CREW-5171). Two
+ * are a person's choice. None is nothing to say: Pair is optional, and its row
+ * is never claimed or created.
+ */
+async function repairPairSeat(o: RowRepairInput, agents: () => Promise<AgentRows | undefined>, shipId: string | undefined): Promise<void> {
+  const resolved = o.route.resolved!;
+  const condition = 'seat:pair';
+  if (resolved.seats.pair || !shipId) { settleCondition(o.state, o.route.route, condition); return; }
+  if (!existsSync(resolvedPathFor(o.ship.stateDir, o.route.route))) return;
+  const taken = new Set([...Object.values(resolved.seats), resolved.releaseSeat]);
+  const mine = o.crewRows.filter((c) => c.ship_id === shipId && c.agent_id && !taken.has(c.id));
+  let candidates: CrewRow[] = [];
+  if (mine.length > 0) {
+    const agentRows = await agents();
+    if (!agentRows) return;
+    const pairAgent = personaRow(agentRows, PERSONA_NAME.pair, resolved.projectId)?.id;
+    candidates = mine.filter((c) => c.agent_id === pairAgent);
+  }
+  if (candidates.length === 0) { settleCondition(o.state, o.route.route, condition); return; }
+  if (candidates.length > 1) {
+    await needsChoice(o, condition, 'pair', `${candidates.length} Crew rows of this ship are linked to the Pair agent, so a person has to choose the Pair seat`);
+    return;
+  }
+  const id = candidates[0]!.id;
+  await attemptRepair(o, {
+    condition, signature: id,
+    what: 'the Pair seat', cause: 'the Crew table had this ship’s row and the route stored none',
+    failure: 'this ship’s Pair seat is not stored and could not be written',
+    run: async () => patchResolved(o, (t) => {
+      t.seats.pair = id;
       if (t.holds) t.holds = t.holds.filter((h) => h.id !== id);
     }),
   });
@@ -662,6 +699,7 @@ export async function repairRows(o: RowRepairInput): Promise<void> {
   const mine = myRow(o);
   const steps = [
     () => settleCrewWrite(o),
+    () => repairPairSeat(o, agents, mine?.row.id),
     () => repairSeatLinks(o, agents, mine?.row.id),
     () => repairReleaseSeat(o, agents, mine?.row.id),
     () => repairReleaseLink(o, agents, mine?.row.id),

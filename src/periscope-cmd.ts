@@ -21,7 +21,10 @@ import { pointedAtEnv, type PointedAt } from './periscope-pointed.ts';
 import { proxyPortFor } from './ports.ts';
 import type { PreviewRelay } from './periscope-relay.ts';
 
-export class PeriscopeError extends Error {}
+export class PeriscopeError extends Error {
+  /** The command that resolves it, when `crew periscope list` would not explain anything. */
+  fix?: string;
+}
 
 /** A live Periscopes row that already exists for a ticket (CREW-2871). */
 export interface LivePeriscope { ship: string; url: string; worktree: string }

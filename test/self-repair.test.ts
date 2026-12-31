@@ -24,7 +24,7 @@ delete process.env.CREW_API_KEY;
 
 const AGENTS: Row[] = [
   { id: 'a-dev', name: 'Developer' }, { id: 'a-design', name: 'Design' }, { id: 'a-qa', name: 'QA' },
-  { id: 'a-triage', name: 'Triage' }, { id: 'a-release', name: 'Release agent' },
+  { id: 'a-triage', name: 'Triage' }, { id: 'a-release', name: 'Release agent' }, { id: 'a-pair', name: 'Pair' },
 ];
 
 /** Crew rows with nothing to repair. */
@@ -121,6 +121,41 @@ test('a release seat the Crew table has and the route lacks is stored', async ()
   assert.equal(r.stored().releaseSeat, 'row-release');
   assert.deepEqual(r.stored().holds, []);
   assert.equal(r.route.resolved!.releaseSeat, 'row-release');
+});
+
+const pairRow = (id = 'row-pair'): Row => ({ id, name: 'Pair agent', ship_id: 'ship-1', agent_id: 'a-pair', user_id: null });
+
+test('a Pair seat the Crew table has and the route lacks is stored', async () => {
+  const r = await rig({ crew: [...healthy(), pairRow()], resolved: { holds: [{ id: 'row-pair', role: '' }] } });
+  await repairsOnce(r, /Pair seat/);
+  assert.equal(r.stored().seats.pair, 'row-pair');
+  assert.deepEqual(r.stored().holds, []);
+  assert.equal(r.route.resolved!.seats.pair, 'row-pair');
+  assert.deepEqual(r.patches(MODELS.crew), []);
+});
+
+test('several Pair rows of this ship are a person’s choice', async () => {
+  const r = await rig({ crew: [...healthy(), pairRow(), pairRow('row-pair-2')] });
+  await r.cycle();
+  await r.cycle();
+  assert.deepEqual(r.items().map((i) => [i.remedy.action, i.remedy.role]), [['pick_seat', 'pair']]);
+  assert.equal(r.stored().seats.pair, undefined);
+});
+
+test('no Pair row of this ship stays silent and creates none', async () => {
+  const r = await rig({ crew: [...healthy(), { ...pairRow(), ship_id: 'ship-2' }] });
+  await r.cycle();
+  assert.deepEqual(openShipAttention(r.state), []);
+  assert.deepEqual(r.events(), []);
+  assert.equal(r.stored().seats.pair, undefined);
+  assert.deepEqual(r.fake.writes.filter((w) => w.model === MODELS.crew), []);
+});
+
+test('a cycle that stores the Pair seat clears the item `periscope up` left', async () => {
+  const r = await rig({ crew: [...healthy(), pairRow()] });
+  await leftByConnect(r.state, r.route.route, ['seat:pair']);
+  await r.cycle();
+  assert.deepEqual(connectSteps(r.state), []);
 });
 
 const unlinkedOperator = () => healthy().map((c) => (c.id === OPERATOR ? { ...c, user_id: null } : c));
