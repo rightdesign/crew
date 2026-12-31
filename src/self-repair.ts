@@ -25,6 +25,7 @@ import { refreshable, refreshInterfaceSnapshot } from './interface-refresh.ts';
 import { ensureMachineId, matchShipRows } from './machine-id.ts';
 import { isTransientError } from './outage.ts';
 import type { Remedy } from './remedy.ts';
+import type { StepFailure } from './connect-attention.ts';
 import { SEAT_KEY_ROLES, mayMintFor, mintMissingSeatKeys, mintRefusalDetail, seatAgentId, seatKeySlug, staleSeatKeys, type MintOutcome } from './seat-keys.ts';
 import { getSessionStore } from './secret-store.ts';
 import { clearShipAttention, raiseShipAttention, type ShipAttentionItem } from './ship-attention.ts';
@@ -313,6 +314,42 @@ function agentsReader(o: Pick<RepairContext, 'route' | 'ship'>): () => Promise<A
       return await get<AgentRows>(`/data-models/${model.id}/records?limit=200`);
     } catch { return undefined; }
   })());
+}
+
+/**
+ * What `crew periscope up` reports for a route with no stored Pair seat
+ * (CREW-5172). `reconnect` only when `crew connect` would store one: it takes a
+ * row of this ship linked to the Pair agent, else one that names no ship, and
+ * never creates a Pair row. Anything else needs a person, since a client runs
+ * `reconnect` unattended. A table that cannot be read proves nothing and leaves
+ * `reconnect`.
+ */
+export async function pairSeatFailure(
+  o: Pick<RepairContext, 'route' | 'ship'>,
+  read: { ships: () => Promise<ShipRow[]>; crew: () => Promise<CrewRow[]> },
+): Promise<StepFailure> {
+  const step = { step: 'seat:pair', role: 'pair', blocks: 'seat' as const };
+  const connect: StepFailure = { ...step, message: 'no Pair seat is stored for this route, so it cannot host a periscope', action: 'reconnect' };
+  const agents = await agentsReader(o)();
+  if (!agents) return connect;
+  let ships: ShipRow[];
+  let crew: CrewRow[];
+  try { [ships, crew] = await Promise.all([read.ships(), read.crew()]); } catch { return connect; }
+  const pairAgent = personaRow(agents, PERSONA_NAME.pair, o.route.resolved!.projectId)?.id;
+  if (!pairAgent) {
+    return { ...step, message: 'the workspace has no Pair agent, so no Crew row can be the Pair seat', action: 'needs_admin', detail: 'update the tracker app so it carries the "Pair" agent' };
+  }
+  const linked = crew.filter((c) => c.agent_id === pairAgent);
+  const shipId = myRow({ ships, ship: o.ship })?.row.id;
+  const mine = shipId ? linked.filter((c) => c.ship_id === shipId) : [];
+  const usable = mine.length > 0 ? mine : linked.filter((c) => !c.ship_id);
+  if (usable.length === 1) return connect;
+  return {
+    ...step, action: 'pick_seat',
+    message: usable.length === 0
+      ? 'no Crew row of this ship is linked to the Pair agent — add a Pair row for this ship in the Crew table and link it to the Pair agent'
+      : `${usable.length} Crew rows are linked to the Pair agent, so the pair seat is ambiguous — unlink all but one`,
+  };
 }
 
 /** A seat kept by its stored id whose Crew row references no Agents row is linked to its role's. */

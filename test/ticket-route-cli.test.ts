@@ -557,3 +557,22 @@ test('periscope up on a route with no Pair seat raises a reconnect item and name
     assert.deepEqual([item?.remedy.action, item?.remedy.route, item?.blocks?.scope], ['reconnect', 'r0/issues', 'seat'], status.out);
   } finally { await s.stop(); }
 });
+
+for (const [name, pairRows, action] of [
+  ['no Pair row asks a person for one', 0, 'pick_seat'],
+  ['one Pair row of this ship offers reconnect', 1, 'reconnect'],
+  ['two Pair rows of this ship ask a person to choose', 2, 'pick_seat'],
+] as const) {
+  test(`periscope up with no stored Pair seat: ${name}`, async () => {
+    const s = await ship([[]]);
+    try {
+      s.trackers[0]!
+        .table('agents', [{ id: 'ag-pair', name: 'Pair' }]).schema('agents', [])
+        .table('w', Array.from({ length: pairRows }, (_, n) => ({ id: `pair${n}`, ship_id: 'ship1', agent_id: 'ag-pair' })));
+      await s.run('periscope', 'up', 'r0/issues', 'repo0', '--topic', 'x', '--no-open');
+      const status = await s.run('status', '--json', '--no-tracker');
+      const doc = JSON.parse(status.out.slice(status.out.indexOf('{'))) as { ship: { attention: Array<{ key: string; remedy: { action: string } }> } };
+      assert.equal(doc.ship.attention.find((i) => i.key === 'connect_incomplete:r0/issues:seat:pair')?.remedy.action, action, status.out);
+    } finally { await s.stop(); }
+  });
+}

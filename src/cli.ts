@@ -200,7 +200,7 @@ import { mcpUrlFor } from './claude-mcp.ts';
 import { pairInstallerFor, harnessPromptNote, isPairHarness } from './pair-install.ts';
 import { adapterFor, resolveSeat, resolveToolchain, shipToolchains, toolchainVendor, isOriLauncher, isOmlxLauncher } from './toolchain.ts';
 import { launcherExecutable, readOmlxSettings, interpretOmlxProbe, omlxModelPresent } from './launcher.ts';
-import { clearSelfRepairs, recentRepairs, recordRepair, repairableReleaseSeats } from './self-repair.ts';
+import { clearSelfRepairs, recentRepairs, recordRepair, repairableReleaseSeats, pairSeatFailure } from './self-repair.ts';
 import { refreshForRoute as refreshSnapshotFor } from './interface-refresh.ts';
 import { compareSnapshot, isStale, snapshotAge, staleSnapshotMessage, type SnapshotDiff } from './snapshot-staleness.ts';
 import { gatherHealth, planFix, planEnable, routesInScope, schedulerInstalled } from './doctor-fix.ts';
@@ -7243,13 +7243,15 @@ switch (command) {
       const pairId = a.assignee ?? routeP.resolved.seats.pair;
       if (!pairId) {
         // CREW-5171: an item a client can act on, not only a line in the event log.
+        const failure = await pairSeatFailure({ route: routeP, ship: cfg.ship }, {
+          ships: async () => { const model = routeP.resolved!.shipsModelId; return model ? trackerP.listAll<ShipRow>(model, 'Ships') : []; },
+          crew: () => trackerP.crewRows(),
+        });
         if (!dryRun) {
-          await raiseShipAttention({ state: new State(cfg.ship.stateDir), emit, route: routeP, ship: cfg.ship }, connectIncompleteItem(routeP.route, {
-            step: 'seat:pair', message: 'no Pair seat is stored for this route, so it cannot host a periscope',
-            action: 'reconnect', role: 'pair', blocks: 'seat',
-          }));
+          await raiseShipAttention({ state: new State(cfg.ship.stateDir), emit, route: routeP, ship: cfg.ship }, connectIncompleteItem(routeP.route, failure));
         }
-        throw Object.assign(new PeriscopeError(`route ${routeP.route} has no Pair seat — pass --assignee CREW_ROW_ID`),
+        const why = failure.action === 'reconnect' ? '' : `: ${failure.message}`;
+        throw Object.assign(new PeriscopeError(`route ${routeP.route} has no Pair seat${why}${why ? ',' : ' —'} ${why ? 'or ' : ''}pass --assignee CREW_ROW_ID`),
           { fix: `\`crew connect ${routeP.route}\`` });
       }
       const crewP = await trackerP.crewRows();
